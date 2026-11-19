@@ -22,7 +22,7 @@
 import { check, h, loadClient, mount, report, tick } from './test-kit.mjs'
 
 const { __pure: pure } = await loadClient()
-const { SettingsCard, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, INK_ROWS, DOT_STEPS, LANE_STEPS, ICON_STEPS, BRANCH_STEPS, BRANCH_COLUMNS, ROW_STEPS, ROW_COUNTS, DOT, LANE, ICON, BRANCH, ROW, ROWS } = pure
+const { SettingsCard, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, INK_ROWS, DOT_STEPS, LANE_STEPS, ICON_STEPS, BRANCH_STEPS, BRANCH_COLUMNS, WHEEL_STEPS, ROW_STEPS, ROW_COUNTS, DOT, LANE, ICON, BRANCH, WHEEL, ROW, ROWS } = pure
 
 // ===== 第 1 步：假 store =====
 
@@ -69,7 +69,7 @@ console.log('用例 1：不可写时说明原因，控件全禁用')
 	const card = open(store)
 	const note = card.find((el) => el.props.role === 'status')
 	check(note !== undefined && note.textContent.includes('暂时不可写') && note.textContent.includes('loading'), `不可写时该有一行说明带状态，实际 ${note && note.textContent}`)
-	check(numbers(card).length === 8 && numbers(card).every((el) => el.props.disabled === true), '不可写时每个数值框都该禁用')
+	check(numbers(card).length === 9 && numbers(card).every((el) => el.props.disabled === true), '不可写时每个数值框都该禁用')
 	card.unmount()
 }
 
@@ -82,11 +82,11 @@ console.log('用例 2：可写时每一项都在；默认读数是 18 行 / 24px
 	for (const label of ['行高', '显示行数', '节点直径', '列距', '图标字号', '侧栏按对话折叠', '压缩与摘要形状', '特殊形状', '颜色与线型', ...SHAPE_ROWS.map((row) => row.label), ...SPECIAL_SHAPE_ROWS.map((row) => row.label), ...INK_ROWS.map((row) => row.label)]) {
 		check(card.byText(label) !== undefined, `设置卡上该有「${label}」这一项`)
 	}
-	// 八个数值框：行高、显示行数、分支窗口、最多分支、节点直径、列距、图标字号、占位
+	// 九个数值框：行高、显示行数、分支窗口、最多分支、滚轮步长、节点直径、列距、图标字号、占位
 	const boxes = numbers(card)
-	check(boxes.length === 8, `该有 8 个数值框，实际 ${boxes.length}`)
+	check(boxes.length === 9, `该有 9 个数值框，实际 ${boxes.length}`)
 	check(boxes[0].props.value === String(ROW.fallback) && boxes[1].props.value === String(ROWS.fallback), '行高 / 显示行数默认值不对')
-	check(boxes[2].props.value === String(BRANCH.windowFallback) && boxes[3].props.value === String(BRANCH.colsFallback), '分支窗口 / 最多分支默认值不对')
+	check(boxes[2].props.value === String(BRANCH.windowFallback) && boxes[3].props.value === String(BRANCH.colsFallback) && boxes[7].props.value === String(WHEEL.fallback), '分支窗口 / 最多分支 / 滚轮步长默认值不对')
 	check(boxes[4].props.value === String(DOT.fallback) && boxes[5].props.value === String(LANE.fallback) && boxes[6].props.value === String(ICON.fallback), '直径 / 列距 / 图标默认值不对')
 	card.unmount()
 }
@@ -96,8 +96,9 @@ console.log('用例 3：滑杆 / 开关写的是对的字段和档位值')
 {
 	const store = fakeStore()
 	const card = open(store)
-	const [row, rows, branch, columns, dot, lane, icon, band] = numbers(card)
+	const [row, rows, branch, columns, dot, lane, icon, wheel, band] = numbers(card)
 	void band
+	void wheel
 	const commit = async (input, value) => {
 		input.value = String(value)
 		card.fire(input, 'onChange', { target: input })
@@ -122,6 +123,10 @@ console.log('用例 3：滑杆 / 开关写的是对的字段和档位值')
 	store.writes.length = 0
 	await commit(columns, 2)
 	check(store.writes.some((one) => one[1] === 'maxBranchColumns' && one[2] === 2), `填最多分支 2 该写 maxBranchColumns=2`)
+
+	store.writes.length = 0
+	await commit(wheel, 4)
+	check(store.writes.some((one) => one[1] === 'wheelStep' && one[2] === 4), `填滚轮步长 4 该写 wheelStep=4`)
 
 	store.writes.length = 0
 	await commit(dot, DOT_STEPS[2])

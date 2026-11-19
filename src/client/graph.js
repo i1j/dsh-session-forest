@@ -51,13 +51,17 @@ function foldBranches(nodes, root, options) {
 		node = next
 	}
 
-	/** 这条子树里有没有"必须留着"的信号。 */
+	const keyNodes = options.keyNodes instanceof Set ? options.keyNodes : new Set()
+	const expanded = options.expanded instanceof Set ? options.expanded : new Set()
+	/** 这一轮是不是导航关键节点（最后一次回答 / 点过 / 最后点开的）。 */
+	const isKey = (node) => keyNodes.has(node.key) || node.kind === 'unread' || node.session.running === true || favorites.has(node.key)
+	/** 这条子树里有没有必须留着的信号。 */
 	const strong = (start) => {
 		const stack = [start]
 		while (stack.length > 0) {
 			const node = stack.pop()
 			if (node === undefined) continue
-			if (node.kind === 'unread' || node.session.running === true || favorites.has(node.key)) return true
+			if (isKey(node)) return true
 			if (Array.isArray(node.children)) stack.push(...node.children)
 		}
 		return false
@@ -84,76 +88,89 @@ function foldBranches(nodes, root, options) {
 		return right.time - left.time
 	})
 	const keep = new Set()
+	// 关键节点所在分支不受窗口 / 预算限制；否则关键节点根本露不出来。
+	for (const branch of ranked) if (branch.strong || expanded.has(branch.root.key)) keep.add(branch)
+	let used = 0
 	for (const branch of ranked) {
-		if (keep.size >= limit) break
-		if (branch.strong || window === 0 || branch.distance <= window) keep.add(branch)
+		if (keep.has(branch) || used >= limit) continue
+		if (window === 0 || branch.distance <= window) { keep.add(branch); used += 1 }
 	}
-	// 预算没用完时，按排名把剩下的近分支补上；远分支仍然折掉。
-	for (const branch of ranked) {
-		if (keep.size >= limit) break
-		if (branch.strong || window === 0 || branch.distance <= window) keep.add(branch)
+
+	// 被折掉的分支不画节点，只在分叉节点右侧挂一个 ->N 标识。
+	for (const branch of branches) {
+		if (keep.has(branch)) continue
+		const list = branch.parent.branchRoots || []
+		list.push(branch.root)
+		branch.parent.branchRoots = list
 	}
 
 	const removed = new Set()
-	const removeTree = (start) => {
+	const collect = (start, out) => {
 		const stack = [start]
 		while (stack.length > 0) {
 			const node = stack.pop()
-			if (node === undefined || removed.has(node)) continue
-			removed.add(node)
+			if (node === undefined || out.has(node)) continue
+			out.add(node)
 			if (Array.isArray(node.children)) stack.push(...node.children)
 		}
 	}
-	const hiddenByParent = new Map()
-	for (const branch of branches) {
-		if (keep.has(branch)) continue
-		removeTree(branch.root)
-		const list = hiddenByParent.get(branch.parent) || []
-		list.push(branch.root)
-		hiddenByParent.set(branch.parent, list)
-	}
-
-	// 侧分支里的长单链：留头留尾，中间折成 `⋯N`。
-	const gapRemoved = new Set()
-	for (const branch of keep) {
-		let run = [branch.root]
-		let at = branch.root
-		while (at.children.length === 1) {
-			const kid = at.children[0]
-			if (kid.synthetic !== undefined || kid.rewound === true || favorites.has(kid.key) || kid.kind === 'unread') break
-			run.push(kid)
-			at = kid
-		}
-		if (run.length < 5) continue
-		const first = run[0]
-		const last = run[run.length - 1]
-		const hidden = run.slice(1, -1)
-		if (hidden.length < 2) continue
+	/** 在一个保留节点下补一个纯数字省略段。 */
+	const gapUnder = (parent, hidden, next) => {
+		const count = hidden.filter((node) => node.entry !== undefined).length
+		if (count === 0 && (next === undefined || next.length === 0)) return
 		const gap = {
-			key: `fold:${first.key}:gap`, kind: 'summary', synthetic: 'gap', label: hidden.length > 9 ? 'N' : String(hidden.length),
-			session: first.session, entry: undefined, parent: first, children: [last], depth: first.depth + 1,
-			hiddenNodes: hidden, count: hidden.length, tree: first.tree,
+			key: 'fold:' + parent.key + ':gap:' + (hidden[0] === undefined ? 'tail' : hidden[0].key), kind: 'summary', synthetic: 'gap', label: count > 9 ? 'N' : String(count),
+			session: parent.session, entry: undefined, parent, children: next || [], depth: parent.depth + 1,
+			hiddenNodes: hidden.filter((node) => node.entry !== undefined), count, tree: parent.tree,
 		}
-		first.children = [gap]
-		last.parent = gap
-		for (const node of hidden) gapRemoved.add(node)
+		for (const kid of gap.children) kid.parent = gap
+		parent.children.push(gap)
 		nodes.push(gap)
 	}
 
-	// 把折掉的子树从 children 里摘掉，再补摘要节点。
-	const gone = new Set([...removed, ...gapRemoved])
-	for (const node of nodes) node.children = node.children.filter((kid) => !gone.has(kid))
-	for (let i = nodes.length - 1; i >= 0; i -= 1) if (gone.has(nodes[i])) nodes.splice(i, 1)
-	for (const [parent, roots] of hiddenByParent) {
-		const summary = {
-			key: `fold:${parent.key}:branches`, kind: 'summary', synthetic: 'branches', label: `□⋯${roots.length}`,
-			session: parent.session, entry: undefined, parent, children: [], depth: parent.depth + 1,
-			hiddenBranches: roots, count: roots.length, tree: parent.tree,
+	for (const branch of branches) {
+		if (!keep.has(branch)) { collect(branch.root, removed); continue }
+		// 展开分支：没有关键节点时只留第一个节点，后面全折成数字；
+		// 有关键节点时保留关键节点及其祖先链，其余侧枝 / 尾段各自折成数字。
+		const signals = []
+		const stack = [branch.root]
+		while (stack.length > 0) {
+			const node = stack.pop()
+			if (node === undefined) continue
+			if (isKey(node)) signals.push(node)
+			if (Array.isArray(node.children)) stack.push(...node.children)
 		}
-		parent.children.push(summary)
-		nodes.push(summary)
+		if (signals.length === 0) {
+			const hidden = []
+			for (const kid of branch.root.children.slice()) { const one = new Set(); collect(kid, one); hidden.push(...one); collect(kid, removed) }
+			branch.root.children = []
+			gapUnder(branch.root, hidden, [])
+			continue
+		}
+		// 只保留根 + 关键节点；根到关键节点之间的普通轮次折成数字。
+		const keepSet = new Set([branch.root, ...signals])
+		const visit = (node) => {
+			for (const kid of node.children.slice()) {
+				if (keepSet.has(kid)) { visit(kid); continue }
+				const hidden = new Set()
+				collect(kid, hidden)
+				const all = [...hidden]
+				const next = all.filter((one) => keepSet.has(one) && !keepSet.has(one.parent))
+				const tail = new Set()
+				for (const one of next) collect(one, tail)
+				const omitted = all.filter((one) => !keepSet.has(one) && !tail.has(one))
+				for (const one of omitted) removed.add(one)
+				gapUnder(node, omitted, next)
+				for (const one of next) visit(one)
+			}
+			node.children = node.children.filter((kid) => keepSet.has(kid) || kid.synthetic === 'gap')
+		}
+		visit(branch.root)
 	}
 
+	// 把折掉的子树从 children 里摘掉。
+	for (const node of nodes) node.children = node.children.filter((kid) => !removed.has(kid))
+	for (let i = nodes.length - 1; i >= 0; i -= 1) if (removed.has(nodes[i])) nodes.splice(i, 1)
 	// 折叠会改变行数：重新按父子关系压一遍 depth。
 	const walk = (node, depth) => {
 		node.depth = depth
@@ -327,6 +344,12 @@ export function buildGraph(sessions, currentId, cuts, adopted, tree, focusKey, f
 
 	// ③.5 横向折叠：当前链无条件展开，近处分叉按窗口展开，其余折成摘要节点。
 	//     折叠发生在分列之前 —— 摘要节点也要占一行 / 参与紧凑树排布，不能等画完再遮挡。
+	// 全局编号按时间排：每条分支各自从 1 数会撞车（父的 #3 和子的 #3 是两个节点）
+	const timed = nodes.filter((node) => node.entry !== undefined).sort((left, right) => (left.entry.time || 0) - (right.entry.time || 0))
+	timed.forEach((node, index) => {
+		node.no = index + 1
+	})
+
 	if (foldOptions !== undefined && foldOptions !== null) {
 		foldBranches(nodes, root, {
 			focus: typeof focusKey === 'string' ? nodeOf.get(focusKey) : undefined,
@@ -334,6 +357,8 @@ export function buildGraph(sessions, currentId, cuts, adopted, tree, focusKey, f
 			branchWindow: foldOptions.branchWindow,
 			maxBranches: foldOptions.maxBranchColumns,
 			favorites: foldOptions.favorites,
+			keyNodes: foldOptions.keyNodes,
+			expanded: foldOptions.expanded,
 		})
 	}
 
@@ -432,12 +457,6 @@ export function buildGraph(sessions, currentId, cuts, adopted, tree, focusKey, f
 		}
 	}
 	settle(root)
-
-	// 全局编号按时间排：每条分支各自从 1 数会撞车（父的 #3 和子的 #3 是两个节点）
-	const timed = nodes.filter((node) => node.entry !== undefined).sort((left, right) => (left.entry.time || 0) - (right.entry.time || 0))
-	timed.forEach((node, index) => {
-		node.no = index + 1
-	})
 
 	let maxDepth = 0
 	let maxColumn = 0

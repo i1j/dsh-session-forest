@@ -13,7 +13,7 @@
  * （test-kit.mjs 的 `mount`）。所以"碰 react"不再是进不了这张表的理由；
  * 真进不来的只剩直接 fetch 的那几处（net.js 会在 node 里没有 fetch 时抛）。
  */
-import { BAND, BRANCH, C, DOT, ICON, LANE, ROW, ROWS, SETTINGS_NS, Z, scaleZ } from './const.js'
+import { BAND, BRANCH, C, DOT, ICON, LANE, ROW, ROWS, SETTINGS_NS, WHEEL, Z, scaleZ } from './const.js'
 import {
 	branchAction,
 	blockedWhy,
@@ -131,7 +131,7 @@ import { SettingsCard } from './ui-settings.js'
 import { LocalPanel, SidebarLocalView } from './local-panel.js'
 import { panelState, publishPanelState, subscribePanel } from './panel-bridge.js'
 import { Rail } from './rail.js'
-import { BANDS, BRANCH_COLUMNS, BRANCH_STEPS, DOT_STEPS, FIELDS, ICON_OVERRIDES, ICON_STEPS, INK_ROWS, LANE_STEPS, ROW_COUNTS, ROW_STEPS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, bandText, dotPxOf, hexOf, iconSizeOf, iconSizeText, isHex, laneWidthOf, rowHeightOf, rowText, rowsText, settingsStore, themeFrom, visibleRows } from './settings-model.js'
+import { BANDS, BRANCH_COLUMNS, BRANCH_STEPS, WHEEL_STEPS, DOT_STEPS, FIELDS, ICON_OVERRIDES, ICON_STEPS, INK_ROWS, LANE_STEPS, ROW_COUNTS, ROW_STEPS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, bandText, dotPxOf, hexOf, iconSizeOf, iconSizeText, isHex, laneWidthOf, rowHeightOf, rowText, rowsText, settingsStore, themeFrom, visibleRows } from './settings-model.js'
 import { isDark } from './theme.js'
 import { NO_ZOOM, TAPPABLE, hasHover, overRail, tapNext } from './pointer.js'
 
@@ -187,7 +187,7 @@ export const __pure = {
 	readPhase, readAnimation, nextReadBoundary, READ_ANIM, READ_HOLD_MS, READ_FADE_MS, READ_MELT_MS,
 	// 设置（SETTINGS_NS 同时是 0.2 宿主眼里的 entry id，测试要核它）
 	SETTINGS_NS, settingsStore, scaleZ, DOT_STEPS, LANE_STEPS, ICON_STEPS, ICON_OVERRIDES, dotPxOf, laneWidthOf, iconSizeOf, iconSizeText, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, INK_ROWS, Z, C,
-	ROW, ROWS, DOT, LANE, ICON, BRANCH, BRANCH_STEPS, BRANCH_COLUMNS, ROW_STEPS, ROW_COUNTS, rowText, rowsText, rowHeightOf, visibleRows,
+	ROW, ROWS, DOT, LANE, ICON, BRANCH, BRANCH_STEPS, BRANCH_COLUMNS, WHEEL, WHEEL_STEPS, ROW_STEPS, ROW_COUNTS, rowText, rowsText, rowHeightOf, visibleRows,
 	// 给树留的带子：档位、读数、实际宽度的夹法、往宿主 DOM 上垫 padding 的那段样式
 	BAND, BANDS, bandText, bandWidth, installBand,
 	stepsAway, layersAway,

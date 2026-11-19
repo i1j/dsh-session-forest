@@ -41,6 +41,7 @@ const FIELDS = {
 	visibleDepth: Schema.natural().max(80).default(18).description('窗口最多显示几行；0 = 不限制，超出屏幕容量时用滚轮在窗口内移动'),
 	branchWindow: Schema.natural().max(200).default(20).description('分叉点离焦点多少轮以内才展开分支；0 = 全部展开'),
 	maxBranchColumns: Schema.natural().max(20).default(5).description('最多展开几条侧分支；0 = 不限制'),
+	wheelStep: Schema.natural().min(1).max(20).default(3).description('导轨滚轮一次移动几行'),
 	dotSize: Schema.natural().min(6).max(20).default(11).description('普通圆点直径（像素）'),
 	laneWidth: Schema.natural().min(10).max(40).default(17).description('列距（像素）；形状更宽时会自动让位'),
 	iconSize: Schema.natural().min(8).max(32).default(13).description('单个 Unicode / emoji 图标的绝对字号（像素）'),

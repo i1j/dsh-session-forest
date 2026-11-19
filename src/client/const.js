@@ -32,6 +32,9 @@ export const ICON = { min: 8, max: 32, fallback: 13 }
 /** 横向折叠：分叉年龄窗口（轮）与最大展开分支数。 */
 export const BRANCH = { windowMin: 0, windowMax: 200, windowFallback: 20, colsMin: 0, colsMax: 20, colsFallback: 5 }
 
+/** 滚轮一次移动的行数。 */
+export const WHEEL = { min: 1, max: 20, fallback: 3 }
+
 // hit = 命中区宽度，同时也是导轨右侧留给第 0 列的**下限**（圆心在这条宽度的一半处）。
 // 以前 18 和 9 是散在渲染里的魔数，收进来才能跟着缩放一起动。
 //

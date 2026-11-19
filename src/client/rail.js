@@ -39,6 +39,7 @@ export function Rail(props) {
 	const tuned = settings.values || {}
 	// 纵向：固定行高 + 窗口行数。兜底都在 settings-model 里，别在渲染里各写一套。
 	const rowHeight = rowHeightOf(tuned)
+	const wheelStep = Math.max(1, Math.min(20, Number.isFinite(tuned.wheelStep) ? tuned.wheelStep : 3))
 	const windowRows = visibleRows(tuned)
 	// 主题：每个字段各自回退，缺一项不影响其他项
 	// 没改过的颜色跟着配色方案 + 明暗走，改过的钉死（见 themeFrom）
@@ -57,6 +58,11 @@ export function Rail(props) {
 	const [browseSession, setBrowseSession] = react.useState(null)
 	const browsePending = react.useRef(null)
 	const [scrollRow, setScrollRow] = react.useState(0)
+	// 手动展开过的分支（点 ->N 之后）。下一次建图时不再折掉它们。
+	const [expandedBranches, setExpandedBranches] = react.useState(new Set())
+	// 导航关键节点：agent 最后一次回答、本次点过的节点、最后点开的节点。
+	const [visitedKeys, setVisitedKeys] = react.useState([])
+	const [lastVisited, setLastVisited] = react.useState(null)
 	// 折叠摘要节点点开后列出的隐藏分支 / 省略段。更重型的局部侧栏是 P2，这里先用一个轻量浮层。
 	const [foldList, setFoldList] = react.useState(null)
 	// 局部细节视图：中键节点后打开。focus 是图节点，不是聊天轮次 —— 面板有自己的焦点。
@@ -109,12 +115,12 @@ export function Rail(props) {
 				setBrowseKey(now.focus.key)
 				setBrowseSession(now.focus.session)
 			}
-			const step = event.deltaY > 0 ? 1 : -1
+			const step = event.deltaY > 0 ? wheelStep : -wheelStep
 			setScrollRow(Math.min(now.max, Math.max(0, now.scrollRow + step)))
 		}
 		document.addEventListener('wheel', onWheel, { passive: false })
 		return () => document.removeEventListener('wheel', onWheel, { passive: false })
-	}, [])
+	}, [wheelStep])
 	const [nonce, setNonce] = react.useState(0)
 	const [echo, setEcho] = react.useState(undefined)
 	const outlines = useOutlines(cwd, listState, nonce)
@@ -341,6 +347,13 @@ export function Rail(props) {
 		completed: (listState.byId[item.id] || {}).completed === true,
 		running: item.running === true || (listState.byId[item.id] || {}).running === true,
 	}))
+	// agent 最后一次回答：当前会话里最后一轮有 answer 的自有轮；Agent 托管正文没有 answer 时退回最后一轮。
+	const currentSession = picked.find((item) => item.id === current)
+	const ownTurns = (currentSession && currentSession.turns ? currentSession.turns : []).filter((entry) => !entry.inherited && entry.rewound !== true)
+	const answered = ownTurns.filter((entry) => typeof entry.answer === 'string' && entry.answer !== '')
+	const lastAgentTurn = (answered.length > 0 ? answered : ownTurns).reduce((best, entry) => (best === undefined || entry.turn > best.turn ? entry : best), undefined)
+	const lastAgentKey = lastAgentTurn === undefined ? undefined : keyOf(current, lastAgentTurn.turn)
+	const keyNodes = new Set([...visitedKeys, lastVisited, lastAgentKey].filter((key) => typeof key === 'string'))
 	const graphFocus = browse && browseKey !== null ? browseKey : Number.isFinite(activeTurn) ? keyOf(current, activeTurn) : undefined
 	let graph
 	try {
@@ -348,6 +361,8 @@ export function Rail(props) {
 			branchWindow: tuned.branchWindow,
 			maxBranchColumns: tuned.maxBranchColumns,
 			favorites,
+			keyNodes,
+			expanded: expandedBranches,
 		}) : undefined
 	} catch (error) {
 		warn('建图失败，先拿上一棵顶着', error)
@@ -660,9 +675,10 @@ export function Rail(props) {
 		// 折叠摘要 / 省略段：不是真实轮次，不画点、不能跳转，点开列隐藏内容。
 		if (node.synthetic !== undefined) {
 			const open = () => setFoldList({ node, x, y })
+			const gap = node.synthetic === 'gap'
 			parts.push(h('span', {
 				key: `sum${node.key}`,
-				style: { position: 'absolute', left: `${x - 13}px`, top: `${y - 7}px`, minWidth: '26px', height: '14px', boxSizing: 'border-box', padding: '0 2px', borderRadius: '4px', border: `1px solid ${C.line}`, background: C.card, color: C.muted, font: '10px/12px -apple-system,"Segoe UI","PingFang SC",sans-serif', textAlign: 'center', cursor: 'pointer', pointerEvents: 'auto' },
+				style: { position: 'absolute', left: `${x - (gap ? 8 : 13)}px`, top: `${y - 7}px`, minWidth: gap ? '0' : '26px', height: '14px', boxSizing: 'border-box', padding: gap ? '0' : '0 2px', borderRadius: gap ? '0' : '4px', border: gap ? '0' : `1px solid ${C.line}`, background: gap ? 'transparent' : C.card, color: C.muted, font: gap ? '11px/14px -apple-system,"Segoe UI","PingFang SC",sans-serif' : '10px/12px -apple-system,"Segoe UI","PingFang SC",sans-serif', textAlign: 'center', cursor: 'pointer', pointerEvents: 'auto' },
 				TAPPABLE,
 				onClick: open,
 				title: node.synthetic === 'branches' ? `还有 ${node.count} 条分支，点开列表` : `省略了 ${node.count} 轮，点开列表`,
@@ -702,6 +718,8 @@ export function Rail(props) {
 		}
 		const go = () => {
 			setHotspot(node.key)
+			setVisitedKeys((now) => (now.includes(node.key) ? now : [...now, node.key]))
+			setLastVisited(node.key)
 			if (canHover || tapNext(hover === null ? null : hover.node, node) === 'go') {
 				enterBrowse()
 				return jump()
@@ -753,6 +771,33 @@ export function Rail(props) {
 			onMouseDown: (event) => { if (event.button === 1) event.preventDefault() },
 			onAuxClick: (event) => { if (event.button === 1) { event.preventDefault(); event.stopPropagation(); openLocal(node) } },
 		}))
+		// 没有关键节点的侧分支不在左侧画细节，只在分叉节点右侧标 `->N`。
+		const hiddenBranches = node.branchRoots || []
+		if (hiddenBranches.length > 0) {
+			parts.push(h('span', {
+				key: `br${node.key}`,
+				style: { position: 'absolute', left: `${Math.min(railWidth - 22, x + drawn / 2 + 3)}px`, top: `${y - 7}px`, color: C.muted, font: '10px/14px -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
+				TAPPABLE,
+				title: `还有 ${hiddenBranches.length} 条分支，点开`,
+				onClick: (event) => {
+					event.stopPropagation()
+					setExpandedBranches((now) => { const expand = new Set(now); for (const one of hiddenBranches) expand.add(one.key); return expand })
+				},
+			}, '->' + hiddenBranches.length))
+		}
+		// 导航关键节点的三种记号：A = agent 最后一次回答；空心点 = 本次点过；实心点 = 最后点开的。
+		const marks = []
+		if (node.key === lastAgentKey) marks.push({ key: 'a', text: 'A', color: '#3fb950', title: 'agent 最后一次回答' })
+		if (visitedKeys.includes(node.key)) marks.push({ key: 'v', text: '○', color: '#58a6ff', title: '本次导航点过' })
+		if (node.key === lastVisited) marks.push({ key: 'l', text: '●', color: '#58a6ff', title: '最后一次点开' })
+		for (let i = 0; i < marks.length; i += 1) {
+			const mark = marks[i]
+			parts.push(h('span', {
+				key: `mark${node.key}${mark.key}`,
+				title: mark.title,
+				style: { position: 'absolute', left: `${x + drawn / 2 + 2 + i * 7}px`, top: `${y - 15}px`, color: mark.color, font: '9px/10px -apple-system,"Segoe UI","PingFang SC",sans-serif', pointerEvents: 'none' },
+			}, mark.text))
+		}
 	}
 
 	// 能合并进来的 / 已经合进来的别的对话。整棵树对整棵树，所以这里按树列。
@@ -769,11 +814,6 @@ export function Rail(props) {
 	const right = railRight(box, railWidth, window.innerWidth)
 	const height = available
 	const treeTop = Math.max(0, (height - treeHeight) / 2)
-	const context = view.topHidden > 0
-		? h('div', {
-			style: { position: 'absolute', right: 0, top: `${Math.max(0, treeTop - 16)}px`, width: `${railWidth}px`, height: '16px', pointerEvents: 'none', textAlign: 'right', font: '10px/16px -apple-system,"Segoe UI","PingFang SC",sans-serif', color: C.muted, opacity: 0.55, whiteSpace: 'nowrap', overflow: 'hidden' },
-		}, `↑ 上面还有 ${view.topHidden} 行`)
-		: null
 	const foldCard = foldList === null ? null : (() => {
 		const node = foldList.node
 		const targets = node.synthetic === 'branches' ? (node.hiddenBranches || []) : (node.hiddenNodes || [])
@@ -788,9 +828,19 @@ export function Rail(props) {
 			api.jump(jumpTarget(one, current), one.entry.turn, one.entry.seq)
 		}
 		const item = (one, index) => {
-			const text = one.entry === undefined
-				? (one.session.title || one.session.id)
-				: (one.entry.prompt || '（没有提问预览）')
+			const entry = one.entry
+			if (entry === undefined) {
+				const text = one.session.title || one.session.id
+				return h('button', { key: 'f' + index, type: 'button', style: { display: 'block', width: '100%', padding: '4px 6px', border: 0, borderTop: index === 0 ? 0 : '1px solid ' + C.line, background: 'transparent', color: C.text, textAlign: 'left', font: '11px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, onClick: () => openTarget(one), title: text }, text)
+			}
+			const tags = []
+			if (one.rewound === true) tags.push('撤回')
+			if (entry.folded !== undefined) tags.push(entry.folded.level === 'l2' ? 'L2' : 'L1')
+			if (entry.l1Folds > 0) tags.push('L1×' + entry.l1Folds)
+			if (entry.compacted !== undefined) tags.push('压缩')
+			if (entry.topicStart !== undefined) tags.push('T' + entry.topicStart.id)
+			const prefix = '#' + (one.no === undefined ? entry.turn : one.no) + (tags.length > 0 ? ' ' + tags.join(' ') : '') + ' '
+			const text = prefix + (entry.prompt || '（没有提问预览）')
 			return h('button', {
 				key: 'f' + index, type: 'button',
 				style: { display: 'block', width: '100%', padding: '4px 6px', border: 0, borderTop: index === 0 ? 0 : '1px solid ' + C.line, background: 'transparent', color: C.text, textAlign: 'left', font: '11px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
@@ -844,7 +894,6 @@ export function Rail(props) {
 			style: { position: 'fixed', top: `${top}px`, height: `${height}px`, right: `${right}px`, width: `${railWidth}px`, zIndex: 40, pointerEvents: 'none' },
 			onMouseLeave: release,
 		},
-		context,
 		foldBackdrop,
 		foldCard,
 		localPanel,

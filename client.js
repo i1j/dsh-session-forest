@@ -60,6 +60,9 @@ window.__ModuleLoader__.load({
 		/** 横向折叠：分叉年龄窗口（轮）与最大展开分支数。 */
 		const BRANCH = { windowMin: 0, windowMax: 200, windowFallback: 20, colsMin: 0, colsMax: 20, colsFallback: 5 }
 
+		/** 滚轮一次移动的行数。 */
+		const WHEEL = { min: 1, max: 20, fallback: 3 }
+
 		// hit = 命中区宽度，同时也是导轨右侧留给第 0 列的**下限**（圆心在这条宽度的一半处）。
 		// 以前 18 和 9 是散在渲染里的魔数，收进来才能跟着缩放一起动。
 		//
@@ -1632,13 +1635,17 @@ window.__ModuleLoader__.load({
 				node = next
 			}
 
-			/** 这条子树里有没有"必须留着"的信号。 */
+			const keyNodes = options.keyNodes instanceof Set ? options.keyNodes : new Set()
+			const expanded = options.expanded instanceof Set ? options.expanded : new Set()
+			/** 这一轮是不是导航关键节点（最后一次回答 / 点过 / 最后点开的）。 */
+			const isKey = (node) => keyNodes.has(node.key) || node.kind === 'unread' || node.session.running === true || favorites.has(node.key)
+			/** 这条子树里有没有必须留着的信号。 */
 			const strong = (start) => {
 				const stack = [start]
 				while (stack.length > 0) {
 					const node = stack.pop()
 					if (node === undefined) continue
-					if (node.kind === 'unread' || node.session.running === true || favorites.has(node.key)) return true
+					if (isKey(node)) return true
 					if (Array.isArray(node.children)) stack.push(...node.children)
 				}
 				return false
@@ -1665,76 +1672,89 @@ window.__ModuleLoader__.load({
 				return right.time - left.time
 			})
 			const keep = new Set()
+			// 关键节点所在分支不受窗口 / 预算限制；否则关键节点根本露不出来。
+			for (const branch of ranked) if (branch.strong || expanded.has(branch.root.key)) keep.add(branch)
+			let used = 0
 			for (const branch of ranked) {
-				if (keep.size >= limit) break
-				if (branch.strong || window === 0 || branch.distance <= window) keep.add(branch)
+				if (keep.has(branch) || used >= limit) continue
+				if (window === 0 || branch.distance <= window) { keep.add(branch); used += 1 }
 			}
-			// 预算没用完时，按排名把剩下的近分支补上；远分支仍然折掉。
-			for (const branch of ranked) {
-				if (keep.size >= limit) break
-				if (branch.strong || window === 0 || branch.distance <= window) keep.add(branch)
+
+			// 被折掉的分支不画节点，只在分叉节点右侧挂一个 ->N 标识。
+			for (const branch of branches) {
+				if (keep.has(branch)) continue
+				const list = branch.parent.branchRoots || []
+				list.push(branch.root)
+				branch.parent.branchRoots = list
 			}
 
 			const removed = new Set()
-			const removeTree = (start) => {
+			const collect = (start, out) => {
 				const stack = [start]
 				while (stack.length > 0) {
 					const node = stack.pop()
-					if (node === undefined || removed.has(node)) continue
-					removed.add(node)
+					if (node === undefined || out.has(node)) continue
+					out.add(node)
 					if (Array.isArray(node.children)) stack.push(...node.children)
 				}
 			}
-			const hiddenByParent = new Map()
-			for (const branch of branches) {
-				if (keep.has(branch)) continue
-				removeTree(branch.root)
-				const list = hiddenByParent.get(branch.parent) || []
-				list.push(branch.root)
-				hiddenByParent.set(branch.parent, list)
-			}
-
-			// 侧分支里的长单链：留头留尾，中间折成 `⋯N`。
-			const gapRemoved = new Set()
-			for (const branch of keep) {
-				let run = [branch.root]
-				let at = branch.root
-				while (at.children.length === 1) {
-					const kid = at.children[0]
-					if (kid.synthetic !== undefined || kid.rewound === true || favorites.has(kid.key) || kid.kind === 'unread') break
-					run.push(kid)
-					at = kid
-				}
-				if (run.length < 5) continue
-				const first = run[0]
-				const last = run[run.length - 1]
-				const hidden = run.slice(1, -1)
-				if (hidden.length < 2) continue
+			/** 在一个保留节点下补一个纯数字省略段。 */
+			const gapUnder = (parent, hidden, next) => {
+				const count = hidden.filter((node) => node.entry !== undefined).length
+				if (count === 0 && (next === undefined || next.length === 0)) return
 				const gap = {
-					key: `fold:${first.key}:gap`, kind: 'summary', synthetic: 'gap', label: hidden.length > 9 ? 'N' : String(hidden.length),
-					session: first.session, entry: undefined, parent: first, children: [last], depth: first.depth + 1,
-					hiddenNodes: hidden, count: hidden.length, tree: first.tree,
+					key: 'fold:' + parent.key + ':gap:' + (hidden[0] === undefined ? 'tail' : hidden[0].key), kind: 'summary', synthetic: 'gap', label: count > 9 ? 'N' : String(count),
+					session: parent.session, entry: undefined, parent, children: next || [], depth: parent.depth + 1,
+					hiddenNodes: hidden.filter((node) => node.entry !== undefined), count, tree: parent.tree,
 				}
-				first.children = [gap]
-				last.parent = gap
-				for (const node of hidden) gapRemoved.add(node)
+				for (const kid of gap.children) kid.parent = gap
+				parent.children.push(gap)
 				nodes.push(gap)
 			}
 
-			// 把折掉的子树从 children 里摘掉，再补摘要节点。
-			const gone = new Set([...removed, ...gapRemoved])
-			for (const node of nodes) node.children = node.children.filter((kid) => !gone.has(kid))
-			for (let i = nodes.length - 1; i >= 0; i -= 1) if (gone.has(nodes[i])) nodes.splice(i, 1)
-			for (const [parent, roots] of hiddenByParent) {
-				const summary = {
-					key: `fold:${parent.key}:branches`, kind: 'summary', synthetic: 'branches', label: `□⋯${roots.length}`,
-					session: parent.session, entry: undefined, parent, children: [], depth: parent.depth + 1,
-					hiddenBranches: roots, count: roots.length, tree: parent.tree,
+			for (const branch of branches) {
+				if (!keep.has(branch)) { collect(branch.root, removed); continue }
+				// 展开分支：没有关键节点时只留第一个节点，后面全折成数字；
+				// 有关键节点时保留关键节点及其祖先链，其余侧枝 / 尾段各自折成数字。
+				const signals = []
+				const stack = [branch.root]
+				while (stack.length > 0) {
+					const node = stack.pop()
+					if (node === undefined) continue
+					if (isKey(node)) signals.push(node)
+					if (Array.isArray(node.children)) stack.push(...node.children)
 				}
-				parent.children.push(summary)
-				nodes.push(summary)
+				if (signals.length === 0) {
+					const hidden = []
+					for (const kid of branch.root.children.slice()) { const one = new Set(); collect(kid, one); hidden.push(...one); collect(kid, removed) }
+					branch.root.children = []
+					gapUnder(branch.root, hidden, [])
+					continue
+				}
+				// 只保留根 + 关键节点；根到关键节点之间的普通轮次折成数字。
+				const keepSet = new Set([branch.root, ...signals])
+				const visit = (node) => {
+					for (const kid of node.children.slice()) {
+						if (keepSet.has(kid)) { visit(kid); continue }
+						const hidden = new Set()
+						collect(kid, hidden)
+						const all = [...hidden]
+						const next = all.filter((one) => keepSet.has(one) && !keepSet.has(one.parent))
+						const tail = new Set()
+						for (const one of next) collect(one, tail)
+						const omitted = all.filter((one) => !keepSet.has(one) && !tail.has(one))
+						for (const one of omitted) removed.add(one)
+						gapUnder(node, omitted, next)
+						for (const one of next) visit(one)
+					}
+					node.children = node.children.filter((kid) => keepSet.has(kid) || kid.synthetic === 'gap')
+				}
+				visit(branch.root)
 			}
 
+			// 把折掉的子树从 children 里摘掉。
+			for (const node of nodes) node.children = node.children.filter((kid) => !removed.has(kid))
+			for (let i = nodes.length - 1; i >= 0; i -= 1) if (removed.has(nodes[i])) nodes.splice(i, 1)
 			// 折叠会改变行数：重新按父子关系压一遍 depth。
 			const walk = (node, depth) => {
 				node.depth = depth
@@ -1908,6 +1928,12 @@ window.__ModuleLoader__.load({
 
 			// ③.5 横向折叠：当前链无条件展开，近处分叉按窗口展开，其余折成摘要节点。
 			//     折叠发生在分列之前 —— 摘要节点也要占一行 / 参与紧凑树排布，不能等画完再遮挡。
+			// 全局编号按时间排：每条分支各自从 1 数会撞车（父的 #3 和子的 #3 是两个节点）
+			const timed = nodes.filter((node) => node.entry !== undefined).sort((left, right) => (left.entry.time || 0) - (right.entry.time || 0))
+			timed.forEach((node, index) => {
+				node.no = index + 1
+			})
+
 			if (foldOptions !== undefined && foldOptions !== null) {
 				foldBranches(nodes, root, {
 					focus: typeof focusKey === 'string' ? nodeOf.get(focusKey) : undefined,
@@ -1915,6 +1941,8 @@ window.__ModuleLoader__.load({
 					branchWindow: foldOptions.branchWindow,
 					maxBranches: foldOptions.maxBranchColumns,
 					favorites: foldOptions.favorites,
+					keyNodes: foldOptions.keyNodes,
+					expanded: foldOptions.expanded,
 				})
 			}
 
@@ -2013,12 +2041,6 @@ window.__ModuleLoader__.load({
 				}
 			}
 			settle(root)
-
-			// 全局编号按时间排：每条分支各自从 1 数会撞车（父的 #3 和子的 #3 是两个节点）
-			const timed = nodes.filter((node) => node.entry !== undefined).sort((left, right) => (left.entry.time || 0) - (right.entry.time || 0))
-			timed.forEach((node, index) => {
-				node.no = index + 1
-			})
 
 			let maxDepth = 0
 			let maxColumn = 0
@@ -5664,6 +5686,9 @@ window.__ModuleLoader__.load({
 		/** 最大展开分支数的档位：0（不限）..10。 */
 		const BRANCH_COLUMNS = Array.from({ length: 11 }, (_, i) => i)
 
+		/** 滚轮步长档位：1..20。 */
+		const WHEEL_STEPS = Array.from({ length: WHEEL.max - WHEEL.min + 1 }, (_, i) => WHEEL.min + i)
+
 		/** 圆点直径的档位：6..20px，每档 1。 */
 		const DOT_STEPS = Array.from({ length: DOT.max - DOT.min + 1 }, (_, i) => DOT.min + i)
 
@@ -5829,6 +5854,9 @@ window.__ModuleLoader__.load({
 				accept: (value) => value === 0 || (Number.isFinite(value) && value >= ICON.min && value <= ICON.max), hint: '',
 			})),
 			// 聊天区右侧给树垫出来的带子。拖树左边那条分隔线也能改，存的是任意像素，滑杆只给整档。
+			{ field: 'wheelStep', kind: 'range', label: '滚轮步长', steps: WHEEL_STEPS, text: (step) => `${step} 行`, fallback: WHEEL.fallback,
+				accept: (value) => Number.isFinite(value) && value >= WHEEL.min && value <= WHEEL.max,
+				hint: '导轨有溢出时，滚轮一次移动的行数。' },
 			{ field: 'railBand', kind: 'range', label: '会话森林占位宽度', steps: BANDS, text: bandText, fallback: BAND.fallback, accept: Number.isFinite,
 				hint: '在聊天区右侧给树留一条带子，正文栏在剩下的宽度里居中。也可以直接拖树左边那条分隔线。0 = 不留，树只用正文旁边本来的空当。' },
 			// 左侧会话列表按会话森林折叠（sidebar.js）。开关项，默认开。
@@ -7658,6 +7686,7 @@ window.__ModuleLoader__.load({
 			const tuned = settings.values || {}
 			// 纵向：固定行高 + 窗口行数。兜底都在 settings-model 里，别在渲染里各写一套。
 			const rowHeight = rowHeightOf(tuned)
+			const wheelStep = Math.max(1, Math.min(20, Number.isFinite(tuned.wheelStep) ? tuned.wheelStep : 3))
 			const windowRows = visibleRows(tuned)
 			// 主题：每个字段各自回退，缺一项不影响其他项
 			// 没改过的颜色跟着配色方案 + 明暗走，改过的钉死（见 themeFrom）
@@ -7676,6 +7705,11 @@ window.__ModuleLoader__.load({
 			const [browseSession, setBrowseSession] = react.useState(null)
 			const browsePending = react.useRef(null)
 			const [scrollRow, setScrollRow] = react.useState(0)
+			// 手动展开过的分支（点 ->N 之后）。下一次建图时不再折掉它们。
+			const [expandedBranches, setExpandedBranches] = react.useState(new Set())
+			// 导航关键节点：agent 最后一次回答、本次点过的节点、最后点开的节点。
+			const [visitedKeys, setVisitedKeys] = react.useState([])
+			const [lastVisited, setLastVisited] = react.useState(null)
 			// 折叠摘要节点点开后列出的隐藏分支 / 省略段。更重型的局部侧栏是 P2，这里先用一个轻量浮层。
 			const [foldList, setFoldList] = react.useState(null)
 			// 局部细节视图：中键节点后打开。focus 是图节点，不是聊天轮次 —— 面板有自己的焦点。
@@ -7728,12 +7762,12 @@ window.__ModuleLoader__.load({
 						setBrowseKey(now.focus.key)
 						setBrowseSession(now.focus.session)
 					}
-					const step = event.deltaY > 0 ? 1 : -1
+					const step = event.deltaY > 0 ? wheelStep : -wheelStep
 					setScrollRow(Math.min(now.max, Math.max(0, now.scrollRow + step)))
 				}
 				document.addEventListener('wheel', onWheel, { passive: false })
 				return () => document.removeEventListener('wheel', onWheel, { passive: false })
-			}, [])
+			}, [wheelStep])
 			const [nonce, setNonce] = react.useState(0)
 			const [echo, setEcho] = react.useState(undefined)
 			const outlines = useOutlines(cwd, listState, nonce)
@@ -7960,6 +7994,13 @@ window.__ModuleLoader__.load({
 				completed: (listState.byId[item.id] || {}).completed === true,
 				running: item.running === true || (listState.byId[item.id] || {}).running === true,
 			}))
+			// agent 最后一次回答：当前会话里最后一轮有 answer 的自有轮；Agent 托管正文没有 answer 时退回最后一轮。
+			const currentSession = picked.find((item) => item.id === current)
+			const ownTurns = (currentSession && currentSession.turns ? currentSession.turns : []).filter((entry) => !entry.inherited && entry.rewound !== true)
+			const answered = ownTurns.filter((entry) => typeof entry.answer === 'string' && entry.answer !== '')
+			const lastAgentTurn = (answered.length > 0 ? answered : ownTurns).reduce((best, entry) => (best === undefined || entry.turn > best.turn ? entry : best), undefined)
+			const lastAgentKey = lastAgentTurn === undefined ? undefined : keyOf(current, lastAgentTurn.turn)
+			const keyNodes = new Set([...visitedKeys, lastVisited, lastAgentKey].filter((key) => typeof key === 'string'))
 			const graphFocus = browse && browseKey !== null ? browseKey : Number.isFinite(activeTurn) ? keyOf(current, activeTurn) : undefined
 			let graph
 			try {
@@ -7967,6 +8008,8 @@ window.__ModuleLoader__.load({
 					branchWindow: tuned.branchWindow,
 					maxBranchColumns: tuned.maxBranchColumns,
 					favorites,
+					keyNodes,
+					expanded: expandedBranches,
 				}) : undefined
 			} catch (error) {
 				warn('建图失败，先拿上一棵顶着', error)
@@ -8279,9 +8322,10 @@ window.__ModuleLoader__.load({
 				// 折叠摘要 / 省略段：不是真实轮次，不画点、不能跳转，点开列隐藏内容。
 				if (node.synthetic !== undefined) {
 					const open = () => setFoldList({ node, x, y })
+					const gap = node.synthetic === 'gap'
 					parts.push(h('span', {
 						key: `sum${node.key}`,
-						style: { position: 'absolute', left: `${x - 13}px`, top: `${y - 7}px`, minWidth: '26px', height: '14px', boxSizing: 'border-box', padding: '0 2px', borderRadius: '4px', border: `1px solid ${C.line}`, background: C.card, color: C.muted, font: '10px/12px -apple-system,"Segoe UI","PingFang SC",sans-serif', textAlign: 'center', cursor: 'pointer', pointerEvents: 'auto' },
+						style: { position: 'absolute', left: `${x - (gap ? 8 : 13)}px`, top: `${y - 7}px`, minWidth: gap ? '0' : '26px', height: '14px', boxSizing: 'border-box', padding: gap ? '0' : '0 2px', borderRadius: gap ? '0' : '4px', border: gap ? '0' : `1px solid ${C.line}`, background: gap ? 'transparent' : C.card, color: C.muted, font: gap ? '11px/14px -apple-system,"Segoe UI","PingFang SC",sans-serif' : '10px/12px -apple-system,"Segoe UI","PingFang SC",sans-serif', textAlign: 'center', cursor: 'pointer', pointerEvents: 'auto' },
 						TAPPABLE,
 						onClick: open,
 						title: node.synthetic === 'branches' ? `还有 ${node.count} 条分支，点开列表` : `省略了 ${node.count} 轮，点开列表`,
@@ -8321,6 +8365,8 @@ window.__ModuleLoader__.load({
 				}
 				const go = () => {
 					setHotspot(node.key)
+					setVisitedKeys((now) => (now.includes(node.key) ? now : [...now, node.key]))
+					setLastVisited(node.key)
 					if (canHover || tapNext(hover === null ? null : hover.node, node) === 'go') {
 						enterBrowse()
 						return jump()
@@ -8372,6 +8418,33 @@ window.__ModuleLoader__.load({
 					onMouseDown: (event) => { if (event.button === 1) event.preventDefault() },
 					onAuxClick: (event) => { if (event.button === 1) { event.preventDefault(); event.stopPropagation(); openLocal(node) } },
 				}))
+				// 没有关键节点的侧分支不在左侧画细节，只在分叉节点右侧标 `->N`。
+				const hiddenBranches = node.branchRoots || []
+				if (hiddenBranches.length > 0) {
+					parts.push(h('span', {
+						key: `br${node.key}`,
+						style: { position: 'absolute', left: `${Math.min(railWidth - 22, x + drawn / 2 + 3)}px`, top: `${y - 7}px`, color: C.muted, font: '10px/14px -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
+						TAPPABLE,
+						title: `还有 ${hiddenBranches.length} 条分支，点开`,
+						onClick: (event) => {
+							event.stopPropagation()
+							setExpandedBranches((now) => { const expand = new Set(now); for (const one of hiddenBranches) expand.add(one.key); return expand })
+						},
+					}, '->' + hiddenBranches.length))
+				}
+				// 导航关键节点的三种记号：A = agent 最后一次回答；空心点 = 本次点过；实心点 = 最后点开的。
+				const marks = []
+				if (node.key === lastAgentKey) marks.push({ key: 'a', text: 'A', color: '#3fb950', title: 'agent 最后一次回答' })
+				if (visitedKeys.includes(node.key)) marks.push({ key: 'v', text: '○', color: '#58a6ff', title: '本次导航点过' })
+				if (node.key === lastVisited) marks.push({ key: 'l', text: '●', color: '#58a6ff', title: '最后一次点开' })
+				for (let i = 0; i < marks.length; i += 1) {
+					const mark = marks[i]
+					parts.push(h('span', {
+						key: `mark${node.key}${mark.key}`,
+						title: mark.title,
+						style: { position: 'absolute', left: `${x + drawn / 2 + 2 + i * 7}px`, top: `${y - 15}px`, color: mark.color, font: '9px/10px -apple-system,"Segoe UI","PingFang SC",sans-serif', pointerEvents: 'none' },
+					}, mark.text))
+				}
 			}
 
 			// 能合并进来的 / 已经合进来的别的对话。整棵树对整棵树，所以这里按树列。
@@ -8388,11 +8461,6 @@ window.__ModuleLoader__.load({
 			const right = railRight(box, railWidth, window.innerWidth)
 			const height = available
 			const treeTop = Math.max(0, (height - treeHeight) / 2)
-			const context = view.topHidden > 0
-				? h('div', {
-					style: { position: 'absolute', right: 0, top: `${Math.max(0, treeTop - 16)}px`, width: `${railWidth}px`, height: '16px', pointerEvents: 'none', textAlign: 'right', font: '10px/16px -apple-system,"Segoe UI","PingFang SC",sans-serif', color: C.muted, opacity: 0.55, whiteSpace: 'nowrap', overflow: 'hidden' },
-				}, `↑ 上面还有 ${view.topHidden} 行`)
-				: null
 			const foldCard = foldList === null ? null : (() => {
 				const node = foldList.node
 				const targets = node.synthetic === 'branches' ? (node.hiddenBranches || []) : (node.hiddenNodes || [])
@@ -8407,9 +8475,19 @@ window.__ModuleLoader__.load({
 					api.jump(jumpTarget(one, current), one.entry.turn, one.entry.seq)
 				}
 				const item = (one, index) => {
-					const text = one.entry === undefined
-						? (one.session.title || one.session.id)
-						: (one.entry.prompt || '（没有提问预览）')
+					const entry = one.entry
+					if (entry === undefined) {
+						const text = one.session.title || one.session.id
+						return h('button', { key: 'f' + index, type: 'button', style: { display: 'block', width: '100%', padding: '4px 6px', border: 0, borderTop: index === 0 ? 0 : '1px solid ' + C.line, background: 'transparent', color: C.text, textAlign: 'left', font: '11px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, onClick: () => openTarget(one), title: text }, text)
+					}
+					const tags = []
+					if (one.rewound === true) tags.push('撤回')
+					if (entry.folded !== undefined) tags.push(entry.folded.level === 'l2' ? 'L2' : 'L1')
+					if (entry.l1Folds > 0) tags.push('L1×' + entry.l1Folds)
+					if (entry.compacted !== undefined) tags.push('压缩')
+					if (entry.topicStart !== undefined) tags.push('T' + entry.topicStart.id)
+					const prefix = '#' + (one.no === undefined ? entry.turn : one.no) + (tags.length > 0 ? ' ' + tags.join(' ') : '') + ' '
+					const text = prefix + (entry.prompt || '（没有提问预览）')
 					return h('button', {
 						key: 'f' + index, type: 'button',
 						style: { display: 'block', width: '100%', padding: '4px 6px', border: 0, borderTop: index === 0 ? 0 : '1px solid ' + C.line, background: 'transparent', color: C.text, textAlign: 'left', font: '11px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
@@ -8463,7 +8541,6 @@ window.__ModuleLoader__.load({
 					style: { position: 'fixed', top: `${top}px`, height: `${height}px`, right: `${right}px`, width: `${railWidth}px`, zIndex: 40, pointerEvents: 'none' },
 					onMouseLeave: release,
 				},
-				context,
 				foldBackdrop,
 				foldCard,
 				localPanel,
@@ -8682,7 +8759,7 @@ window.__ModuleLoader__.load({
 			readPhase, readAnimation, nextReadBoundary, READ_ANIM, READ_HOLD_MS, READ_FADE_MS, READ_MELT_MS,
 			// 设置（SETTINGS_NS 同时是 0.2 宿主眼里的 entry id，测试要核它）
 			SETTINGS_NS, settingsStore, scaleZ, DOT_STEPS, LANE_STEPS, ICON_STEPS, ICON_OVERRIDES, dotPxOf, laneWidthOf, iconSizeOf, iconSizeText, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, INK_ROWS, Z, C,
-			ROW, ROWS, DOT, LANE, ICON, BRANCH, BRANCH_STEPS, BRANCH_COLUMNS, ROW_STEPS, ROW_COUNTS, rowText, rowsText, rowHeightOf, visibleRows,
+			ROW, ROWS, DOT, LANE, ICON, BRANCH, BRANCH_STEPS, BRANCH_COLUMNS, WHEEL, WHEEL_STEPS, ROW_STEPS, ROW_COUNTS, rowText, rowsText, rowHeightOf, visibleRows,
 			// 给树留的带子：档位、读数、实际宽度的夹法、往宿主 DOM 上垫 padding 的那段样式
 			BAND, BANDS, bandText, bandWidth, installBand,
 			stepsAway, layersAway,

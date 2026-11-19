@@ -4,7 +4,7 @@
  * **加一项设置只动三个地方**：host 的 SETTINGS_SCHEMA、这里的 FIELDS、以及（外观类的）SHAPE_ROWS / INK_ROWS。
  * 卡片和 store 都是按表渲染的，不用改。
  */
-import { BAND, BRANCH, DOT, ICON, LANE, ROW, ROWS, SETTINGS_NS } from './const.js'
+import { BAND, BRANCH, DOT, ICON, LANE, ROW, ROWS, SETTINGS_NS, WHEEL } from './const.js'
 import { warn } from './net.js'
 import { THEME, favShape, isLine, paletteOf, shapeSpec } from './shapes.js'
 
@@ -40,6 +40,9 @@ export const BRANCH_STEPS = [0, 5, 10, 15, BRANCH.windowFallback, 30, 40, 60, 80
 
 /** 最大展开分支数的档位：0（不限）..10。 */
 export const BRANCH_COLUMNS = Array.from({ length: 11 }, (_, i) => i)
+
+/** 滚轮步长档位：1..20。 */
+export const WHEEL_STEPS = Array.from({ length: WHEEL.max - WHEEL.min + 1 }, (_, i) => WHEEL.min + i)
 
 /** 圆点直径的档位：6..20px，每档 1。 */
 export const DOT_STEPS = Array.from({ length: DOT.max - DOT.min + 1 }, (_, i) => DOT.min + i)
@@ -206,6 +209,9 @@ export const FIELDS = [
 		accept: (value) => value === 0 || (Number.isFinite(value) && value >= ICON.min && value <= ICON.max), hint: '',
 	})),
 	// 聊天区右侧给树垫出来的带子。拖树左边那条分隔线也能改，存的是任意像素，滑杆只给整档。
+	{ field: 'wheelStep', kind: 'range', label: '滚轮步长', steps: WHEEL_STEPS, text: (step) => `${step} 行`, fallback: WHEEL.fallback,
+		accept: (value) => Number.isFinite(value) && value >= WHEEL.min && value <= WHEEL.max,
+		hint: '导轨有溢出时，滚轮一次移动的行数。' },
 	{ field: 'railBand', kind: 'range', label: '会话森林占位宽度', steps: BANDS, text: bandText, fallback: BAND.fallback, accept: Number.isFinite,
 		hint: '在聊天区右侧给树留一条带子，正文栏在剩下的宽度里居中。也可以直接拖树左边那条分隔线。0 = 不留，树只用正文旁边本来的空当。' },
 	// 左侧会话列表按会话森林折叠（sidebar.js）。开关项，默认开。
