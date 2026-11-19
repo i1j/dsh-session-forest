@@ -22,7 +22,7 @@ DeepSeek Harness（dsh）的插件，一个 npm 包，靠 `package.json` 里的 
 > `client.js` **别手改**，下一次构建就冲掉了。它是 `node build.mjs` 把
 > `src/client/*.js` 拼出来的 —— 浏览器半必须是一个文件，这是 dsh 的规矩。
 
-host 半通过四条路由和浏览器半说话：`/plugins/dsh-session-forest/{outlines,shape,icon,labels}`。
+host 半通过五条路由和浏览器半说话：`/plugins/dsh-session-forest/{outlines,detail,shape,icon,labels}`。
 两边的约定只有一条：**出错一律 `{error: string}`**。
 
 ## 2. 装成可开发的样子
@@ -59,7 +59,7 @@ NATIVE-BASELINE.md 末尾的办法把 asar 抄出来 diff 一遍，再决定要�
   disabled: true
 ```
 
-约 1 秒生效，不用重启。停用时三条路由和 `agent/created` 监听一起消失
+约 1 秒生效，不用重启。停用时五条路由和 `agent/created` 监听一起消失
 （`test-lifecycle.mjs` 盯着这件事）。
 
 ## 3. 测试
@@ -81,7 +81,11 @@ HTTP、生命周期）→ 组件测试（`test-card.mjs` / `test-ui-settings.mjs
 ```
 node tests/test.mjs              # 真实会话日志跑整条渲染管线，--print 打印 ASCII 树
 node tests/test-highlight.mjs    # 高亮、hover intent、连线遮挡
-node tests/test-elide.mjs        # 省略的距离、行号压实、缩放、显示范围的档位
+node tests/test-elide.mjs        # 旧 elide 的距离、行号压实、缩放（v1 的 rail 已改用 window.js）
+node tests/test-window.mjs       # 固定行高、屏幕容量、焦点行窗口、窗口内滚动、带子收缩
+node tests/test-fold-tree.mjs    # 折叠树：分支摘要节点、省略段节点、强信号豁免
+node tests/test-detail.mjs       # /detail 的焦点前后几轮、L2 摘要 / 回答预览
+node tests/test-local-panel.mjs  # 局部细节视图：整树 + 摘要卡、窄屏上下、点树只改焦点
 node tests/test-layout.mjs       # 列距、贴右缘、横线去重、被浮层盖住时收起
 node tests/test-pointer.mjs      # 触摸设备：点按代替悬停、输入法、焦点守卫
 node tests/test-card.mjs         # 详情卡：两档、改名锁、输入法、收藏、合并清单、删除的两下确认（组件级）
@@ -119,7 +123,7 @@ node tests/test-ca-fold.mjs      # CA-slim L2/L1、原生压缩、形状 / 线�
 1. **会话有轮次在跑，就一个字节都不许读它的旁车**（`src/host/rewind.js` 开头）。
    Windows 上开着读句柄，对面的原子 `rename` 就 EPERM，**整轮对话当场判失败且不重发**。
    别改成"只读文件尾"或"缩短读的时间"——窗口小了不等于没有。
-2. **三条路由的鉴权必须问宿主的 `connection.requestRejection`**（`src/host/http.js`）。
+2. **五条路由的鉴权必须问宿主的 `connection.requestRejection`**（`src/host/http.js`）。
    宿主的 webserver 不带任何鉴权，谁注册谁负责。拿不到判决要 fail-**closed**（503）。
    别改回手写 Host/Origin 判断 —— 那挡不住同网段直接 curl。
 3. **浏览器半的 fetch 被拒时要能走 `/remote`**（`src/client/net.js`）。上面那道闸是

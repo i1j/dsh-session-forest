@@ -51,6 +51,7 @@ npm test          # 先构建再跑十个测试脚本
 | `graft.js` | 把外部引擎的记忆嫁接给新分支 | ⚠️ 里面记着一条**还没修**的同类风险 |
 | `adopt.js` | 新分支一出生就接管 | 全同步，不许有时间窗 |
 | `collect.js` | 组装 `/outlines` 的响应体 | |
+| `detail.js` | 从大纲切出 `/detail` 的焦点前后几轮（纯函数） | 局部卡的字段规则在这里，别塞回 `/outlines` |
 | `http.js` | 路由外壳 + 信任围栏 | 加路由走 `route()`，别自己 `webServer.register`（那样就绕过了鉴权）|
 
 ### 浏览器半（`src/client/`）
@@ -61,7 +62,7 @@ npm test          # 先构建再跑十个测试脚本
 |---|---|
 | `const.js` | 设置命名空间、滑杆档位、基准尺寸 `Z`、配色 `C` |
 | `runtime.js` | 宿主给的 react（**只有画界面的模块才 import 它**） |
-| `net.js` | 三个路由的地址 + `getJson` / `postJson` / `warn`；直连被围栏拒了改走 `/remote`（`apiPrefix()` 供 CSS url 用）|
+| `net.js` | 五个路由的地址 + `getJson` / `postJson` / `warn`；直连被围栏拒了改走 `/remote`（`apiPrefix()` 供 CSS url 用）|
 | `theme.js` | 现在是亮色还是暗色（读宿主 `body[data-ds-dark-theme]`） |
 | `pointer.js` | 这块屏能不能悬停（`useHover`）、手指戳一下算什么（`tapNext`）、WebKit 必补的样式表 |
 | `labels.js` | 节点上的用户标注：改名 + 收藏 + 收藏图标 / 颜色（落盘在 host 的 labels.json，localStorage 只是缓存） |
@@ -69,6 +70,7 @@ npm test          # 先构建再跑十个测试脚本
 | `fold.js` | 左侧会话列表怎么折：谁归哪棵树、座位怎么排（纯函数） |
 | `graph.js` | `buildGraph` —— 唯一一处定义"图长什么样" |
 | `elide.js` | 省略 + 鱼眼淡出 |
+| `window.js` | 纵向行窗口：容量、焦点窗口、窗口内滚动（纯函数） |
 | `shapes.js` | 角色表 `ROLES`、12 个预设形状、配色、`dotStyle`；收藏图标的解析 `favShape` |
 | `geometry.js` | 导轨尺寸 `railLayout`、连线分段、命中测试 |
 | `icon-upload.js` | 传图前在浏览器里光栅化 |
@@ -77,6 +79,8 @@ npm test          # 先构建再跑十个测试脚本
 | `sidebar.js` | 往宿主的会话行上贴折叠记号（全插件唯一碰 React fiber 的地方，认不出来就不折） |
 | `settings-model.js` | 设置项总表 + store |
 | `ui-detail.js` | 悬停详情卡（收起／展开两档）、改名框、收藏图标选择器、合并清单 |
+| `panel-bridge.js` | Rail → 右侧栏局部页的当前树快照（只传引用，不读盘） |
+| `local-panel.js` | 局部细节视图：整棵树 + `/detail` 摘要卡 |
 | `ui-settings.js` | 设置卡片 |
 | `rail.js` | 树本体 |
 | `pure.js` | 离线测试出口 `__pure` |

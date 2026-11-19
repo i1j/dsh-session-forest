@@ -534,6 +534,17 @@ const BOX = { top: 0, height: 600, right: 1600 }
 	}
 }
 
+// ===== 固定行高：不参与"可用高度 ÷ 行数"的压缩 =====
+console.log('用例 固定行高：rowH 按传入值，点径不越过行高')
+{
+	const five = pure.railLayout(BOX, 100, 5, 1, () => 11, undefined, 40)
+	check(five.rowH === 40, `行高该是 40，实际 ${five.rowH}`)
+	check(five.treeHeight === 200, `5 行 × 40 应为 200，实际 ${five.treeHeight}`)
+	const tight = pure.railLayout(BOX, 100, 5, 1, () => 11, undefined, 8)
+	check(tight.rowH === 8, `行高该是 8，实际 ${tight.rowH}`)
+	check(tight.dotSize < 8, `8px 行高时点必须小于行高，实际 ${tight.dotSize}`)
+}
+
 // ===== 给树留的带子：宽度怎么夹 =====
 console.log('用例 带子：设置多少给多少，但不超过聊天区一半、不超过 BAND.max、认不得就默认')
 {
@@ -546,6 +557,12 @@ console.log('用例 带子：设置多少给多少，但不超过聊天区一半
 	check(bandWidth(300) === 300, '不知道聊天区宽度时只按 BAND.max 夹')
 	check(pure.BANDS.includes(BAND.fallback) && pure.BANDS[0] === 0, '默认档在档位表里，第一档是 0（不占位）')
 	check(pure.bandText(0) === '不占位' && pure.bandText(240) === '240px', '读数')
+	const { fitBand } = pure
+	check(fitBand(240, 56, 20) === 96, `树宽 56、两侧各 20 → 带子 96，实际 ${fitBand(240, 56, 20)}`)
+	check(fitBand(40, 56, 20) === 40, '用户设置比树还窄时按设置')
+	check(fitBand(240, 300, 20) === 240, '树宽超过设置时按设置')
+	check(fitBand(240, 0, 20) === 0, '没有树就不留带子')
+	check(fitBand(0, 56, 20) === 0, '设置 0 就不留带子')
 }
 
 report()

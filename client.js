@@ -37,30 +37,28 @@ window.__ModuleLoader__.load({
 		const SETTINGS_NS = 'dsh-session-forest'
 
 		/**
-		 * 「按步数」那一档的半径。0 = 不省略；滑杆位置就是 [10..60, 0]。
-		 *
-		 * ⚠️ RADIUS / DEPTH 的 min / max / fallback 和 host 的 schema（src/host/settings.js）必须一致，
-		 *    test-contract.mjs 逐项核对。改这里就得改那边。
-		 */
-		const RADIUS = { min: 10, max: 60, fallback: 30, off: 0 }
-
-		/**
-		 * 「按层数」那一档的层高差。0 = 不省略；滑杆位置就是 [1..30, 0]。
-		 *
-		 * 为什么要有第二种量法：步数是树上的**无向**距离，兄弟分支要"上去再下来"。
-		 * 于是同一层的两个节点可能差 20 步，看着明明并排却一个在一个不在 —— 观感很怪。
-		 * 按层数量的话，一横排要么整排都在，要么整排都不在，眼睛好受得多。
-		 */
-		const DEPTH = { min: 1, max: 30, fallback: 18, off: 0 }
-
-		/**
 		 * 给树留的带子（聊天区右侧垫出来的那一条）宽度，像素。0 = 不垫，树只用宿主本来留的空当。
 		 * 和 host schema 的 railBand 一致（test-contract.mjs 核对）。
 		 */
 		const BAND = { min: 0, max: 600, step: 20, fallback: 240 }
 
-		/** 节点缩放，百分比。 */
-		const SCALE = { min: 50, max: 250, step: 10, fallback: 100 }
+		/** 固定行高（像素）。8 = 很挤，48 = 很松。 */
+		const ROW = { min: 8, max: 48, fallback: 24 }
+
+		/** 窗口最多显示几行；0 = 不限制。 */
+		const ROWS = { min: 6, max: 80, fallback: 18, off: 0 }
+
+		/** 普通圆点直径（像素）。 */
+		const DOT = { min: 6, max: 20, fallback: 11 }
+
+		/** 列距（像素）。 */
+		const LANE = { min: 10, max: 40, fallback: 17 }
+
+		/** 单字符 / emoji 图标的绝对字号（像素）。 */
+		const ICON = { min: 8, max: 32, fallback: 13 }
+
+		/** 横向折叠：分叉年龄窗口（轮）与最大展开分支数。 */
+		const BRANCH = { windowMin: 0, windowMax: 200, windowFallback: 20, colsMin: 0, colsMax: 20, colsFallback: 5 }
 
 		// hit = 命中区宽度，同时也是导轨右侧留给第 0 列的**下限**（圆心在这条宽度的一半处）。
 		// 以前 18 和 9 是散在渲染里的魔数，收进来才能跟着缩放一起动。
@@ -1586,8 +1584,164 @@ window.__ModuleLoader__.load({
 		 * 把一棵会话森林摊成带 (column, depth) 坐标的节点图。
 		 *
 		 * 整个插件最核心的一步，也是唯一一处"图的形状"的定义。改之前先看 DESIGN.md §5，
-		 * 尤其是"x 与当前在哪条分支无关"这一条。
+		 * 尤其是"右缘是焦点继承链、其余分支往左排"这一条。
 		 */
+
+		/**
+		 * 从根到某个节点的路径。折叠只认"当前链"，所以先把链标出来。
+		 * @param node - 末端节点
+		 * @param into - 收结果的集合
+		 */
+		function addPath(node, into) {
+			for (let at = node; at !== undefined && !into.has(at); at = at.parent) into.add(at)
+		}
+
+		/**
+		 * 横向折叠：把离焦点太远 / 超出预算的侧分支折成一个摘要节点。
+		 *
+		 * 输入是已经连好节点、剪过边、算过 tree 的图。这里只改**显示模型**：
+		 * - 当前链（焦点祖先 + 当前会话尾部 + 焦点向下的自有延续）无条件展开；
+		 * - 近处分叉（离焦点不超过 branchWindow 层）展开；
+		 * - 未读 / 运行中 / 收藏的分支豁免；
+		 * - 超出 maxBranches 后按"强信号 → 近 → 新"排序保留；
+		 * - 被折掉的子树从图上摘下，挂到分叉点的 `□⋯N` 摘要节点上；
+		 * - 展开的侧分支里，连续且不重要的长链折成 `⋯N` 省略段节点。
+		 *
+		 * 摘要节点也是图节点，所以后面的紧凑树分列会把它当普通行排，不会留下空列。
+		 * @param nodes - 图节点数组（原地改）
+		 * @param root - 树根空节点
+		 * @param options - {focus, currentId, branchWindow, maxBranches, favorites}
+		 */
+		function foldBranches(nodes, root, options) {
+			const favorites = options.favorites instanceof Set ? options.favorites : new Set()
+			const focus = options.focus !== undefined && options.focus !== null ? options.focus : undefined
+			const tail = nodes
+				.filter((node) => node.entry !== undefined && node.entry.inherited !== true && node.session.id === options.currentId)
+				.reduce((best, node) => (best === undefined || node.entry.turn > best.entry.turn ? node : best), undefined)
+			const anchor = focus !== undefined ? focus : tail
+			if (anchor === undefined) return
+
+			// 当前链 = 焦点祖先 + 当前会话尾部祖先 + 焦点向下的自有延续。
+			const path = new Set()
+			addPath(anchor, path)
+			if (tail !== undefined) addPath(tail, path)
+			for (let node = anchor; node !== undefined;) {
+				const next = node.children.find((kid) => kid.session.id === node.session.id && kid.rewound !== true)
+				if (next === undefined || path.has(next)) break
+				path.add(next)
+				node = next
+			}
+
+			/** 这条子树里有没有"必须留着"的信号。 */
+			const strong = (start) => {
+				const stack = [start]
+				while (stack.length > 0) {
+					const node = stack.pop()
+					if (node === undefined) continue
+					if (node.kind === 'unread' || node.session.running === true || favorites.has(node.key)) return true
+					if (Array.isArray(node.children)) stack.push(...node.children)
+				}
+				return false
+			}
+
+			// 收集所有从当前链岔出去的侧分支。
+			const branches = []
+			for (const node of path) {
+				for (const kid of node.children.slice()) {
+					if (path.has(kid) || kid.synthetic !== undefined) continue
+					const distance = Math.abs(anchor.depth - node.depth)
+					branches.push({ root: kid, parent: node, distance, strong: strong(kid), time: kid.entry === undefined ? 0 : (kid.entry.time || 0) })
+				}
+			}
+			if (branches.length === 0) return
+
+			const window = Number.isFinite(options.branchWindow) ? options.branchWindow : 20
+			const limit = Number.isFinite(options.maxBranches) && options.maxBranches >= 0
+				? (options.maxBranches === 0 ? Infinity : options.maxBranches)
+				: 5
+			const ranked = branches.slice().sort((left, right) => {
+				if (left.strong !== right.strong) return left.strong ? -1 : 1
+				if (left.distance !== right.distance) return left.distance - right.distance
+				return right.time - left.time
+			})
+			const keep = new Set()
+			for (const branch of ranked) {
+				if (keep.size >= limit) break
+				if (branch.strong || window === 0 || branch.distance <= window) keep.add(branch)
+			}
+			// 预算没用完时，按排名把剩下的近分支补上；远分支仍然折掉。
+			for (const branch of ranked) {
+				if (keep.size >= limit) break
+				if (branch.strong || window === 0 || branch.distance <= window) keep.add(branch)
+			}
+
+			const removed = new Set()
+			const removeTree = (start) => {
+				const stack = [start]
+				while (stack.length > 0) {
+					const node = stack.pop()
+					if (node === undefined || removed.has(node)) continue
+					removed.add(node)
+					if (Array.isArray(node.children)) stack.push(...node.children)
+				}
+			}
+			const hiddenByParent = new Map()
+			for (const branch of branches) {
+				if (keep.has(branch)) continue
+				removeTree(branch.root)
+				const list = hiddenByParent.get(branch.parent) || []
+				list.push(branch.root)
+				hiddenByParent.set(branch.parent, list)
+			}
+
+			// 侧分支里的长单链：留头留尾，中间折成 `⋯N`。
+			const gapRemoved = new Set()
+			for (const branch of keep) {
+				let run = [branch.root]
+				let at = branch.root
+				while (at.children.length === 1) {
+					const kid = at.children[0]
+					if (kid.synthetic !== undefined || kid.rewound === true || favorites.has(kid.key) || kid.kind === 'unread') break
+					run.push(kid)
+					at = kid
+				}
+				if (run.length < 5) continue
+				const first = run[0]
+				const last = run[run.length - 1]
+				const hidden = run.slice(1, -1)
+				if (hidden.length < 2) continue
+				const gap = {
+					key: `fold:${first.key}:gap`, kind: 'summary', synthetic: 'gap', label: `⋯${hidden.length}`,
+					session: first.session, entry: undefined, parent: first, children: [last], depth: first.depth + 1,
+					hiddenNodes: hidden, count: hidden.length, tree: first.tree,
+				}
+				first.children = [gap]
+				last.parent = gap
+				for (const node of hidden) gapRemoved.add(node)
+				nodes.push(gap)
+			}
+
+			// 把折掉的子树从 children 里摘掉，再补摘要节点。
+			const gone = new Set([...removed, ...gapRemoved])
+			for (const node of nodes) node.children = node.children.filter((kid) => !gone.has(kid))
+			for (let i = nodes.length - 1; i >= 0; i -= 1) if (gone.has(nodes[i])) nodes.splice(i, 1)
+			for (const [parent, roots] of hiddenByParent) {
+				const summary = {
+					key: `fold:${parent.key}:branches`, kind: 'summary', synthetic: 'branches', label: `□⋯${roots.length}`,
+					session: parent.session, entry: undefined, parent, children: [], depth: parent.depth + 1,
+					hiddenBranches: roots, count: roots.length, tree: parent.tree,
+				}
+				parent.children.push(summary)
+				nodes.push(summary)
+			}
+
+			// 折叠会改变行数：重新按父子关系压一遍 depth。
+			const walk = (node, depth) => {
+				node.depth = depth
+				for (const kid of node.children) walk(kid, depth + 1)
+			}
+			walk(root, 0)
+		}
 
 		/**
 		 * 把一棵会话森林摊成带 (column, depth) 坐标的节点图。一个节点 = (会话, 自有轮次)。
@@ -1606,9 +1760,11 @@ window.__ModuleLoader__.load({
 		 * @param adopted - 认领表 `{会话 id: 剪点 key}`：在拆出去那棵树的前缀上开出来的会话归哪棵
 		 * @param tree - 这棵树的编号（`treeOf` 的结果，合并过的树就是被并进去那棵的树根会话 id）；
 		 *   不给就取最早建的那条无父会话
+		 * @param focusKey - 焦点节点 key；它的祖先链占 column 0。不给就退回当前会话最深的节点
+		 * @param foldOptions - 横向折叠：{branchWindow, maxBranchColumns, favorites}
 		 * @returns {nodes, maxDepth, maxColumn, owner}；`owner` 是现在站着的这棵树的剪点 key，没拆过就是树根 key
 		 */
-		function buildGraph(sessions, currentId, cuts, adopted, tree) {
+		function buildGraph(sessions, currentId, cuts, adopted, tree, focusKey, foldOptions) {
 			const byId = indexOf(sessions)
 			const ownTurns = (session) => (session.turns || []).filter((entry) => !entry.inherited)
 
@@ -1750,6 +1906,18 @@ window.__ModuleLoader__.load({
 			// 不一样 —— Rail 靠这个判断"在前缀上开的分支要不要认领"。
 			for (const node of nodes) node.tree = (ownerOf.get(node) || root).key
 
+			// ③.5 横向折叠：当前链无条件展开，近处分叉按窗口展开，其余折成摘要节点。
+			//     折叠发生在分列之前 —— 摘要节点也要占一行 / 参与紧凑树排布，不能等画完再遮挡。
+			if (foldOptions !== undefined && foldOptions !== null) {
+				foldBranches(nodes, root, {
+					focus: typeof focusKey === 'string' ? nodeOf.get(focusKey) : undefined,
+					currentId,
+					branchWindow: foldOptions.branchWindow,
+					maxBranches: foldOptions.maxBranchColumns,
+					favorites: foldOptions.favorites,
+				})
+			}
+
 			// ④ 高亮范围：给血缘链上每个会话记一个"轮次上限"，
 			//    从当前会话往祖先走，上限取一路上岔路点的**最小值**。
 			//    （A→B→C→D 时 D 只继承 C 的前 2 轮而 C 继承 B 的前 3 轮，
@@ -1763,7 +1931,8 @@ window.__ModuleLoader__.load({
 				if (item.forkTurn !== undefined) running = Math.min(running, item.forkTurn)
 			}
 
-			// ⑤ 算 column —— **刻意和 currentId 无关**，否则每切一次分支整张图就左右翻一遍。
+			// ⑤ 算 column —— 右缘固定给焦点继承链（focusKey），其余分支往左排。
+			//    焦点变化会重排；导轨本来就按焦点事件重画，这是有意的。
 			//    必须排在剪边**之后**：剪掉的子树不该再占着列宽。
 			//
 			// 【为什么不是"来一条新分支就发一个新列号"】那是最早的写法：深度优先走一遍，
@@ -1789,6 +1958,14 @@ window.__ModuleLoader__.load({
 			//    硬约束（test.mjs 断言 5b），压测里它当场画出从别人头顶压过去的横线。
 			//    树就该用树的算法。
 
+			// 焦点链：从焦点节点一路到根。分列时把这条链当作主干（column 0），
+			// 其余分支往左排。这样最右边自上而下的永远是「焦点是从哪来的」这条继承链，
+			// 而不是「最早创建的那条会话」（当前焦点在别的分支时，后者会把人看晕）。
+			// focusKey 由调用方给；没给就不启用焦点链，保持旧的按会话延续选主干。
+			const spine = new Set()
+			let spineAt = typeof focusKey === 'string' ? nodeOf.get(focusKey) : undefined
+			for (let node = spineAt; node !== undefined; node = node.parent) spine.add(node)
+
 			/**
 			 * 一棵子树的**轮廓**：行 → 这一行用到的最外侧那一列（相对子树根那一列）。
 			 *
@@ -1802,7 +1979,8 @@ window.__ModuleLoader__.load({
 				// ⚠️ 撤回掉的那一轮虽然也是"本会话的延续"，但它是条废弃支线，
 				//    让它占住主列的话，还活着的下一轮反而被挤到旁边去了。
 				const same = (kid) => kid.session.id === node.session.id
-				const trunk = kids.find((kid) => same(kid) && kid.rewound !== true) || kids.find(same) || kids[0]
+				// 焦点链优先当主干；链外节点仍按「同会话延续优先、其次最早孩子」选 trunk。
+				const trunk = kids.find((kid) => spine.has(kid)) || kids.find((kid) => same(kid) && kid.rewound !== true) || kids.find(same) || kids[0]
 
 				const shape = new Map()
 				for (const kid of kids) shape.set(kid, outline(kid))
@@ -1849,13 +2027,15 @@ window.__ModuleLoader__.load({
 				// 撤回掉的轮次恒不在路径上——它就在当前会话里，limitOf 是 Infinity，
 				// 不挡一下的话整条废弃支线会跟着亮成"当前路径"。
 				node.active =
-					node.entry === undefined
-						? true
-						: node.rewound !== true && node.entry.turn <= (limitOf.has(node.session.id) ? limitOf.get(node.session.id) : -1)
+					node.synthetic !== undefined
+						? false
+						: node.entry === undefined
+							? true
+							: node.rewound !== true && node.entry.turn <= (limitOf.has(node.session.id) ? limitOf.get(node.session.id) : -1)
 				// 能不能分离：一路往上只要有哪个祖先有多个孩子就能。
 				// 父在前子在后遍历，所以这里可以直接吃父亲算好的结果 —— O(1)，
 				// 不用点击时再回溯，也不会因为别处新增/分离而过期。
-				node.canDetach = node.parent !== undefined && (node.parent.children.length > 1 || node.parent.canDetach === true)
+				node.canDetach = node.synthetic === undefined && node.parent !== undefined && (node.parent.children.length > 1 || node.parent.canDetach === true)
 				maxDepth = Math.max(maxDepth, node.depth)
 				maxColumn = Math.max(maxColumn, node.column || 0)
 			}
@@ -2013,6 +2193,136 @@ window.__ModuleLoader__.load({
 			let deepest
 			for (const node of nodes) if (node.active === true && (deepest === undefined || node.depth > deepest.depth)) deepest = node
 			return deepest || nodes[0]
+		}
+
+		// ===== window.js ===============================================
+
+		/**
+		 * 纵向行窗口：固定行高之后，屏幕能放几行、窗口从第几行开始、滚到哪。
+		 *
+		 * 这是 P1「固定行高 + 行窗口」的纯算术部分，不碰 React / DOM / 设置。
+		 * 目标语义（DESIGN.md「纵向：固定行高 + 行窗口」）：
+		 *
+		 *   · `visibleRows` 是窗口总行数（旧 `visibleDepth` 的新语义），0 = 不限；
+		 *   · 窗口以焦点行为中心，头尾夹紧；
+		 *   · 窗口比屏幕容量小：整块在可用高度里居中，不滚动；
+		 *   · 窗口比屏幕容量大：占满容量，只在窗口内部滚动；
+		 *   · `scrollRow` 是用户在窗口内部滚了多少行，不是全局滚动位置。
+		 *
+		 * 这里只算行号，不乘行高；像素换算留给 geometry.js。
+		 *
+		 * 小例子（容量 10、窗口 18、总行数 100、焦点第 50 行）：
+		 *   requested = 18，start = 50 − floor(18/2) = 41，viewportRows = 10，
+		 *   scrollMax = 8；scrollRow = 0 时看到 41..50，滚到底看到 49..58。
+		 */
+
+		/**
+		 * 屏幕能放几行。至少 1 行，避免除零 / 空图。
+		 * @param available - 可用高度（像素）
+		 * @param rowHeight - 固定行高（像素）
+		 * @returns 容量行数
+		 */
+		function rowCapacity(available, rowHeight) {
+			const height = Number.isFinite(rowHeight) && rowHeight > 0 ? rowHeight : 24
+			const room = Number.isFinite(available) && available > 0 ? available : 0
+			return Math.max(1, Math.floor(room / height))
+		}
+
+		/**
+		 * 算一帧的行窗口。
+		 *
+		 * @param {object} input
+		 * @param {number} input.totalRows - 折叠后图里一共几行
+		 * @param {number} input.capacity - 屏幕容量，通常来自 `rowCapacity`
+		 * @param {number} input.visibleRows - 窗口总行数；0 = 不限
+		 * @param {number} input.focusRow - 焦点行（0 起）
+		 * @param {number} [input.scrollRow] - 窗口内部已经滚了几行；省略 = 0
+		 * @returns {object} 窗口范围、滚动上限、居中偏移
+		 */
+		function windowPlan(input) {
+			const source = input || {}
+			const totalRows = Math.max(0, Math.trunc(Number(source.totalRows)) || 0)
+			const capacity = Math.max(1, Math.trunc(Number(source.capacity)) || 1)
+			const focusRow = Math.min(Math.max(0, Math.trunc(Number(source.focusRow)) || 0), Math.max(0, totalRows - 1))
+
+			if (totalRows === 0) {
+				return {
+					totalRows: 0, capacity, requested: 0, viewportRows: 0,
+					start: 0, viewportStart: 0, viewportEnd: 0, scrollRow: 0, scrollMax: 0,
+					offsetRows: Math.floor(capacity / 2), centered: true,
+				}
+			}
+
+			const want = Number.isFinite(source.visibleRows) ? Math.trunc(source.visibleRows) : 18
+			const requested = want <= 0 ? totalRows : Math.min(want, totalRows)
+			const viewportRows = Math.min(requested, capacity)
+			const start = Math.min(Math.max(0, focusRow - Math.floor(requested / 2)), totalRows - requested)
+			const scrollMax = Math.max(0, requested - viewportRows)
+			const rawScroll = Number.isFinite(source.scrollRow) ? Math.trunc(source.scrollRow) : 0
+			const scrollRow = Math.min(Math.max(0, rawScroll), scrollMax)
+			const viewportStart = start + scrollRow
+			const offsetRows = viewportRows < capacity ? Math.floor((capacity - viewportRows) / 2) : 0
+
+			return {
+				totalRows,
+				capacity,
+				requested,
+				viewportRows,
+				start,
+				viewportStart,
+				viewportEnd: viewportStart + viewportRows,
+				scrollRow,
+				scrollMax,
+				offsetRows,
+				centered: viewportRows < capacity,
+			}
+		}
+
+		/**
+		 * 把节点集合套进纵向行窗口。
+		 *
+		 * 输入是 buildGraph 的节点（每个都有 depth），输出是这一帧真正要画的节点、
+		 * 每个可见 depth 对应第几行，以及上 / 下各藏了几行。
+		 *
+		 * 窗口按 **depth 行**移动，不按节点移动：同一层的兄弟节点必须同进同出，
+		 * 否则一横排会缺一块。
+		 *
+		 * @param {Array} nodes - 全部图节点
+		 * @param {object} anchor - 焦点节点（用于决定窗口中心）；没有就取第一行
+		 * @param {object} options
+		 * @param {number} options.visibleRows - 窗口最多几行；0 = 全部
+		 * @param {number} options.capacity - 屏幕容量
+		 * @param {number} [options.scrollRow] - 窗口内滚了几行
+		 * @returns {object} plan + shown / rowOf / dimOf / topHidden / bottomHidden
+		 */
+		function windowView(nodes, anchor, options) {
+			const list = Array.isArray(nodes) ? nodes : []
+			const depths = [...new Set(list.map((node) => node.depth).filter((depth) => Number.isFinite(depth)))].sort((a, b) => a - b)
+			const depthRow = new Map(depths.map((depth, at) => [depth, at]))
+			const focusRow = anchor !== undefined && anchor !== null && depthRow.has(anchor.depth) ? depthRow.get(anchor.depth) : 0
+			const plan = windowPlan(Object.assign({}, options || {}, { totalRows: depths.length, focusRow }))
+			const rowOf = new Map()
+			const shown = new Set()
+			const dimOf = new Map()
+			const rings = 2
+			const last = plan.viewportRows - 1
+			for (const node of list) {
+				const at = depthRow.get(node.depth)
+				if (at === undefined || at < plan.viewportStart || at >= plan.viewportEnd) continue
+				shown.add(node)
+				const row = at - plan.viewportStart
+				rowOf.set(node.depth, row)
+				const edge = Math.min(row, last - row)
+				dimOf.set(node, node === anchor ? 0 : Math.max(0, rings - edge))
+			}
+			return Object.assign({}, plan, {
+				shown,
+				rowOf,
+				dimOf,
+				rows: plan.viewportRows,
+				topHidden: plan.viewportStart,
+				bottomHidden: Math.max(0, depths.length - plan.viewportEnd),
+			})
 		}
 
 		// ===== shapes.js ===============================================
@@ -3111,7 +3421,7 @@ window.__ModuleLoader__.load({
 		 *                   把解析权拿走 —— 而不是在这里再塞一个"是不是收藏"的开关。
 		 * @returns 一个 <span>
 		 */
-		function preview(want, color, size, dashed, override, iconScale) {
+		function preview(want, color, size, dashed, override, iconScale, iconPx) {
 			const spec = override === undefined || override === null ? shapeSpec(want) : override
 			// ⚠️ 选择器里看到的必须是**节点平时的样子**，所以走同一个 `paint`（非实心那一档）。
 			//    以前这里写死 0.3、树上普通节点又是不填 —— 于是选择器里挑的和树上画出来的
@@ -3131,7 +3441,7 @@ window.__ModuleLoader__.load({
 				// ⚠️ 字要按 `size / GLYPH_PAD` 画：这里的外框是固定的 size×size 小方块，
 				//    而带框的字占 `size × GLYPH_PAD`，照原尺寸画会从选择器按钮里溢出来。
 				//    缩回去之后单字正好填满这颗预览，和别的形状一样齐。
-			}, dotInside(spec, spec.glyph === undefined ? size : size / GLYPH_PAD, skin, 1.5, dashed, iconScale))
+			}, dotInside(spec, spec.glyph === undefined ? size : size / GLYPH_PAD, skin, 1.5, dashed, iconScale, iconPx))
 		}
 
 		/**
@@ -3281,9 +3591,9 @@ window.__ModuleLoader__.load({
 		 * @param stroke - 描边宽度，和同尺寸下方框类形状的边框一样粗
 		 * @returns 子节点，或 null
 		 */
-		function dotInside(shape, size, skin, stroke, dashed, iconScale) {
+		function dotInside(shape, size, skin, stroke, dashed, iconScale, iconPx) {
 			// 单个 Unicode / emoji：直接画图标，没有字框。
-			if (shape.glyph !== undefined && shape.icon === true) return h('span', { style: glyphIconStyle(shape, size, skin, iconScale) }, shape.glyph)
+			if (shape.glyph !== undefined && shape.icon === true) return h('span', { style: glyphIconStyle(shape, size, skin, iconScale, iconPx) }, shape.glyph)
 			// ⚠️ 多字标签**不能**直接当 <span> 的文本内容返回。那个 span 是 size×size 的方框，
 			//    两个字以上就会从右边糊出去（不是居中溢出）—— 这就是"超过 2 个字就不对劲"的
 			//    另一半。和多边形一样绝对居中，字号按字数自己缩，横向往两边等量溢出。
@@ -3344,16 +3654,17 @@ window.__ModuleLoader__.load({
 		 * @param skin - `paint` / `inkFor` 的结果
 		 * @returns 内联样式
 		 */
-		function glyphIconStyle(shape, size, skin, iconScale) {
+		function glyphIconStyle(shape, size, skin, iconScale, iconPx) {
 			const shift = Number.isFinite(shape.shift) ? shape.shift : 0
 			const scale = Number.isFinite(iconScale) ? Math.max(50, Math.min(200, iconScale)) : 120
+			const fontPx = Number.isFinite(iconPx) && iconPx > 0 ? iconPx : size * scale / 100
 			return {
 				position: 'absolute', left: shift === 0 ? '50%' : `calc(50% + ${shift}px)`, top: '50%',
 				transform: 'translate(-50%, -50%)',
 				width: `${drawnWidth(shape, size)}px`, height: `${shapeHeight(shape, size)}px`,
 				display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box',
 				borderWidth: 0, background: 'none', whiteSpace: 'nowrap', pointerEvents: 'none',
-				fontSize: `${size * scale / 100}px`, lineHeight: 1, textAlign: 'center',
+				fontSize: `${fontPx}px`, lineHeight: 1, textAlign: 'center',
 				color: skin.ink,
 			}
 		}
@@ -3457,13 +3768,16 @@ window.__ModuleLoader__.load({
 		 * @param room - 横向最多能占多宽（`railRoom` 算的）。省略 = 不设限
 		 * @returns 尺寸表 + 两个换算函数
 		 */
-		function railLayout(box, scale, rows, maxColumn, widestOf, room) {
-			const z = scaleZ(scale)
+		function railLayout(box, scale, rows, maxColumn, widestOf, room, rowHeight, sizes) {
+			const z = sizes !== undefined && sizes !== null ? Object.assign({}, Z, sizes) : scaleZ(scale)
 			const available = box.height - z.pad * 2
-			// 放不下就压行高（下限 rowMin）。鱼眼不额外占行：淡出的那两圈本来就在半径里面，
-			// 顶底不再留"放省略号"的空行。
-			const rowH = Math.max(z.rowMin, Math.min(z.row, available / Math.max(1, rows)))
-			const dotSize = Math.max(z.dotMin, Math.min(z.dot, rowH - z.dotPad))
+			// 固定行高：不再由 available / rows 反算。没给 rowHeight 时保留老算法，
+			// 给旧测试和别的调用方留一条明确的路。
+			const fixed = Number.isFinite(rowHeight) && rowHeight > 0
+			const rowH = fixed ? rowHeight : Math.max(z.rowMin, Math.min(z.row, available / Math.max(1, rows)))
+			// 行高很小时，上下留白也要跟着夹：否则 8px 行高 + 6px pad 会把点算得比行还高。
+			const padY = Math.min(z.dotPad, rowH * 0.25)
+			const dotSize = Math.max(Math.min(z.dotMin, rowH * 0.8), Math.min(z.dot, rowH - padY))
 			// ⚠️ 列距按**这棵树上真画出来最宽的那个形状**留，不能按点的直径留。
 			//    `Z.lane` 是圆点时代定的，只够放下 11px 的圆；收藏的五角星要 18.4px，
 			//    四角星（sparkle）更要 19.9px —— 硬塞进 17px 的列里，相邻两列就贴在一起。
@@ -3699,6 +4013,24 @@ window.__ModuleLoader__.load({
 		 */
 		function cardAnchor(railWidth, x, hitW) {
 			return railWidth - x + hitW / 2 + CARD_GAP
+		}
+
+		/**
+		 * 带子实际宽度：不超过用户设置，也不超过树自己画出来需要的宽度。
+		 *
+		 * 树很窄时继续占 240px 只会白空一条；树变宽时再跟着长。滚轮和 hover 不改树宽，
+		 * 所以带子不会因为浏览而抖；只有 agent 回答完 / 焦点换分支导致 graph 变了才重算。
+		 *
+		 * @param want - 设置里的上限（像素）
+		 * @param naturalWidth - 树自然画出来的宽度（railLayout 不传 room 时的 railWidth）
+		 * @param gap - 两侧各留多少
+		 * @returns 实际带子宽度；不想留或没有树就是 0
+		 */
+		function fitBand(want, naturalWidth, gap) {
+			if (!(Number.isFinite(want) && want > 0)) return 0
+			const pad = Number.isFinite(gap) ? gap : Z.gap
+			if (!(Number.isFinite(naturalWidth) && naturalWidth > 0)) return 0
+			return Math.min(want, Math.ceil(naturalWidth + 2 * pad))
 		}
 
 		/**
@@ -4003,7 +4335,7 @@ window.__ModuleLoader__.load({
 		function installDiagnostics(facts) {
 			if (typeof window === 'undefined') return
 			window.__dshTree = () => {
-				const { current, cwd, activeTurn, radiusText, view, scale, tuned, settings, picked, nodes, archived, sessionCount, sidebar } = facts
+				const { current, cwd, activeTurn, radiusText, view, dotBase, laneBase, tuned, settings, picked, nodes, archived, sessionCount, sidebar, browse, browseKey, scrollRow } = facts
 				return {
 					当前会话: current,
 					// 侧栏一棵都没折时先看这行：认出 0 行 = 宿主的行结构变了（sidebar.js 的 sessionIdOf 认不出来）
@@ -4011,10 +4343,11 @@ window.__ModuleLoader__.load({
 					工作目录: cwd,
 					滑到第几轮: activeTurn,
 					显示范围: radiusText,
-					省掉几个: view.hidden,
+					浏览态: browse === true ? `是，焦点 ${browseKey || '无'}，窗口滚 ${scrollRow || 0}` : '否（跟聊天当前轮）',
+					藏起几行: `上 ${view.topHidden} / 下 ${view.bottomHidden}`,
 					淡出几个: [...view.shown].filter((node) => view.dimOf.get(node) > 0).length,
-					缩放: `${scale}%`,
-					设置: `量法=${tuned.visibleMode} 层=${tuned.visibleDepth} 步=${tuned.visibleRadius} 缩放=${tuned.nodeScale} 可写=${settings.writable} 状态=${settings.status} 模式=${settings.mode}`,
+					尺寸: `点 ${dotBase}px / 列 ${laneBase}px`,
+					设置: `行高=${tuned.rowHeight} 行数=${tuned.visibleDepth} 点=${tuned.dotSize} 列=${tuned.laneWidth} 图标=${tuned.iconSize} 可写=${settings.writable} 状态=${settings.status} 模式=${settings.mode}`,
 					分支: picked.map(
 						(item) =>
 							`${shortId(item.id)} ← ${item.parentId ? shortId(item.parentId) : '根'} 岔路点=${item.forkTurn} 自有轮=${(item.turns || [])
@@ -5298,12 +5631,6 @@ window.__ModuleLoader__.load({
 		 * 卡片和 store 都是按表渲染的，不用改。
 		 */
 
-		/** 「按步数」的档位：10..60，最后一格是"不省略"。 */
-		const STEPS = Array.from({ length: RADIUS.max - RADIUS.min + 1 }, (_, i) => RADIUS.min + i).concat([RADIUS.off])
-
-		/** 「按层数」的档位：1..30，最后一格是"不省略"。 */
-		const LAYERS = Array.from({ length: DEPTH.max - DEPTH.min + 1 }, (_, i) => DEPTH.min + i).concat([DEPTH.off])
-
 		/** 占位带子的档位：0..600px，每档 20。 */
 		const BANDS = Array.from({ length: (BAND.max - BAND.min) / BAND.step + 1 }, (_, i) => BAND.min + i * BAND.step)
 
@@ -5315,99 +5642,95 @@ window.__ModuleLoader__.load({
 			return step === 0 ? '不占位' : `${step}px`
 		}
 
-		/** 缩放的档位：50%..250%，每档 10。 */
-		const SCALES = Array.from({ length: (SCALE.max - SCALE.min) / SCALE.step + 1 }, (_, i) => SCALE.min + i * SCALE.step)
+		/** 行高读数。 */
+		function rowText(step) {
+			return `${step}px`
+		}
 
-		/** 单个 Unicode / emoji 图标的字号档位：50%..200%，每档 10。 */
-		const ICON_SCALES = Array.from({ length: 16 }, (_, i) => 50 + i * 10)
+		/** 显示行数读数。 */
+		function rowsText(step) {
+			return step === ROWS.off ? '不限制' : `${step} 行`
+		}
+
+		/** 固定行高的档位：8..48，每档 4。 */
+		const ROW_STEPS = [8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48]
+
+		/** 显示行数的档位：6..80，最后一格是"不限制"。 */
+		const ROW_COUNTS = Array.from({ length: ROWS.max - ROWS.min + 1 }, (_, i) => ROWS.min + i).concat([ROWS.off])
+
+		/** 分叉年龄窗口的档位：0（全部）..200。 */
+		const BRANCH_STEPS = [0, 5, 10, 15, BRANCH.windowFallback, 30, 40, 60, 80, 120, 160, 200]
+
+		/** 最大展开分支数的档位：0（不限）..10。 */
+		const BRANCH_COLUMNS = Array.from({ length: 11 }, (_, i) => i)
+
+		/** 圆点直径的档位：6..20px，每档 1。 */
+		const DOT_STEPS = Array.from({ length: DOT.max - DOT.min + 1 }, (_, i) => DOT.min + i)
+
+		/** 列距的档位：10..40px，每档 2；默认值 17 单独留一格。 */
+		const LANE_STEPS = Array.from({ length: (LANE.max - LANE.min) / 2 + 1 }, (_, i) => LANE.min + i * 2).concat([LANE.fallback]).sort((a, b) => a - b)
+
+		/** 图标字号的档位：8..32px。 */
+		const ICON_STEPS = [8, 10, 12, 13, 14, 16, 18, 20, 24, 28, 32]
 
 		/**
 		 * 可以单独覆盖图标字号的状态。顺序就是设置卡里的顺序。
-		 * `0` = 跟随全局 `iconScale`；没有这个状态时也跟随全局。
+		 * `0` = 跟随全局 `iconSize`；没有这个状态时也跟随全局。
 		 */
 		const ICON_OVERRIDES = [
-			{ key: 'normal', field: 'plainIconScale', label: '普通轮', shape: 'plainShape' },
-			{ key: 'l2', field: 'l2IconScale', label: 'L2 摘要', shape: 'l2Shape' },
-			{ key: 'l1', field: 'l1IconScale', label: 'L1 操作', shape: 'l1Shape' },
-			{ key: 'compact', field: 'nativeIconScale', label: '原生压缩', shape: 'nativeShape' },
-			{ key: 'empty', field: 'emptyIconScale', label: '空节点', shape: 'emptyShape' },
-			{ key: 'favorite', field: 'favoriteIconScale', label: '收藏', shape: 'favoriteShape' },
+			{ key: 'normal', field: 'plainIconSize', label: '普通轮', shape: 'plainShape' },
+			{ key: 'l2', field: 'l2IconSize', label: 'L2 摘要', shape: 'l2Shape' },
+			{ key: 'l1', field: 'l1IconSize', label: 'L1 操作', shape: 'l1Shape' },
+			{ key: 'compact', field: 'nativeIconSize', label: '原生压缩', shape: 'nativeShape' },
+			{ key: 'empty', field: 'emptyIconSize', label: '空节点', shape: 'emptyShape' },
+			{ key: 'favorite', field: 'favoriteIconSize', label: '收藏', shape: 'favoriteShape' },
 		]
 
-		/**
-		 * 一档的人话。
-		 * @param step - 档位值
-		 */
-		function stepText(step) {
-			return step === RADIUS.off ? '不省略' : `${step} 步`
+		/** 圆点直径：缺省 / 脏值都回到 11px。 */
+		function dotPxOf(values) {
+			const raw = values === undefined || values === null ? undefined : values.dotSize
+			return Math.max(DOT.min, Math.min(DOT.max, Number.isFinite(raw) ? raw : DOT.fallback))
+		}
+
+		/** 列距：缺省 / 脏值都回到 17px。 */
+		function laneWidthOf(values) {
+			const raw = values === undefined || values === null ? undefined : values.laneWidth
+			return Math.max(LANE.min, Math.min(LANE.max, Number.isFinite(raw) ? raw : LANE.fallback))
 		}
 
 		/**
-		 * 「按层数」一档的人话。
-		 * @param step - 档位值
-		 */
-		function layerText(step) {
-			return step === DEPTH.off ? '不省略' : `${step} 层`
-		}
-
-		/**
-		 * 显示范围的两种量法。**二选一**，`visibleMode` 说了算，两边各记各的档位，
-		 * 来回切换不会把对方的值冲掉。设置卡里左右各画一半（左 = 默认的按层数）。
-		 */
-		const VISIBLE = [
-			{
-				mode: 'depth', field: 'visibleDepth', label: '按层数', steps: LAYERS, text: layerText, fallback: DEPTH.fallback,
-				hint: '只画与当前这一轮相差指定层数以内的节点。同一层要么都画，要么都不画。',
-			},
-			{
-				mode: 'step', field: 'visibleRadius', label: '按步数', steps: STEPS, text: stepText, fallback: RADIUS.fallback,
-				hint: '只画与当前这一轮相距指定步数以内的节点。父节点算 1 步，父节点的另一个孩子算 2 步。',
-			},
-		]
-
-		/** `visibleMode` 认的值。 */
-		const isMode = (value) => VISIBLE.some((one) => one.mode === value)
-
-		/**
-		 * 这一帧到底画多大一片：量法 + 上限 + 读数。**rail 和设置卡共用这一个出口**，
-		 * 免得两边各自兜底、各兜各的。
-		 * @param values - 设置里存的值
-		 * @returns `{mode, limit, text, spec}`
-		 */
-		function visibleRange(values) {
-			const tuned = values || {}
-			const spec = VISIBLE.find((one) => one.mode === tuned.visibleMode) || VISIBLE[0]
-			const limit = Number.isFinite(tuned[spec.field]) ? tuned[spec.field] : spec.fallback
-			return { mode: spec.mode, limit, text: spec.text(limit), spec }
-		}
-
-		/**
-		 * 缩放档位的人话。
-		 * @param step - 百分比
-		 */
-		function scaleText(step) {
-			return `${step}%`
-		}
-
-		/**
-		 * 单个 Unicode / emoji 图标的字号百分比。缺省 / 脏值都回到 120%。
+		 * 单个 Unicode / emoji 图标的绝对字号（像素）。0 / 脏值都回落到全局 13px。
 		 * 只影响图标本身，不影响多字标签和几何形状。
 		 * @param values - 设置里存的值
-		 * @returns 50..200 的百分比
+		 * @param state - 节点状态；给了就查这个状态的覆盖项
+		 * @returns 8..32 的像素值
 		 */
-		function iconScaleOf(values, state) {
-			const raw = values === undefined || values === null ? undefined : values.iconScale
-			const base = Math.max(50, Math.min(200, Number.isFinite(raw) ? raw : 120))
+		function iconSizeOf(values, state) {
+			const raw = values === undefined || values === null ? undefined : values.iconSize
+			const base = Math.max(ICON.min, Math.min(ICON.max, Number.isFinite(raw) ? raw : ICON.fallback))
 			if (state === undefined || state === null) return base
 			const one = ICON_OVERRIDES.find((row) => row.key === state)
 			if (one === undefined) return base
 			const override = values[one.field]
-			return Number.isFinite(override) && override > 0 ? Math.max(50, Math.min(200, override)) : base
+			return Number.isFinite(override) && override > 0 ? Math.max(ICON.min, Math.min(ICON.max, override)) : base
 		}
 
-		/** 覆盖档位的人话：0 不是"0%"，是"跟随全局"。 */
-		function iconScaleText(step) {
-			return step === 0 ? '跟随全局' : `${step}%`
+		/** 图标字号读数：0 不是"0px"，是"跟随全局"。 */
+		function iconSizeText(step) {
+			return step === 0 ? '跟随全局' : `${step}px`
+		}
+
+		/** 固定行高：缺省 / 脏值都回到 24px。 */
+		function rowHeightOf(values) {
+			const raw = values === undefined || values === null ? undefined : values.rowHeight
+			return Math.max(ROW.min, Math.min(ROW.max, Number.isFinite(raw) ? raw : ROW.fallback))
+		}
+
+		/** 窗口行数：缺省 / 脏值都回到 18 行；0 = 不限制。 */
+		function visibleRows(values) {
+			const raw = values === undefined || values === null ? undefined : values.visibleDepth
+			const value = Number.isFinite(raw) ? Math.trunc(raw) : ROWS.fallback
+			return value <= 0 ? 0 : Math.min(ROWS.max, value)
 		}
 
 		const isHex = (value) => typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value)
@@ -5477,23 +5800,33 @@ window.__ModuleLoader__.load({
 		 * `kind` 决定用哪种控件；`accept` 决定什么样的值算数（host 那边存的是任意 JSON）。
 		 */
 		const FIELDS = [
-			// 显示范围是**一项设置、三个字段**：一个量法 + 两个各自的上限。
-			// `group: 'visible'` 让设置卡把它们收进同一个方框里左右排开，别一项一行 ——
-			// 二选一的东西分成三行，看着就像三项互不相干的设置。
-			{ field: 'visibleMode', kind: 'mode', group: 'visible', label: '显示范围', fallback: VISIBLE[0].mode, accept: isMode, hint: '' },
-			...VISIBLE.map((one) => ({
-				field: one.field, kind: 'range', group: 'visible', label: `显示范围（${one.label}）`,
-				steps: one.steps, text: one.text, fallback: one.fallback, accept: Number.isFinite, hint: one.hint,
-			})),
-			{ field: 'nodeScale', kind: 'range', label: '节点大小', steps: SCALES, text: scaleText, fallback: SCALE.fallback, accept: Number.isFinite,
-				hint: '点、连线、列间距、命中区一起等比例缩放。' },
-			{ field: 'iconScale', kind: 'range', label: 'Unicode 图标大小', steps: ICON_SCALES, text: scaleText, fallback: 120, accept: Number.isFinite,
-				hint: '单个 Unicode 字符 / emoji 图标的字号，占节点直径的比例。多字标签和几何形状不受影响。' },
+			// 固定行高和窗口行数是两个独立的纵向参数：行高管密度，行数管一次看多远。
+			{ field: 'rowHeight', kind: 'range', label: '行高', steps: ROW_STEPS, text: rowText, fallback: ROW.fallback,
+				accept: (value) => Number.isFinite(value) && value >= ROW.min && value <= ROW.max,
+				hint: '固定像素高；8px 很挤，24px 是默认，48px 很松。' },
+			{ field: 'visibleDepth', kind: 'range', label: '显示行数', steps: ROW_COUNTS, text: rowsText, fallback: ROWS.fallback,
+				accept: (value) => Number.isFinite(value) && value >= 0 && value <= ROWS.max,
+				hint: '窗口最多显示几行；屏幕放不下时在窗口内用滚轮移动，0 = 不限制。' },
+			{ field: 'branchWindow', kind: 'range', label: '分支展开窗口', steps: BRANCH_STEPS, text: (step) => (step === 0 ? '全部展开' : `${step} 轮`), fallback: BRANCH.windowFallback,
+				accept: (value) => Number.isFinite(value) && value >= BRANCH.windowMin && value <= BRANCH.windowMax,
+				hint: '分叉点离焦点超过这么多轮的分支默认折成摘要节点；0 = 全部展开。' },
+			{ field: 'maxBranchColumns', kind: 'range', label: '最多展开分支', steps: BRANCH_COLUMNS, text: (step) => (step === 0 ? '不限制' : `${step} 条`), fallback: BRANCH.colsFallback,
+				accept: (value) => Number.isFinite(value) && value >= BRANCH.colsMin && value <= BRANCH.colsMax,
+				hint: '超出预算的侧分支折成摘要节点；0 = 不限制。' },
+			{ field: 'dotSize', kind: 'range', label: '节点直径', steps: DOT_STEPS, text: rowText, fallback: DOT.fallback,
+				accept: (value) => Number.isFinite(value) && value >= DOT.min && value <= DOT.max,
+				hint: '普通圆点的像素直径；压缩 / 收藏形状按比例画。' },
+			{ field: 'laneWidth', kind: 'range', label: '列距', steps: LANE_STEPS, text: rowText, fallback: LANE.fallback,
+				accept: (value) => Number.isFinite(value) && value >= LANE.min && value <= LANE.max,
+				hint: '相邻列的基准间距；形状更宽时自动让位。' },
+			{ field: 'iconSize', kind: 'range', label: '图标字号', steps: ICON_STEPS, text: rowText, fallback: ICON.fallback,
+				accept: (value) => Number.isFinite(value) && value >= ICON.min && value <= ICON.max,
+				hint: '单个 Unicode / emoji 图标的绝对字号；多字标签和几何形状不受影响。' },
 			// 覆盖项不排在上面：它们只在对应状态的形状是单字符图标时才有意义，设置卡里单独一组。
 			...ICON_OVERRIDES.map((one) => ({
-				field: one.field, kind: 'range', group: 'iconSize', label: `${one.label}图标大小`,
-				steps: [0, ...ICON_SCALES], text: iconScaleText, fallback: 0,
-				accept: (value) => value === 0 || (Number.isFinite(value) && value >= 50 && value <= 200), hint: '',
+				field: one.field, kind: 'range', group: 'iconSize', label: `${one.label}图标字号`,
+				steps: [0, ...ICON_STEPS], text: iconSizeText, fallback: 0,
+				accept: (value) => value === 0 || (Number.isFinite(value) && value >= ICON.min && value <= ICON.max), hint: '',
 			})),
 			// 聊天区右侧给树垫出来的带子。拖树左边那条分隔线也能改，存的是任意像素，滑杆只给整档。
 			{ field: 'railBand', kind: 'range', label: '会话森林占位宽度', steps: BANDS, text: bandText, fallback: BAND.fallback, accept: Number.isFinite,
@@ -6602,6 +6935,187 @@ window.__ModuleLoader__.load({
 			)
 		}
 
+		// ===== panel-bridge.js =========================================
+
+		/**
+		 * Rail 与右侧栏局部页之间的一张小桥。
+		 *
+		 * 局部页是独立 slot，拿不到 Rail 的 graph；而树又只在 Rail 里算。这里只放
+		 * "当前会话 + 折叠图 + 全量图"三样引用，不读盘、不发请求。
+		 *
+		 * 没有订阅者时它就是三个变量； Rail 每帧 publish 一次，右侧栏页按需取快照。
+		 */
+
+		let state = { sessionId: undefined, graph: undefined, fullGraph: undefined }
+		const fans = new Set()
+
+		/**
+		 * 发布当前树。引用没变就不通知，免得 Rail 每一帧都把右侧栏重画一遍。
+		 * @param next - {sessionId, graph, fullGraph}
+		 */
+		function publishPanelState(next) {
+			if (next === undefined || next === null) return
+			if (state.sessionId === next.sessionId && state.graph === next.graph && state.fullGraph === next.fullGraph) return
+			state = { sessionId: next.sessionId, graph: next.graph, fullGraph: next.fullGraph }
+			for (const fn of [...fans]) fn()
+		}
+
+		/** @returns 当前快照 */
+		function panelState() {
+			return state
+		}
+
+		/**
+		 * 订阅树变化。
+		 * @param fn - 回调
+		 * @returns 退订函数
+		 */
+		function subscribePanel(fn) {
+			fans.add(fn)
+			return () => fans.delete(fn)
+		}
+
+		// ===== local-panel.js ==========================================
+
+		/**
+		 * 局部细节视图：中键节点后打开。
+		 *
+		 * 左 / 上：整棵会话树（**不参与导轨的横向折叠**）；
+		 * 右 / 下：焦点前后几轮的摘要卡（数据来自 /detail）。
+		 *
+		 * 它先是 shell.overlay 里的浮层；宿主有 sidebarRight 时换成右侧栏的事另做，
+		 * 但这一层的树 / 卡数据模型不变。
+		 */
+
+		const FONT = '-apple-system,"Segoe UI","PingFang SC",sans-serif'
+
+		/**
+		 * 焦点前后几轮的摘要卡。
+		 * @param props - {api, fullGraph, focus, sessionId, onFocus, onJump, onClose}
+		 */
+		function LocalPanel(props) {
+			const { fullGraph, focus, sessionId, onFocus, onJump, onClose } = props
+			const sidebar = props.variant === 'sidebar'
+			const focusTurn = focus !== undefined && focus !== null && focus.entry !== undefined ? focus.entry.turn : undefined
+			const [data, setData] = react.useState(null)
+			const treeRef = react.useRef(null)
+
+			react.useEffect(() => {
+				if (focusTurn === undefined) return undefined
+				let alive = true
+				setData({ loading: true, turns: [] })
+				getJson('/detail', { session: sessionId, turn: String(focusTurn), radius: '4' })
+					.then((body) => { if (alive) setData({ loading: false, turns: body.turns || [] }) })
+					.catch((error) => { if (alive) setData({ loading: false, turns: [], error: String(error && error.message ? error.message : error) }) })
+				return () => { alive = false }
+			}, [sessionId, focusTurn])
+
+			// 焦点变化时把树里的那一行滚进视野；不改变聊天滚动。
+			react.useEffect(() => {
+				const root = treeRef.current
+				if (root === null || root === undefined) return
+				const row = root.querySelector && root.querySelector('[data-local-focus="1"]')
+				if (row !== undefined && row !== null && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'nearest' })
+			}, [focus && focus.key])
+
+			const nodes = ((fullGraph && fullGraph.nodes) || [])
+				.filter((node) => node.synthetic === undefined)
+				.slice()
+				.sort((left, right) => left.depth - right.depth || (left.entry && left.entry.time || 0) - (right.entry && right.entry.time || 0))
+			const labelOf = (node) => {
+				if (node.kind === 'empty') return '新对话'
+				return '#' + node.entry.turn + ' ' + ((node.entry.prompt || '').slice(0, 46) || '（没有提问预览）')
+			}
+			const focused = (node) => focus !== undefined && focus !== null && node.key === focus.key
+			const narrow = typeof window !== 'undefined' && window.innerWidth < 760
+
+			const tree = h('div', {
+				ref: treeRef,
+				style: { flex: narrow ? '0 0 42%' : '1 1 52%', minWidth: 0, overflowY: 'auto', borderRight: narrow ? 0 : '1px solid ' + C.line, borderBottom: narrow ? '1px solid ' + C.line : 0, padding: '4px 0' },
+			}, nodes.map((node) => h('button', {
+				key: node.key, type: 'button',
+				'data-local-focus': focused(node) ? '1' : '0',
+				onClick: () => onFocus(node),
+				onDoubleClick: () => { if (node.entry !== undefined) onJump(node.entry) },
+				style: { display: 'block', width: '100%', padding: '3px 8px 3px ' + (8 + Math.min(10, node.depth) * 10) + 'px', border: 0, background: focused(node) ? 'rgba(88,166,255,.16)' : 'transparent', color: focused(node) ? C.text : C.muted, textAlign: 'left', font: '11px/1.45 ' + FONT, cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+				title: labelOf(node),
+			}, labelOf(node))))
+
+			const cards = data === null || data.loading === true
+				? h('div', { style: { padding: '10px', color: C.muted, font: '12px/1.5 ' + FONT } }, '读取局部记录…')
+				: data.error !== undefined
+					? h('div', { style: { padding: '10px', color: C.muted, font: '12px/1.5 ' + FONT } }, '读不到：' + data.error)
+					: h('div', { style: { padding: '2px 0' } }, (data.turns || []).map((entry) => h('button', {
+						key: 'c' + entry.turn, type: 'button',
+						onClick: () => onJump(entry),
+						style: { display: 'block', width: '100%', padding: '7px 9px', border: 0, borderTop: '1px solid ' + C.line, background: entry.turn === focusTurn ? 'rgba(88,166,255,.10)' : 'transparent', color: C.text, textAlign: 'left', font: '12px/1.5 ' + FONT, cursor: 'pointer' },
+					}, [
+						h('div', { key: 'h', style: { color: C.muted, font: '11px/1.4 ' + FONT } }, '#' + entry.turn + (entry.folded && entry.folded.level === 'l2' ? ' · L2 摘要' : '') + (entry.rewound === true ? ' · 已撤回' : '') + (entry.l1Folds ? ' · L1×' + entry.l1Folds : '')),
+						h('div', { key: 'p', style: { marginTop: '2px', whiteSpace: 'pre-wrap' } }, entry.prompt || '（没有提问预览）'),
+						entry.summary ? h('div', { key: 's', style: { marginTop: '4px', padding: '4px 6px', borderLeft: '2px solid ' + C.line, color: C.muted, whiteSpace: 'pre-wrap' } }, entry.summary) : h('div', { key: 'ns', style: { marginTop: '3px', color: C.muted, fontSize: '11px' } }, '摘要未生成'),
+						entry.answer ? h('div', { key: 'a', style: { marginTop: '4px', color: C.muted, whiteSpace: 'pre-wrap' } }, entry.answer) : null,
+					].filter(Boolean))))
+
+			return h('div', {
+				style: sidebar
+					? { position: 'relative', width: '100%', height: '100%', display: 'flex', flexDirection: 'column', background: C.card, overflow: 'hidden', pointerEvents: 'auto' }
+					: { position: 'fixed', left: '8px', top: '8px', width: narrow ? 'calc(100vw - 16px)' : 'min(760px, calc(100vw - 32px))', height: 'calc(100vh - 16px)', zIndex: 60, display: 'flex', flexDirection: 'column', border: '1px solid ' + C.line, borderRadius: '8px', background: C.card, boxShadow: '0 10px 36px rgba(0,0,0,.35)', overflow: 'hidden', pointerEvents: 'auto' },
+			}, [
+				h('div', { key: 't', style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', padding: '7px 9px', borderBottom: '1px solid ' + C.line, font: '12px/1.4 ' + FONT, color: C.text } }, [
+					h('span', { key: 'n', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, (focus && focus.session && focus.session.title ? focus.session.title : '局部详情') + (focus && focus.entry ? ' · #' + focus.entry.turn : '')),
+					sidebar ? null : h('button', { key: 'x', type: 'button', 'aria-label': '关闭局部视图', onClick: onClose, style: { border: 0, background: 'transparent', color: C.muted, cursor: 'pointer', font: '14px/1' } }, '×'),
+				]),
+				h('div', { key: 'b', style: { display: 'flex', flexDirection: narrow ? 'column' : 'row', flex: 1, minHeight: 0 } }, [tree, h('div', { key: 'c', style: { flex: '1 1 48%', minWidth: 0, overflowY: 'auto' } }, cards)]),
+			])
+		}
+
+		/**
+		 * 右侧栏里的局部页。
+		 *
+		 * Rail 把当前树发布到 panel-bridge；这里只按 tab 的 navigation.params 找焦点。
+		 * 服务晚到 / 树还没算好时给空态，不抛错。
+		 */
+		function SidebarLocalView(props) {
+			const api = (props && props.api) || {}
+			const useTabInfo = props && props.useTabInfo
+			let info
+			try {
+				info = typeof useTabInfo === 'function' ? useTabInfo() : undefined
+			} catch {
+				info = undefined
+			}
+			const params = (info && info.tab && info.tab.navigation && info.tab.navigation.params) || {}
+			const [shared, setShared] = react.useState(() => panelState())
+			const [focused, setFocused] = react.useState(null)
+			react.useEffect(() => subscribePanel(() => setShared(panelState())), [])
+
+			const graph = shared.fullGraph || shared.graph
+			const wanted = typeof params.key === 'string' ? params.key : undefined
+			const found = graph && wanted !== undefined ? graph.nodes.find((node) => node.key === wanted) : undefined
+			react.useEffect(() => {
+				if (found !== undefined) setFocused(found)
+			}, [found && found.key, graph])
+
+			if (params.session === undefined || params.turn === undefined) {
+				return h('div', { style: { padding: '12px', color: C.muted, font: '12px/1.5 ' + FONT } }, '没有焦点轮次')
+			}
+			if (graph === undefined || found === undefined) {
+				return h('div', { style: { padding: '12px', color: C.muted, font: '12px/1.5 ' + FONT } }, '会话森林还没准备好')
+			}
+			return h(LocalPanel, {
+				variant: 'sidebar',
+				fullGraph: graph,
+				focus: focused || found,
+				sessionId: params.session,
+				onFocus: (node) => setFocused(node),
+				onJump: (entry) => api.jump(params.session, entry.turn, entry.seq),
+				onClose: () => {
+					const actions = info && info.tab && info.tab.actions
+					if (actions && typeof actions.close === 'function') actions.close()
+				},
+			})
+		}
+
 		// ===== ui-settings.js ==========================================
 
 		/**
@@ -6823,47 +7337,6 @@ window.__ModuleLoader__.load({
 				])
 			}
 
-			/**
-			 * 显示范围：一个方框里左右两半，左边按层数（默认）右边按步数，**只有一个生效**。
-			 *
-			 * 两半各记各的档位，来回切不会把对方的值冲掉。没选中那半的滑杆**照样能拖** ——
-			 * 禁用掉的话，想改另一种量法就得先点标题再回来拖，白多一步；拖谁就顺手选谁。
-			 */
-			const visible = () => {
-				const now = visibleRange({
-					visibleMode: valueOf('visibleMode'),
-					visibleDepth: valueOf('visibleDepth'),
-					visibleRadius: valueOf('visibleRadius'),
-				})
-				const fields = ['visibleMode', ...VISIBLE.map((one) => one.field)]
-				return h('div', { key: 'visible', style: S.field }, [
-					head('显示范围', now.text, fields),
-					h('div', { key: 'tw', style: S.two }, VISIBLE.map((one) => {
-						const picked = one.mode === now.mode
-						const at = Math.max(0, one.steps.indexOf(valueOf(one.field)))
-						return h('div', { key: one.mode, style: S.half(picked) }, [
-							h('button', {
-								key: 'm', type: 'button', disabled: !on, style: S.mode(on),
-								onClick: () => put('visibleMode', one.mode),
-							}, [
-								h('span', { key: 't', style: S.tick(picked) }),
-								h('span', { key: 'l' }, one.label),
-								h('span', { key: 'v', style: S.read }, one.text(one.steps[at])),
-							]),
-							h('input', {
-								key: 'i', type: 'range', min: 0, max: one.steps.length - 1, step: 1, value: at,
-								disabled: !on, style: S.range(on),
-								onChange: (event) => {
-									put(one.field, one.steps[Number(event.target.value)])
-									if (!picked) put('visibleMode', one.mode)
-								},
-							}),
-						])
-					})),
-					h('p', { key: 'p', style: S.hint }, now.spec.hint),
-				])
-			}
-
 			/** 剩下的滑杆项（节点大小），仍然一项一行。 */
 			const row = (spec) => {
 				const now = valueOf(spec.field)
@@ -6917,13 +7390,12 @@ window.__ModuleLoader__.load({
 				else put(field, CUSTOM + cut)
 			}
 
-			const iconScaleFor = (state) => {
-				const values = { iconScale: valueOf('iconScale') }
+			const iconSizeFor = (state) => {
+				const values = { iconSize: valueOf('iconSize') }
 				for (const one of ICON_OVERRIDES) values[one.field] = valueOf(one.field)
-				return iconScaleOf(values, state)
+				return iconSizeOf(values, state)
 			}
-			const iconScale = iconScaleFor()
-			const shapes = (field, now, color, dashed, extra, scale = iconScale) =>
+			const shapes = (field, now, color, dashed, extra, iconPx = iconSizeFor()) =>
 				h('div', { key: 'sp', style: S.picks }, [
 					// 额外那几格：目前只有收藏那一行的五角星。它**故意不在 SHAPES 里**
 					// （进了就会出现在四个角色的选择器里，"哪个是收藏"当场失效），
@@ -6933,14 +7405,14 @@ window.__ModuleLoader__.load({
 							key: one, type: 'button', disabled: !on, title: one,
 							style: S.chip(now === one, on),
 							onClick: () => put(field, one),
-						}, preview(one, color, 13, dashed, favShape(one), scale)),
+						}, preview(one, color, 13, dashed, favShape(one), undefined, iconPx)),
 					),
 					...PICK_SHAPES.map((one) =>
 						h('button', {
 							key: one.value, type: 'button', disabled: !on, title: one.value,
 							style: S.chip(now === one.value, on),
 							onClick: () => put(field, one.value),
-						}, preview(one.value, color, 13, dashed, undefined, scale)),
+						}, preview(one.value, color, 13, dashed, undefined, undefined, iconPx)),
 					),
 					// 传图：选完立刻在浏览器里缩成 ICON_EDGE 见方的 PNG 再上传，见 shrink()
 					h('label', {
@@ -6949,7 +7421,7 @@ window.__ModuleLoader__.load({
 						style: S.chip(String(now).startsWith(PICTURE), on),
 					}, [
 						String(now).startsWith(PICTURE)
-							? preview(now, color, 15, dashed, undefined, scale)
+							? preview(now, color, 15, dashed, undefined, undefined, iconPx)
 							// ⚠️ 别放 emoji —— 这里一度是 🖼，在 用户 那台 Windows 上是个豆腐块。
 							//    详情卡里那颗同理，两处要一起改。
 							: h('span', { key: 'p', style: { fontSize: '13px', lineHeight: 1, color: 'var(--dsw-alias-label-secondary)' } }, '+'),
@@ -7020,7 +7492,7 @@ window.__ModuleLoader__.load({
 				const isIcon = shapeSpec(valueOf(spot.shape)).icon === true
 				return h('div', { key: spot.key, style: S.field }, [
 					head(spot.label, '', override === undefined ? [spot.shape] : [spot.shape, override.field]),
-					shapes(spot.shape, valueOf(spot.shape), tint, spot.key === 'empty', spot.extra, iconScaleFor(spot.key)),
+					shapes(spot.shape, valueOf(spot.shape), tint, spot.key === 'empty', spot.extra, iconSizeFor(spot.key)),
 					iconSizeControl(override, isIcon),
 					h('p', { key: 'p', style: S.hint }, spot.hint),
 				])
@@ -7033,17 +7505,17 @@ window.__ModuleLoader__.load({
 			const iconSizeControl = (one, active) => {
 				if (one === undefined || !active) return null
 				const raw = valueOf(one.field)
-				const base = iconScaleFor()
+				const base = iconSizeFor()
 				return h('div', { key: 'sz', style: S.inline }, [
-					h('label', { key: 'l', style: S.inlineLabel }, '图标大小'),
+					h('label', { key: 'l', style: S.inlineLabel }, '图标字号'),
 					h('select', {
 						key: 'v', value: String(raw), disabled: !on,
-						'aria-label': `${one.label}图标大小`,
+						'aria-label': `${one.label}图标字号`,
 						style: S.select(on),
 						onChange: (event) => put(one.field, Number(event.target.value)),
 					}, [
-						h('option', { key: 'auto', value: '0' }, `跟随全局（${base}%）`),
-						...ICON_SCALES.map((step) => h('option', { key: step, value: String(step) }, `${step}%`)),
+						h('option', { key: 'auto', value: '0' }, `跟随全局（${base}px）`),
+						...ICON_STEPS.map((step) => h('option', { key: step, value: String(step) }, `${step}px`)),
 					]),
 				])
 			}
@@ -7087,8 +7559,7 @@ window.__ModuleLoader__.load({
 				]),
 				open
 					? h('div', { key: 'b', style: S.body }, [
-							visible(),
-							...FIELDS.filter((spec) => spec.kind === 'range' && spec.group !== 'visible' && spec.group !== 'iconSize').map(row),
+							...FIELDS.filter((spec) => spec.kind === 'range' && spec.group !== 'iconSize').map(row),
 							...FIELDS.filter((spec) => spec.kind === 'switch').map(flag),
 							group('shape', '压缩与摘要形状', '形状只表达这一轮处于什么压缩 / 摘要状态；自定义字里单个 Unicode / emoji 直接画图标，两个字以上才加框。', SHAPE_ROWS.map(shapeRow)),
 							group('special', '特殊形状', '空节点和收藏不是压缩状态，但同样可以挑形状。', SPECIAL_SHAPE_ROWS.map(shapeRow)),
@@ -7122,22 +7593,81 @@ window.__ModuleLoader__.load({
 			// → 换成"点一下开卡片，再点一下才跳"。判据和切换时机见 pointer.js。
 			const canHover = useHover()
 			const tuned = settings.values || {}
-			// 画多大一片：量法（按层数 / 按步数）+ 上限，兜底也在里面，见 visibleRange
-			const range = visibleRange(tuned)
+			// 纵向：固定行高 + 窗口行数。兜底都在 settings-model 里，别在渲染里各写一套。
+			const rowHeight = rowHeightOf(tuned)
+			const windowRows = visibleRows(tuned)
 			// 主题：每个字段各自回退，缺一项不影响其他项
 			// 没改过的颜色跟着配色方案 + 明暗走，改过的钉死（见 themeFrom）
 			const theme = themeFrom(tuned, settings.user)
-			const scale = Number.isFinite(tuned.nodeScale) ? tuned.nodeScale : SCALE.fallback
-			const iconScaleFor = (state) => iconScaleOf(tuned, state)
+			const dotBase = dotPxOf(tuned)
+			const laneBase = laneWidthOf(tuned)
+			const iconSizeFor = (state) => iconSizeOf(tuned, state)
 			// 0.1.5 直接给 current，0.2 要从列表项的 retainedBy 里找（tree.js 的 currentOf）
 			const current = currentOf(listState)
 			// 最后一次点击的节点；和 activeTurn 各自表达"点过哪里"和"现在看到哪里"。
 			// 不按会话清空：点跨会话节点后，目标树里同名 key 还在，热点要能跟着过去。
 			const [hotspot, setHotspot] = react.useState(null)
+			// 浏览态：滚轮 / 点节点进入。焦点独立于 activeTurn，聊天滚动和新消息都不改它。
+			const [browse, setBrowse] = react.useState(false)
+			const [browseKey, setBrowseKey] = react.useState(null)
+			const [browseSession, setBrowseSession] = react.useState(null)
+			const browsePending = react.useRef(null)
+			const [scrollRow, setScrollRow] = react.useState(0)
+			// 折叠摘要节点点开后列出的隐藏分支 / 省略段。更重型的局部侧栏是 P2，这里先用一个轻量浮层。
+			const [foldList, setFoldList] = react.useState(null)
+			// 局部细节视图：中键节点后打开。focus 是图节点，不是聊天轮次 —— 面板有自己的焦点。
+			const [local, setLocal] = react.useState(null)
+			const openLocal = (node) => {
+				if (node === undefined || node === null || node.entry === undefined) return
+				setFoldList(null)
+				if (typeof api.localView === 'function' && api.localView({ session: node.session.id, turn: node.entry.turn, key: node.key })) return
+				setLocal(node)
+			}
+			// 滚轮状态放 ref：监听器只挂一次，每帧把当前窗口/焦点写进来。
+			const wheelState = react.useRef({ max: 0, scrollRow: 0, focus: undefined, browse: false })
 			const cwd = current && listState.byId[current] ? listState.byId[current].cwd : undefined
 			// 点击跳转钉住的那一轮只在本会话里有意义：换了会话就解钉。
 			// （jump 自己也会换会话：它是 open 之后隔了 loadThrough + 60ms 才钉，这条效果早就跑完了，不会把它解掉。）
 			react.useEffect(() => unpinActiveTurn(), [current])
+			// 从侧栏切走会话时退出浏览；点节点跨会话跳转时 browseSession 已经先设成目标，
+			// 所以 current 变化后能对上，不会把刚进的浏览态清掉。
+			react.useEffect(() => {
+				// 跨会话点节点时 open 是异步的：先记下目标会话，等 current 真的到那边再放开，
+				// 否则这一帧会被误判成「用户从侧栏切走了」而把刚进的浏览态清掉。
+				if (browsePending.current !== null) {
+					if (current === browsePending.current) browsePending.current = null
+					return
+				}
+				if (browse && browseSession !== null && browseSession !== current) {
+					setBrowse(false)
+					setBrowseKey(null)
+					setBrowseSession(null)
+					setScrollRow(0)
+				}
+			}, [current, browse, browseSession])
+			// 导轨上的滚轮：只在窗口确实有溢出时接管；不退出浏览态。
+			// 监听器挂一次，当前窗口从 wheelState 里读，避免每次滚动重挂。
+			react.useEffect(() => {
+				const onWheel = (event) => {
+					const now = wheelState.current
+					if (!(now.max > 0)) return
+					const target = event.target
+					if (target && typeof target.closest === 'function') {
+						if (target.closest(`[${RAIL_MARK}]`) === null) return
+						if (target.closest(`[${CARD_MARK}]`) !== null) return
+					}
+					event.preventDefault()
+					if (!now.browse && now.focus !== undefined) {
+						setBrowse(true)
+						setBrowseKey(now.focus.key)
+						setBrowseSession(now.focus.session)
+					}
+					const step = event.deltaY > 0 ? 1 : -1
+					setScrollRow(Math.min(now.max, Math.max(0, now.scrollRow + step)))
+				}
+				document.addEventListener('wheel', onWheel, { passive: false })
+				return () => document.removeEventListener('wheel', onWheel, { passive: false })
+			}, [])
 			const [nonce, setNonce] = react.useState(0)
 			const [echo, setEcho] = react.useState(undefined)
 			const outlines = useOutlines(cwd, listState, nonce)
@@ -7240,9 +7770,27 @@ window.__ModuleLoader__.load({
 				return () => clearTimeout(timer)
 			}, [bandPending, tuned.railBand])
 			const bandWant = bandDrag !== null ? bandDrag : Number.isFinite(tuned.railBand) ? tuned.railBand : BAND.fallback
-			const band = bandWidth(bandWant, box === undefined ? undefined : box.width)
+			const bandMax = bandWidth(bandWant, box === undefined ? undefined : box.width)
 			const bandOn = box !== undefined && !!listState && !!current
-			react.useEffect(() => (bandOn && band > 0 ? installBand(band) : undefined), [band, bandOn])
+			// 实际带子宽度在拿到 graph 之后算：自然树宽 + 两侧留白，再夹到用户设置的上限。
+			// 这个 ref 让下面那个 effect 能在渲染后读到本帧的真实宽度。
+			const bandFit = react.useRef(0)
+			const bandTag = react.useRef(null)
+			react.useEffect(() => {
+				const px = bandOn ? Math.max(0, Math.round(bandFit.current)) : 0
+				if (px <= 0) {
+					if (bandTag.current !== null) { bandTag.current.remove(); bandTag.current = null }
+					return
+				}
+				if (bandTag.current === null) {
+					const tag = document.createElement('style')
+					tag.dataset.dshTree = 'band'
+					document.head.appendChild(tag)
+					bandTag.current = tag
+				}
+				bandTag.current.textContent = `[data-conversation-scroll]{padding-right:${px}px !important;box-sizing:border-box}`
+			})
+			react.useEffect(() => () => { if (bandTag.current !== null) { bandTag.current.remove(); bandTag.current = null } }, [])
 			const release = react.useCallback(() => {
 				if (locked.current) return
 				// ⚠️ 触摸设备上这条**整个不能跑**。手指没有"移开"这个状态，可 iOS 在别处一戳
@@ -7342,12 +7890,28 @@ window.__ModuleLoader__.load({
 				completed: (listState.byId[item.id] || {}).completed === true,
 				running: item.running === true || (listState.byId[item.id] || {}).running === true,
 			}))
+			const graphFocus = browse && browseKey !== null ? browseKey : Number.isFinite(activeTurn) ? keyOf(current, activeTurn) : undefined
 			let graph
 			try {
-				graph = picked.length > 0 ? buildGraph(marked, current, cutSet(shape.detached, picked), shape.adopted, treeOfSession(picked, shape.groupOf, current)) : undefined
+				graph = picked.length > 0 ? buildGraph(marked, current, cutSet(shape.detached, picked), shape.adopted, treeOfSession(picked, shape.groupOf, current), graphFocus, {
+					branchWindow: tuned.branchWindow,
+					maxBranchColumns: tuned.maxBranchColumns,
+					favorites,
+				}) : undefined
 			} catch (error) {
 				warn('建图失败，先拿上一棵顶着', error)
 			}
+			// 局部视图要看**整棵树**，不参与导轨的横向折叠；没有 foldOptions 的 buildGraph 就是旧的全量图。
+			let fullGraph
+			try {
+				fullGraph = picked.length > 0 ? buildGraph(marked, current, cutSet(shape.detached, picked), shape.adopted, treeOfSession(picked, shape.groupOf, current), graphFocus) : undefined
+			} catch (error) {
+				warn('局部视图建图失败', error)
+			}
+			react.useEffect(() => {
+				publishPanelState({ sessionId: current, graph, fullGraph: fullGraph || graph })
+			}, [current, graph, fullGraph])
+
 			const failed = outlines !== undefined && outlines.error !== undefined
 			if (graph !== undefined) lastGraph.current = { cwd, graph }
 			else if (!failed && lastGraph.current !== undefined && lastGraph.current.cwd === cwd) graph = lastGraph.current.graph
@@ -7395,20 +7959,37 @@ window.__ModuleLoader__.load({
 			}
 			void readTick // 只为让到点的那次 setReadTick 触发重画；值本身不用
 
-			// 省略太远的节点。上限 = 0 时 elide 全留，下面这一整套退化成原来的画法。
-			// 放在自诊断钩子前面，好让钩子能把"到底省了几个"一起倒出来。
-			const view = elide(graph.nodes, anchorNode(graph.nodes, activeTurn), range.limit, range.mode)
+			// 浏览态：焦点由点击 / 滚轮决定；否则跟聊天当前轮。
+			// 关键：聊天滚动只改 activeTurn，不改 browseKey；新消息也不清窗口。
+			const browseNode = browse && browseKey !== null ? graph.nodes.find((node) => node.key === browseKey) : undefined
+			const focusNode = browseNode === undefined ? anchorNode(graph.nodes, activeTurn) : browseNode
+			const capacity = rowCapacity(box.height - Z.pad * 2, rowHeight)
+			const view = windowView(graph.nodes, focusNode, { visibleRows: windowRows, capacity, scrollRow })
+			const focusKey = browse && browseNode !== undefined ? browseNode.key : undefined
 			const rowOfNode = (node) => view.rowOf.get(node.depth)
+			wheelState.current = { max: view.scrollMax, scrollRow: view.scrollRow, focus: focusNode === undefined ? undefined : { key: focusNode.key, session: focusNode.session.id }, browse }
+			// 最后一次对话 = 当前会话自己的最后一轮；V 退出浏览并跳回去。
+			const ownNodes = graph.nodes.filter((node) => node.entry !== undefined && node.entry.inherited !== true && node.session.id === current)
+			const lastOwn = ownNodes.length === 0 ? undefined : ownNodes.reduce((last, node) => (last === undefined || node.entry.turn > last.entry.turn ? node : last), undefined)
+			const exitBrowse = () => {
+				setBrowse(false)
+				setBrowseKey(null)
+				setBrowseSession(null)
+				setScrollRow(0)
+				if (lastOwn !== undefined) api.jump(current, lastOwn.entry.turn, lastOwn.entry.seq)
+				else api.open(current)
+			}
 
 			// 自诊断钩子：症状出现时在浏览器控制台敲 __dshTree() 就能把当时的真实状态倒出来。
 			// 加这个是因为"某些点莫名变白"这类问题光看代码猜不出来，
 			// 而每猜错一轮都要 用户 重启一次。
 			installDiagnostics({
-				current, cwd, activeTurn, view, scale, tuned, settings, picked, archived,
-				radiusText: `${range.text}（${range.spec.label}）`,
+				current, cwd, activeTurn, view, dotBase, laneBase, tuned, settings, picked, archived,
+				radiusText: `${windowRows === 0 ? '不限制' : windowRows + ' 行'} / 容量 ${capacity} 行 / 行高 ${rowHeight}px`,
 				nodes: graph.nodes,
 				sessionCount: (listState.ids || []).length,
 				sidebar: foldReport,
+				browse, browseKey, scrollRow,
 			})
 
 			// 这棵树上画出来最宽的那个形状占多少像素 —— 列距按它留（见 railLayout）。
@@ -7428,9 +8009,18 @@ window.__ModuleLoader__.load({
 				}
 				return most
 			}
+			// 先算"自然宽度"，再把带子收缩到它：树窄的时候不该继续占 240px 的空白。
+			// 只有 graph / 设置 / 窗口变化才重算；滚轮和 hover 不会让带子来回跳。
+			const sizes = { dot: dotBase, lane: laneBase, hit: Math.max(dotBase * 2, laneBase) }
+			const natural = railLayout(box, 100, Math.max(1, view.rows), graph.maxColumn, widestOf, undefined, rowHeight, sizes)
+			const wantedBand = bandDrag !== null
+				? bandWidth(bandDrag, box.width)
+				: fitBand(bandMax, natural.railWidth, Z.gap)
+			bandFit.current = wantedBand
+			const band = wantedBand
 			// 留了带子就只许在带子里长（用户：树不在分隔线右边 = 没意义）；没留才用正文旁边的空当
 			const room = band > 0 ? Math.max(0, band - 2 * Z.gap) : railRoom(box)
-			const { z, available, rowH, treeHeight, railWidth, lane, dotSize, xOf, yOf } = railLayout(box, scale, view.rows, graph.maxColumn, widestOf, room)
+			const { z, available, rowH, treeHeight, railWidth, lane, dotSize, xOf, yOf } = railLayout(box, 100, view.rows, graph.maxColumn, widestOf, room, rowHeight, sizes)
 			// 列距被压过之后（横向放不下，见 railLayout 的 `room`），带框的字**按压完的列距重截**：
 			// 框不许比列距宽，字装不下就少画几个加省略号。不这么做的话相邻两列的字框会叠在一起
 			// （youli42 报的 issue #1）。布局那边（widestOf）仍按全宽算，空间够了列距自然会撑回去。
@@ -7605,8 +8195,26 @@ window.__ModuleLoader__.load({
 				if (!view.shown.has(node)) continue
 				const x = xOf(node.column)
 				const y = yOf(rowOfNode(node))
-				const isFocused = isFocusedNode(node, activeTurn)
+				const isFocused = focusKey !== undefined ? node.key === focusKey : isFocusedNode(node, activeTurn)
 				const isHover = hover !== null && hover.node === node
+				// 折叠摘要 / 省略段：不是真实轮次，不画点、不能跳转，点开列隐藏内容。
+				if (node.synthetic !== undefined) {
+					const open = () => setFoldList({ node, x, y })
+					parts.push(h('span', {
+						key: `sum${node.key}`,
+						style: { position: 'absolute', left: `${x - 13}px`, top: `${y - 7}px`, minWidth: '26px', height: '14px', boxSizing: 'border-box', padding: '0 2px', borderRadius: '4px', border: `1px solid ${C.line}`, background: C.card, color: C.muted, font: '10px/12px -apple-system,"Segoe UI","PingFang SC",sans-serif', textAlign: 'center', cursor: 'pointer', pointerEvents: 'auto' },
+						TAPPABLE,
+						onClick: open,
+						title: node.synthetic === 'branches' ? `还有 ${node.count} 条分支，点开列表` : `省略了 ${node.count} 轮，点开列表`,
+					}, node.label))
+					parts.push(h('span', {
+						key: `hit${node.key}`,
+						style: { position: 'absolute', left: `${x - hitW / 2}px`, top: `${y - rowH / 2}px`, width: `${hitW}px`, height: `${rowH}px`, cursor: 'pointer' },
+						TAPPABLE,
+						onClick: open,
+					}))
+					continue
+				}
 				const eye = eyeOf(node)
 				const size = sizeOf(node)
 				// 滑上去就把淡出撤掉，但**不改尺寸** —— size 决定 left/top，一变就整个点跳一下，
@@ -7618,9 +8226,26 @@ window.__ModuleLoader__.load({
 				// 能悬停的机器上点一下就跳，和原来一模一样。手指上要两下：第一下把卡片开在
 				// 这个点上（＋ / ☆ / 改名这些只在卡片里，不先开出来就永远够不着），
 				// 第二下戳同一个点才真的跳过去 —— 规矩见 pointer.js 的 tapNext。
+				const enterBrowse = () => {
+					if (node.entry === undefined) {
+						setBrowse(false)
+						setBrowseKey(null)
+						setBrowseSession(null)
+						setScrollRow(0)
+						return
+					}
+					setBrowse(true)
+					setBrowseKey(node.key)
+					setBrowseSession(node.session.id)
+					if (node.session.id !== current) browsePending.current = node.session.id
+					setScrollRow(0)
+				}
 				const go = () => {
 					setHotspot(node.key)
-					if (canHover || tapNext(hover === null ? null : hover.node, node) === 'go') return jump()
+					if (canHover || tapNext(hover === null ? null : hover.node, node) === 'go') {
+						enterBrowse()
+						return jump()
+					}
 					clearTimeout(restTimer.current)
 					clearTimeout(closeTimer.current)
 					setHover({ node, y })
@@ -7657,12 +8282,16 @@ window.__ModuleLoader__.load({
 						phaseOf(node) === 'melt' ? { transition: 'border-color .4s ease, background .4s ease, color .4s ease, transform .12s ease, opacity .12s ease' } : {},
 					),
 					onClick: go,
-				}, dotInside(shape, drawn, skin, (1.5 * drawn) / Z.dot, line === 'dashed', iconScaleFor(iconState))))
+					onMouseDown: (event) => { if (event.button === 1) event.preventDefault() },
+					onAuxClick: (event) => { if (event.button === 1) { event.preventDefault(); event.stopPropagation(); openLocal(node) } },
+				}, dotInside(shape, drawn, skin, (1.5 * drawn) / dotBase, line === 'dashed', undefined, iconSizeFor(iconState))))
 				// 透明加宽命中区：点很小，直接点很难中
 				parts.push(h('span', {
 					key: `hit${node.key}`,
 					style: Object.assign({ position: 'absolute', left: `${x - hitW / 2}px`, top: `${y - rowH / 2}px`, width: `${hitW}px`, height: `${rowH}px`, cursor: 'pointer' }, TAPPABLE),
 					onClick: go,
+					onMouseDown: (event) => { if (event.button === 1) event.preventDefault() },
+					onAuxClick: (event) => { if (event.button === 1) { event.preventDefault(); event.stopPropagation(); openLocal(node) } },
 				}))
 			}
 
@@ -7673,12 +8302,69 @@ window.__ModuleLoader__.load({
 
 			// 鼠标能落在哪些点上 —— 交给容器的 mousemove 做命中测试（见下面 hover intent）。
 			const seats = graph.nodes
-				.filter((node) => view.shown.has(node))
+				.filter((node) => view.shown.has(node) && node.synthetic === undefined)
 				.map((node) => ({ x: xOf(node.column), y: yOf(rowOfNode(node)), node }))
 			const top = box.top + Z.pad
 			// 贴着聊天区右缘。空间不够是靠上面压列距解决的（railRoom），不是靠挪位置。
 			const right = railRight(box, railWidth, window.innerWidth)
 			const height = available
+			const treeTop = Math.max(0, (height - treeHeight) / 2)
+			const context = view.topHidden > 0
+				? h('div', {
+					style: { position: 'absolute', right: 0, top: `${Math.max(0, treeTop - 16)}px`, width: `${railWidth}px`, height: '16px', pointerEvents: 'none', textAlign: 'right', font: '10px/16px -apple-system,"Segoe UI","PingFang SC",sans-serif', color: C.muted, opacity: 0.55, whiteSpace: 'nowrap', overflow: 'hidden' },
+				}, `↑ 上面还有 ${view.topHidden} 行`)
+				: null
+			const foldCard = foldList === null ? null : (() => {
+				const node = foldList.node
+				const targets = node.synthetic === 'branches' ? (node.hiddenBranches || []) : (node.hiddenNodes || [])
+				const openTarget = (one) => {
+					setFoldList(null)
+					if (one.entry === undefined) { api.open(one.session.id); return }
+					setBrowse(true)
+					setBrowseKey(one.key)
+					setBrowseSession(one.session.id)
+					if (one.session.id !== current) browsePending.current = one.session.id
+					setScrollRow(0)
+					api.jump(jumpTarget(one, current), one.entry.turn, one.entry.seq)
+				}
+				const item = (one, index) => {
+					const text = one.entry === undefined
+						? (one.session.title || one.session.id)
+						: '#' + one.entry.turn + ' ' + ((one.entry.prompt || '').slice(0, 54) || '（没有提问预览）')
+					return h('button', {
+						key: 'f' + index, type: 'button',
+						style: { display: 'block', width: '100%', padding: '4px 6px', border: 0, borderTop: index === 0 ? 0 : '1px solid ' + C.line, background: 'transparent', color: C.text, textAlign: 'left', font: '11px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', cursor: 'pointer' },
+						onClick: () => openTarget(one),
+						title: text,
+					}, text)
+				}
+				return h('div', {
+					style: { position: 'absolute', left: Math.max(0, Math.min(railWidth - 236, foldList.x - 118)) + 'px', top: Math.max(0, Math.min(height - 190, foldList.y + 10)) + 'px', width: '236px', maxHeight: '180px', overflowY: 'auto', zIndex: 3, pointerEvents: 'auto', border: '1px solid ' + C.line, borderRadius: '7px', background: C.card, boxShadow: '0 4px 16px rgba(0,0,0,.25)' },
+					onClick: (event) => event.stopPropagation(),
+				}, [
+					h('div', { key: 't', style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '5px 7px', color: C.muted, font: '11px/1.4 -apple-system,"Segoe UI","PingFang SC",sans-serif', borderBottom: '1px solid ' + C.line } }, [
+						(node.synthetic === 'branches' ? '折叠的分支 ' : '省略的轮次 ') + node.count,
+						h('button', { key: 'x', type: 'button', 'aria-label': '关闭列表', onClick: () => setFoldList(null), style: { border: 0, background: 'transparent', color: C.muted, cursor: 'pointer', font: '13px/1' } }, '×'),
+					]),
+					...targets.map(item),
+				])
+			})()
+			const localPanel = local === null ? null : h(LocalPanel, {
+				api,
+				fullGraph: fullGraph || graph,
+				focus: local,
+				sessionId: local.session.id,
+				onFocus: (node) => { if (node.entry !== undefined) setLocal(node) },
+				onJump: (entry) => { setLocal(null); api.jump(local.session.id, entry.turn, entry.seq) },
+				onClose: () => setLocal(null),
+			})
+			const back = browse
+				? h('button', {
+					type: 'button', title: '回到最后一次对话', 'aria-label': '回到最后一次对话',
+					onClick: exitBrowse,
+					style: { position: 'absolute', right: 0, bottom: 0, width: '18px', height: '18px', padding: 0, borderRadius: '50%', border: `1px solid ${C.line}`, background: C.card, color: C.text, font: '11px/16px -apple-system,"Segoe UI",sans-serif', cursor: 'pointer', pointerEvents: 'auto', zIndex: 2 },
+				}, 'V')
+				: null
 
 			const shell = h(
 				'div',
@@ -7692,12 +8378,15 @@ window.__ModuleLoader__.load({
 					style: { position: 'fixed', top: `${top}px`, height: `${height}px`, right: `${right}px`, width: `${railWidth}px`, zIndex: 40, pointerEvents: 'none' },
 					onMouseLeave: release,
 				},
+				context,
+				foldCard,
+				localPanel,
 				// 会话跑着时撤回记录读不了（见 src/host/rewind.js），树先按上一次读到的画，
 				// 跑完自动重拉更正（hooks.js 的 rewindRetryDelay）。以前这里挂一个 ⏳ 提示，已去掉。
 				h(
 					'div',
 					{
-						style: { position: 'absolute', right: 0, top: `${Math.max(0, (height - treeHeight) / 2)}px`, width: `${railWidth}px`, height: `${treeHeight}px`, pointerEvents: 'auto' },
+						style: { position: 'absolute', right: 0, top: `${treeTop}px`, width: `${railWidth}px`, height: `${treeHeight}px`, pointerEvents: 'auto' },
 						// hover intent：整条导轨只有这一个 mousemove 在做命中。
 						//   · 还没开卡片 → 碰到点就立刻开（要跟手）
 						//   · 已经开着  → 每次移动都把计时器清掉；只有**停住** restMs 才换目标
@@ -7798,6 +8487,7 @@ window.__ModuleLoader__.load({
 						},
 					}),
 				),
+				back,
 			)
 			// 分隔线：带子的左缘，一条细线，按住左右拖。松手把宽度写进设置（railBand）。
 			// 平时就画一根淡线（不然找不到 —— 用户 找了半天）；压上去变实，拖的时候变强调色。
@@ -7864,6 +8554,8 @@ window.__ModuleLoader__.load({
 			deletePlan, deleteBlockedWhy, escapeFrom,
 			// 图
 			buildGraph, branchSpanOf, elide, fisheye, FADE, anchorNode,
+			// 纵向行窗口：固定行高后算容量、焦点窗口和窗口内滚动
+			rowCapacity, windowPlan, windowView,
 			// 左侧会话列表怎么折：算座位的纯函数，以及往宿主行上贴记号的那半（测试用假 DOM 喂它）
 			foldHeads, foldRows, nextOpen, readOpenTrees, writeOpenTrees, OPEN_KEY,
 			applyFold, clearFold, foldReport, sessionIdOf, unitOf, FOLD_ATTR, FOLD_BUTTON,
@@ -7891,7 +8583,7 @@ window.__ModuleLoader__.load({
 			// 配色与明暗
 			PALETTE, paletteOf, themeFrom, isDark, isHex, hexOf,
 			// 几何
-			reachFor, segments, edgeOrder, nodeAt, hoverNext, railLayout, railRight, railRoom, shrinkToLane, trimRuns, MIN_RUN, cardAnchor, CARD_GAP, rowSlots, boxShift,
+			reachFor, segments, edgeOrder, nodeAt, hoverNext, railLayout, railRight, railRoom, fitBand, shrinkToLane, trimRuns, MIN_RUN, cardAnchor, CARD_GAP, rowSlots, boxShift,
 			// 版式上的共处：正文栏右缘在哪、聊天是不是被别的插件盖住了、容器里挂的是不是别的页签
 			contentRightOf, isCovered, otherViewShown, RAIL_MARK,
 			// 指针：能不能悬停、手指戳一下算什么、WebKit 上必须补的那几条样式
@@ -7903,12 +8595,14 @@ window.__ModuleLoader__.load({
 			// 未读节点读过之后的三段式节奏
 			readPhase, readAnimation, nextReadBoundary, READ_ANIM, READ_HOLD_MS, READ_FADE_MS, READ_MELT_MS,
 			// 设置（SETTINGS_NS 同时是 0.2 宿主眼里的 entry id，测试要核它）
-			SETTINGS_NS, settingsStore, stepText, layerText, scaleText, scaleZ, STEPS, LAYERS, SCALES, ICON_OVERRIDES, ICON_SCALES, iconScaleOf, iconScaleText, RADIUS, DEPTH, SCALE, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, INK_ROWS, Z, C,
+			SETTINGS_NS, settingsStore, scaleZ, DOT_STEPS, LANE_STEPS, ICON_STEPS, ICON_OVERRIDES, dotPxOf, laneWidthOf, iconSizeOf, iconSizeText, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, INK_ROWS, Z, C,
+			ROW, ROWS, DOT, LANE, ICON, BRANCH, BRANCH_STEPS, BRANCH_COLUMNS, ROW_STEPS, ROW_COUNTS, rowText, rowsText, rowHeightOf, visibleRows,
 			// 给树留的带子：档位、读数、实际宽度的夹法、往宿主 DOM 上垫 padding 的那段样式
 			BAND, BANDS, bandText, bandWidth, installBand,
-			VISIBLE, isMode, visibleRange, stepsAway, layersAway,
+			stepsAway, layersAway,
 			// 组件：离线测试用 react-lite 挂起来测交互（tests/test-card.mjs 是例子）
-			Detail, NameField, FavIconRow, HexField, MergeList, SettingsCard, Rail,
+			Detail, NameField, FavIconRow, HexField, MergeList, SettingsCard, LocalPanel, SidebarLocalView, Rail,
+			panelState, publishPanelState, subscribePanel,
 		}
 
 		// ===== apply.js ================================================
@@ -8087,6 +8781,40 @@ window.__ModuleLoader__.load({
 			}
 
 			api.settings = settingsStore(ctx)
+
+			// ===== 右侧栏局部页（宿主 0.2 有 sidebarRight 时）=====
+			//
+			// 有服务就开成停靠页；没有（0.1.5）api.localView 返回 false，Rail 退回浮层。
+			// 这里用 ctx.inject 可选接：没有服务时根 fiber 照样能起，导轨不会因为缺一个服务消失。
+			let sidebarRight
+			api.localView = (params) => {
+				if (sidebarRight === undefined) return false
+				try {
+					sidebarRight.openTab('dsh-session-forest-local', { params: params || {} })
+					return true
+				} catch (error) {
+					warn('打开右侧栏局部页失败，退回浮层', error)
+					return false
+				}
+			}
+			try {
+				ctx.inject(['sidebarRight', 'sidebarRightTabs'], (scoped) => {
+					sidebarRight = scoped.sidebarRight
+					scoped.effect(() => scoped.sidebarRightTabs.register({
+						id: 'dsh-session-forest/local',
+						kind: 'dsh-session-forest-local',
+						priority: 'extension',
+						title: () => '对话局部',
+					}), 'dsh-session-forest: local tab type')
+					scoped.effect(() => scoped.slots.inject('sidebar.right.pane.tab', () => scoped.slots.register({
+						name: 'sidebar.right.pane.tab',
+						key: 'dsh-session-forest/local',
+						inject: () => ({ api }),
+					}, SidebarLocalView)), 'dsh-session-forest: local tab body')
+				})
+			} catch (error) {
+				warn('接右侧栏失败，局部详情继续用浮层', error)
+			}
 
 			// 自诊断钩子（window.__dshTree）是 Rail 每帧覆盖上去的，**它是个全局变量，
 			// 没人替我们收**。插件被停用之后还留在那儿的话，敲出来的是停用那一刻的陈年数据，

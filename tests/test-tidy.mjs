@@ -168,6 +168,24 @@ console.log('用例 2：短支线嵌进旁边子树空着的那几行')
 	console.log(`  三条岔路画进 ${graph.maxColumn + 1} 列`)
 }
 
+console.log('用例 3：焦点链始终在最右列，其他分支往左排')
+{
+	const turns = (count, from) => Array.from({ length: count }, (_, i) => ({ turn: (from || 0) + i + 1, time: 0, inherited: false }))
+	const sessions = [
+		{ id: 'A', createdAt: 1, turns: turns(3) },
+		{ id: 'B', createdAt: 2, parentId: 'A', forkTurn: 1, turns: turns(2, 1) },
+		{ id: 'C', createdAt: 3, parentId: 'A', forkTurn: 2, turns: turns(1, 2) },
+	]
+	const focused = pure.buildGraph(sessions, 'B', new Set(), undefined, undefined, 'B:3')
+	const seat = new Map(focused.nodes.filter((node) => node.entry !== undefined).map((node) => [node.key, node]))
+	check(seat.get('A:1').column === 0 && seat.get('B:2').column === 0 && seat.get('B:3').column === 0, '焦点链 A:1 → B:2 → B:3 该全在 col0')
+	check(seat.get('A:2').column > 0 && seat.get('C:3').column > 0, '焦点链外的 A:2 / C:3 该往左排')
+	const unfocused = pure.buildGraph(sessions, 'B', new Set())
+	const old = new Map(unfocused.nodes.filter((node) => node.entry !== undefined).map((node) => [node.key, node]))
+	check(old.get('A:2').column === 0 && old.get('B:2').column > 0, '不传 focusKey 时保留旧的按会话延续选主干')
+	console.log('  焦点链 col0；其余分支 col1+')
+}
+
 console.log('用例 3：3000 棵随机树，五条不变式一条都不许破')
 {
 	// ⚠️ 这一套是拿来防"改分列算法时自以为想清楚了"的。我就栽过一次：

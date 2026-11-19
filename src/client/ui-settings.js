@@ -10,7 +10,7 @@ import { HexField } from './ui-detail.js'
 import { useObservable } from './hooks.js'
 import { useColorScheme } from './theme.js'
 import { useHover } from './pointer.js'
-import { FIELDS, ICON_OVERRIDES, ICON_SCALES, INK_ROWS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, VISIBLE, iconScaleOf, themeFrom, visibleRange } from './settings-model.js'
+import { FIELDS, ICON_OVERRIDES, ICON_STEPS, INK_ROWS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, iconSizeOf, themeFrom } from './settings-model.js'
 
 /**
  * 宿主设置卡片的设计令牌，照抄 ui-settings-plugins 的 PluginCard / fields。
@@ -225,47 +225,6 @@ export function SettingsCard(props) {
 		])
 	}
 
-	/**
-	 * 显示范围：一个方框里左右两半，左边按层数（默认）右边按步数，**只有一个生效**。
-	 *
-	 * 两半各记各的档位，来回切不会把对方的值冲掉。没选中那半的滑杆**照样能拖** ——
-	 * 禁用掉的话，想改另一种量法就得先点标题再回来拖，白多一步；拖谁就顺手选谁。
-	 */
-	const visible = () => {
-		const now = visibleRange({
-			visibleMode: valueOf('visibleMode'),
-			visibleDepth: valueOf('visibleDepth'),
-			visibleRadius: valueOf('visibleRadius'),
-		})
-		const fields = ['visibleMode', ...VISIBLE.map((one) => one.field)]
-		return h('div', { key: 'visible', style: S.field }, [
-			head('显示范围', now.text, fields),
-			h('div', { key: 'tw', style: S.two }, VISIBLE.map((one) => {
-				const picked = one.mode === now.mode
-				const at = Math.max(0, one.steps.indexOf(valueOf(one.field)))
-				return h('div', { key: one.mode, style: S.half(picked) }, [
-					h('button', {
-						key: 'm', type: 'button', disabled: !on, style: S.mode(on),
-						onClick: () => put('visibleMode', one.mode),
-					}, [
-						h('span', { key: 't', style: S.tick(picked) }),
-						h('span', { key: 'l' }, one.label),
-						h('span', { key: 'v', style: S.read }, one.text(one.steps[at])),
-					]),
-					h('input', {
-						key: 'i', type: 'range', min: 0, max: one.steps.length - 1, step: 1, value: at,
-						disabled: !on, style: S.range(on),
-						onChange: (event) => {
-							put(one.field, one.steps[Number(event.target.value)])
-							if (!picked) put('visibleMode', one.mode)
-						},
-					}),
-				])
-			})),
-			h('p', { key: 'p', style: S.hint }, now.spec.hint),
-		])
-	}
-
 	/** 剩下的滑杆项（节点大小），仍然一项一行。 */
 	const row = (spec) => {
 		const now = valueOf(spec.field)
@@ -319,13 +278,12 @@ export function SettingsCard(props) {
 		else put(field, CUSTOM + cut)
 	}
 
-	const iconScaleFor = (state) => {
-		const values = { iconScale: valueOf('iconScale') }
+	const iconSizeFor = (state) => {
+		const values = { iconSize: valueOf('iconSize') }
 		for (const one of ICON_OVERRIDES) values[one.field] = valueOf(one.field)
-		return iconScaleOf(values, state)
+		return iconSizeOf(values, state)
 	}
-	const iconScale = iconScaleFor()
-	const shapes = (field, now, color, dashed, extra, scale = iconScale) =>
+	const shapes = (field, now, color, dashed, extra, iconPx = iconSizeFor()) =>
 		h('div', { key: 'sp', style: S.picks }, [
 			// 额外那几格：目前只有收藏那一行的五角星。它**故意不在 SHAPES 里**
 			// （进了就会出现在四个角色的选择器里，"哪个是收藏"当场失效），
@@ -335,14 +293,14 @@ export function SettingsCard(props) {
 					key: one, type: 'button', disabled: !on, title: one,
 					style: S.chip(now === one, on),
 					onClick: () => put(field, one),
-				}, preview(one, color, 13, dashed, favShape(one), scale)),
+				}, preview(one, color, 13, dashed, favShape(one), undefined, iconPx)),
 			),
 			...PICK_SHAPES.map((one) =>
 				h('button', {
 					key: one.value, type: 'button', disabled: !on, title: one.value,
 					style: S.chip(now === one.value, on),
 					onClick: () => put(field, one.value),
-				}, preview(one.value, color, 13, dashed, undefined, scale)),
+				}, preview(one.value, color, 13, dashed, undefined, undefined, iconPx)),
 			),
 			// 传图：选完立刻在浏览器里缩成 ICON_EDGE 见方的 PNG 再上传，见 shrink()
 			h('label', {
@@ -351,7 +309,7 @@ export function SettingsCard(props) {
 				style: S.chip(String(now).startsWith(PICTURE), on),
 			}, [
 				String(now).startsWith(PICTURE)
-					? preview(now, color, 15, dashed, undefined, scale)
+					? preview(now, color, 15, dashed, undefined, undefined, iconPx)
 					// ⚠️ 别放 emoji —— 这里一度是 🖼，在 用户 那台 Windows 上是个豆腐块。
 					//    详情卡里那颗同理，两处要一起改。
 					: h('span', { key: 'p', style: { fontSize: '13px', lineHeight: 1, color: 'var(--dsw-alias-label-secondary)' } }, '+'),
@@ -422,7 +380,7 @@ export function SettingsCard(props) {
 		const isIcon = shapeSpec(valueOf(spot.shape)).icon === true
 		return h('div', { key: spot.key, style: S.field }, [
 			head(spot.label, '', override === undefined ? [spot.shape] : [spot.shape, override.field]),
-			shapes(spot.shape, valueOf(spot.shape), tint, spot.key === 'empty', spot.extra, iconScaleFor(spot.key)),
+			shapes(spot.shape, valueOf(spot.shape), tint, spot.key === 'empty', spot.extra, iconSizeFor(spot.key)),
 			iconSizeControl(override, isIcon),
 			h('p', { key: 'p', style: S.hint }, spot.hint),
 		])
@@ -435,17 +393,17 @@ export function SettingsCard(props) {
 	const iconSizeControl = (one, active) => {
 		if (one === undefined || !active) return null
 		const raw = valueOf(one.field)
-		const base = iconScaleFor()
+		const base = iconSizeFor()
 		return h('div', { key: 'sz', style: S.inline }, [
-			h('label', { key: 'l', style: S.inlineLabel }, '图标大小'),
+			h('label', { key: 'l', style: S.inlineLabel }, '图标字号'),
 			h('select', {
 				key: 'v', value: String(raw), disabled: !on,
-				'aria-label': `${one.label}图标大小`,
+				'aria-label': `${one.label}图标字号`,
 				style: S.select(on),
 				onChange: (event) => put(one.field, Number(event.target.value)),
 			}, [
-				h('option', { key: 'auto', value: '0' }, `跟随全局（${base}%）`),
-				...ICON_SCALES.map((step) => h('option', { key: step, value: String(step) }, `${step}%`)),
+				h('option', { key: 'auto', value: '0' }, `跟随全局（${base}px）`),
+				...ICON_STEPS.map((step) => h('option', { key: step, value: String(step) }, `${step}px`)),
 			]),
 		])
 	}
@@ -489,8 +447,7 @@ export function SettingsCard(props) {
 		]),
 		open
 			? h('div', { key: 'b', style: S.body }, [
-					visible(),
-					...FIELDS.filter((spec) => spec.kind === 'range' && spec.group !== 'visible' && spec.group !== 'iconSize').map(row),
+					...FIELDS.filter((spec) => spec.kind === 'range' && spec.group !== 'iconSize').map(row),
 					...FIELDS.filter((spec) => spec.kind === 'switch').map(flag),
 					group('shape', '压缩与摘要形状', '形状只表达这一轮处于什么压缩 / 摘要状态；自定义字里单个 Unicode / emoji 直接画图标，两个字以上才加框。', SHAPE_ROWS.map(shapeRow)),
 					group('special', '特殊形状', '空节点和收藏不是压缩状态，但同样可以挑形状。', SPECIAL_SHAPE_ROWS.map(shapeRow)),

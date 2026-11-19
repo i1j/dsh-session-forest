@@ -75,6 +75,7 @@ function readSession(file) {
 function collect(cwdFilter) {
 	const root = path.join(HOME, 'sessions')
 	const sessions = []
+	if (!fs.existsSync(root)) return { sessions, archived: new Set() }
 	// ⚠️ 读 dsh-claude 的旁车会打断正在跑的那一轮（Windows 上开着读句柄，对面的
 	//    原子写 rename 就是 EPERM，整轮判失败 —— src/host/rewind.js 有完整说明）。
 	//    测试跑在 dsh 外面，拿不到 ctx.agents，所以用**日志刚写过**当"可能在跑"的判据：
@@ -105,8 +106,9 @@ function collect(cwdFilter) {
 		}
 	}
 	sessions.sort((left, right) => (left.createdAt || 0) - (right.createdAt || 0))
-	const workspace = JSON.parse(fs.readFileSync(path.join(HOME, 'storages', 'workspace.json'), 'utf8'))
-	return { sessions, archived: new Set(workspace.global.archivedSessionIds || []) }
+	const workspaceFile = path.join(HOME, 'storages', 'workspace.json')
+	const workspace = fs.existsSync(workspaceFile) ? JSON.parse(fs.readFileSync(workspaceFile, 'utf8')) : { global: {} }
+	return { sessions, archived: new Set(((workspace.global || {}).archivedSessionIds) || []) }
 }
 
 // ===== 第 2 步：取 client 的纯函数 =====
@@ -156,6 +158,10 @@ async function main() {
 	const pure = await loadClientPure()
 	const { sessions, archived } = collect('')
 	console.log(`读到 ${sessions.length} 个会话，其中 ${sessions.filter((s) => archived.has(s.id)).length} 个已归档\n`)
+	if (sessions.length === 0) {
+		console.log(`跳过：${HOME}/sessions 下没有可读会话（设 DSH_HOME 或 DSH_HOME_REAL 指到真实 home）`)
+		report()
+	}
 
 	for (const session of sessions) {
 		if (archived.has(session.id)) continue

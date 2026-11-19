@@ -226,16 +226,6 @@ console.log('用例 5：行号压实 —— 留下的行必须是 0..n-1 连续'
 	console.log(`  ${got.view.shown.size} 个节点压实成 ${got.view.rows} 行`)
 }
 
-console.log('用例 6：滑杆档位 —— 10..60 再加一格「不省略」')
-{
-	const steps = pure.STEPS
-	check(steps[0] === 10, `第一档该是 10，实际 ${steps[0]}`)
-	check(steps[steps.length - 2] === 60, `倒数第二档该是 60，实际 ${steps[steps.length - 2]}`)
-	check(steps[steps.length - 1] === pure.RADIUS.off, `最后一档该是"不省略"(${pure.RADIUS.off})，实际 ${steps[steps.length - 1]}`)
-	check(steps.length === 52, `一共该有 52 档（10..60 共 51 档 + 不省略），实际 ${steps.length}`)
-	console.log(`  ${steps.length} 档：${steps[0]}..${steps[steps.length - 2]} + 不省略`)
-}
-
 console.log('用例 7：真实日志回归 —— 任意半径下留下的节点都不多不少')
 {
 	const home = process.env.DSH_HOME_REAL || process.env.DSH_HOME || join(homedir(), '.dsh')
@@ -273,73 +263,6 @@ console.log('用例 7：真实日志回归 —— 任意半径下留下的节点
 	}
 }
 
-console.log('用例 8：设置 store —— 第一帧不可写，之后必须能恢复（两代宿主各跑一遍）')
-// 0.1.5 的宿主给 settingsScope.bind({namespace})，0.2（桌面版）给 configForms.get(entryId)。
-// 两个返回的东西形状一样，store 必须两条路都认，而且要的 namespace / entryId 都得是 SETTINGS_NS。
-for (const generation of [1, 2]) {
-	// 假的宿主 scope：先给 loading/不可写，再给 ready/可写，模拟真实时序
-	let snapshot = { status: 'loading', value: undefined, user: undefined, writable: false, mode: 'host' }
-	const radiusOf = (store) => store.getSnapshot().values.visibleRadius
-	const fans = new Set()
-	const written = []
-	const asked = []
-	const scope = {
-		getSnapshot: () => snapshot,
-		subscribe: (fn) => {
-			fans.add(fn)
-			return () => fans.delete(fn)
-		},
-		set: (field, value) => {
-			written.push([field, value])
-			return Promise.resolve()
-		},
-		unset: (field) => {
-			written.push([field, 'unset'])
-			return Promise.resolve()
-		},
-	}
-	const push = (next) => {
-		snapshot = next
-		for (const fn of [...fans]) fn()
-	}
-	const services = generation === 1
-		? { settingsScope: { bind: (spec) => (asked.push(spec.namespace), scope) } }
-		: { configForms: { get: (id) => (asked.push(id), scope) } }
-	const ctx = {
-		// 照抄 cordis：要的服务全在才跑回调
-		inject: (deps, run) => (deps.every((one) => one in services) ? run(Object.assign({ effect: (make) => make() }, services)) : undefined),
-	}
-
-	const store = pure.settingsStore(ctx)
-	check(asked.length === 1 && asked[0] === pure.SETTINGS_NS, `第 ${generation} 代宿主：要的 namespace/entryId 该是 ${pure.SETTINGS_NS}，实际 ${JSON.stringify(asked)}`)
-	check(radiusOf(store) === pure.RADIUS.fallback, `第一帧该退回默认 ${pure.RADIUS.fallback}，实际 ${radiusOf(store)}`)
-	check(store.getSnapshot().values.nodeScale === pure.SCALE.fallback, `缩放第一帧该是 ${pure.SCALE.fallback}`)
-	check(store.getSnapshot().writable === false, '第一帧该是不可写')
-
-	push({ status: 'ready', value: { visibleRadius: 7, nodeScale: 150 }, user: { visibleRadius: 7 }, writable: true, mode: 'host' })
-	const later = store.getSnapshot()
-	check(later.values.visibleRadius === 7, `后来该读到 7，实际 ${later.values.visibleRadius}`)
-	check(later.values.nodeScale === 150, `缩放该读到 150，实际 ${later.values.nodeScale}`)
-	check(later.writable === true, '后来该变成可写 —— 这就是滑杆点不动那个 bug')
-	check(later.user.visibleRadius === true, 'user 层里有值就该标"已修改"')
-	check(later.user.nodeScale === false, 'user 层里没有的字段不该标"已修改"')
-	check(typeof store.set === 'function', 'set 不许在不可写那一帧被删掉')
-
-	store.set('visibleRadius', 12)
-	store.set('nodeScale', 80)
-	store.reset('nodeScale')
-	const want = [['visibleRadius', 12], ['nodeScale', 80], ['nodeScale', 'unset']]
-	check(JSON.stringify(written) === JSON.stringify(want), `写入路径不对：${JSON.stringify(written)}`)
-
-	// 0.2 写完设置只刷新 user 层，value 要等重启才追上：user 必须压过过期的 value
-	push({ status: 'ready', value: { visibleRadius: 7, nodeScale: 150 }, base: { nodeScale: 100 }, user: { visibleRadius: 7, nodeScale: 80 }, writable: true, mode: 'host' })
-	check(store.getSnapshot().values.nodeScale === 80, `user 层的 80 该压过过期 value 的 150，实际 ${store.getSnapshot().values.nodeScale}`)
-	// 重置之后 user 里没了，value 还停在旧值：该退到 base
-	push({ status: 'ready', value: { visibleRadius: 7, nodeScale: 80 }, base: { nodeScale: 100 }, user: { visibleRadius: 7 }, writable: true, mode: 'host' })
-	check(store.getSnapshot().values.nodeScale === 100, `重置后该退回 base 的 100，实际 ${store.getSnapshot().values.nodeScale}`)
-	console.log(`  第 ${generation} 代宿主（${generation === 1 ? 'settingsScope' : 'configForms'}）：loading→ready 全程 set 健在，写入 ${JSON.stringify(written)}`)
-}
-
 console.log('用例 10：缩放 —— 100% 必须与原尺寸逐字段相等，其余等比例')
 {
 	const Z = pure.Z
@@ -374,20 +297,6 @@ console.log('用例 10：缩放 —— 100% 必须与原尺寸逐字段相等，
 // 用例 11（走廊跟着缩放）已删：走廊那套机制整个被 hover intent 取代了，
 // bridgeBox / Z.mouth / Z.bridgeMs 都不存在了。为什么推翻见 DESIGN.md §hover intent。
 // 缩放这一面仍有人守着：用例 10 钉住 hit/lane 比例恒定，restMs 不参与缩放。
-
-console.log('用例 9：档位文案')
-{
-	check(pure.stepText(pure.RADIUS.off) === '不省略', `0 该显示"不省略"，实际 ${pure.stepText(pure.RADIUS.off)}`)
-	check(pure.stepText(12) === '12 步', `12 该显示"12 步"，实际 ${pure.stepText(12)}`)
-	check(!pure.stepText(12).includes('以内'), '档位读数里不要"以内"两个字')
-	// 默认档位：30 步，且必须真的在档位表里 —— 不在的话滑杆会跳到第 0 档
-	check(pure.RADIUS.fallback === 30, `默认该是 30 步，实际 ${pure.RADIUS.fallback}`)
-	check(pure.RADIUS.min === 10 && pure.RADIUS.max === 60, `按步数的档位该是 10..60，实际 ${pure.RADIUS.min}..${pure.RADIUS.max}`)
-	check(pure.DEPTH.fallback === 18, `按层数默认该是 18 层，实际 ${pure.DEPTH.fallback}`)
-	check(pure.STEPS.includes(pure.RADIUS.fallback), `默认档 ${pure.RADIUS.fallback} 不在档位表里，滑杆会跳掉`)
-	check(pure.SCALES.includes(pure.SCALE.fallback), `默认缩放 ${pure.SCALE.fallback} 不在档位表里`)
-	console.log(`  0 → ${pure.stepText(0)}；12 → ${pure.stepText(12)}；默认 ${pure.stepText(pure.RADIUS.fallback)}`)
-}
 
 console.log('用例 11：按层数 —— 同一层整排都在，按步数会漏掉隔壁分支')
 {
@@ -451,45 +360,5 @@ console.log('用例 12：按层数的窗口与淡出 —— |Δdepth| ≤ N，�
 	}
 	console.log(`  层高差 1/2/5/10/30 与独立重算一致；两种量法的 0 档都是不省略`)
 }
-
-console.log('用例 13：两种量法二选一 —— 各记各的档位，切换不冲掉对方')
-{
-	check(pure.VISIBLE[0].mode === 'depth', '左边那半该是默认的"按层数"')
-	check(pure.VISIBLE.map((one) => one.field).join() === 'visibleDepth,visibleRadius', `字段名变了：${pure.VISIBLE.map((one) => one.field).join()}`)
-
-	// 默认：按层数 18（用户 2026-10-04 定的：10 层常常只剩半屏树）
-	const fresh = pure.visibleRange({})
-	check(fresh.mode === 'depth' && fresh.limit === 18, `默认该是按层数 18，实际 ${fresh.mode} ${fresh.limit}`)
-	check(fresh.text === '18 层', `默认读数该是"18 层"，实际 ${fresh.text}`)
-
-	// 两个上限同时存着，谁生效只看 visibleMode
-	const both = { visibleMode: 'step', visibleDepth: 6, visibleRadius: 25 }
-	check(pure.visibleRange(both).limit === 25, '按步数时该读 visibleRadius')
-	check(pure.visibleRange(Object.assign({}, both, { visibleMode: 'depth' })).limit === 6,
-		'切回按层数该读回 visibleDepth —— 两边各记各的，切换不许把对方冲掉')
-
-	// 配置文件里手改出个认不得的量法，退回默认，别把树搞崩
-	for (const bad of ['', 'steps', 'DEPTH', 0, undefined, null, {}]) {
-		const got = pure.visibleRange({ visibleMode: bad, visibleDepth: 4 })
-		check(got.mode === 'depth' && got.limit === 4, `量法 ${JSON.stringify(bad)} 该退回默认，实际 ${got.mode}`)
-	}
-	check(!pure.isMode('steps') && pure.isMode('step') && pure.isMode('depth'), 'isMode 认的值不对')
-	// 上限存了个认不得的值也退回这一档自己的默认
-	check(pure.visibleRange({ visibleMode: 'step', visibleRadius: 'x' }).limit === pure.RADIUS.fallback, '认不得的步数该退回默认')
-	check(pure.visibleRange({ visibleMode: 'depth', visibleDepth: null }).limit === pure.DEPTH.fallback, '认不得的层数该退回默认')
-
-	// 档位表：1..30 再加一格"不省略"，默认那一档必须在表里，否则滑杆会跳到第 0 格
-	const layers = pure.LAYERS
-	check(layers[0] === 1 && layers[layers.length - 2] === 30 && layers[layers.length - 1] === pure.DEPTH.off,
-		`层数档位表不对：${layers[0]}..${layers[layers.length - 2]} + ${layers[layers.length - 1]}`)
-	check(layers.includes(pure.DEPTH.fallback), `默认档 ${pure.DEPTH.fallback} 不在档位表里，滑杆会跳掉`)
-	check(pure.layerText(0) === '不省略' && pure.layerText(10) === '10 层', `层数读数不对：${pure.layerText(10)}`)
-
-	// 三个字段都得在 FIELDS 里（store 是按表取值的），且都归在同一组里左右排开
-	const grouped = pure.FIELDS.filter((spec) => spec.group === 'visible').map((spec) => spec.field)
-	check(grouped.join() === 'visibleMode,visibleDepth,visibleRadius', `显示范围那一组不对：${grouped.join()}`)
-	console.log(`  默认 ${fresh.text}；${JSON.stringify(both)} → 按步数 25，切回层数还是 6`)
-}
-
 
 report()

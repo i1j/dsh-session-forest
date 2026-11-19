@@ -240,6 +240,13 @@ export function foldOutline(events) {
 				// resume 留下的是 `{}`，**只有 fork 留下的带 `inherited: true`**
 				if (data.inherited === true) seedSeq = event.seq
 				break
+			case 'assistant/message':
+				// 局部细节卡要显示 agent 回答的首段。这里只留一段预览，不把全文塞进 /outlines。
+				if (current !== undefined && current.answer === undefined) {
+					const answer = textOf(data).replace(/\s+/g, ' ').trim()
+					if (answer !== '') current.answer = answer.slice(0, 600)
+				}
+				break
 			case 'user/message':
 				// 只认每轮第一条真人消息
 				if (current !== undefined && current.prompt === '' && isHumanPrompt(data)) {
@@ -322,6 +329,8 @@ export function foldOutline(events) {
 		if (kind === 'fold-l2') {
 			const range = foldedTurnRangeOf(replacement)
 			entry.folded = { level: 'l2', atSeq: replacement.seq, from: range.from, to: range.to }
+			const summary = textOf(replacement.data).replace(/\s+/g, ' ').trim()
+			if (summary !== '') entry.summary = summary.slice(0, 2000)
 		} else if (kind === 'fold-l1') {
 			entry.folded = { level: 'l1', atSeq: replacement.seq }
 		} else if (kind === 'compact') {

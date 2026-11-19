@@ -4,15 +4,9 @@
  * **加一项设置只动三个地方**：host 的 SETTINGS_SCHEMA、这里的 FIELDS、以及（外观类的）SHAPE_ROWS / INK_ROWS。
  * 卡片和 store 都是按表渲染的，不用改。
  */
-import { BAND, DEPTH, RADIUS, SCALE, SETTINGS_NS } from './const.js'
+import { BAND, BRANCH, DOT, ICON, LANE, ROW, ROWS, SETTINGS_NS } from './const.js'
 import { warn } from './net.js'
 import { THEME, favShape, isLine, paletteOf, shapeSpec } from './shapes.js'
-
-/** 「按步数」的档位：10..60，最后一格是"不省略"。 */
-export const STEPS = Array.from({ length: RADIUS.max - RADIUS.min + 1 }, (_, i) => RADIUS.min + i).concat([RADIUS.off])
-
-/** 「按层数」的档位：1..30，最后一格是"不省略"。 */
-export const LAYERS = Array.from({ length: DEPTH.max - DEPTH.min + 1 }, (_, i) => DEPTH.min + i).concat([DEPTH.off])
 
 /** 占位带子的档位：0..600px，每档 20。 */
 export const BANDS = Array.from({ length: (BAND.max - BAND.min) / BAND.step + 1 }, (_, i) => BAND.min + i * BAND.step)
@@ -25,99 +19,95 @@ export function bandText(step) {
 	return step === 0 ? '不占位' : `${step}px`
 }
 
-/** 缩放的档位：50%..250%，每档 10。 */
-export const SCALES = Array.from({ length: (SCALE.max - SCALE.min) / SCALE.step + 1 }, (_, i) => SCALE.min + i * SCALE.step)
+/** 行高读数。 */
+export function rowText(step) {
+	return `${step}px`
+}
 
-/** 单个 Unicode / emoji 图标的字号档位：50%..200%，每档 10。 */
-export const ICON_SCALES = Array.from({ length: 16 }, (_, i) => 50 + i * 10)
+/** 显示行数读数。 */
+export function rowsText(step) {
+	return step === ROWS.off ? '不限制' : `${step} 行`
+}
+
+/** 固定行高的档位：8..48，每档 4。 */
+export const ROW_STEPS = [8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48]
+
+/** 显示行数的档位：6..80，最后一格是"不限制"。 */
+export const ROW_COUNTS = Array.from({ length: ROWS.max - ROWS.min + 1 }, (_, i) => ROWS.min + i).concat([ROWS.off])
+
+/** 分叉年龄窗口的档位：0（全部）..200。 */
+export const BRANCH_STEPS = [0, 5, 10, 15, BRANCH.windowFallback, 30, 40, 60, 80, 120, 160, 200]
+
+/** 最大展开分支数的档位：0（不限）..10。 */
+export const BRANCH_COLUMNS = Array.from({ length: 11 }, (_, i) => i)
+
+/** 圆点直径的档位：6..20px，每档 1。 */
+export const DOT_STEPS = Array.from({ length: DOT.max - DOT.min + 1 }, (_, i) => DOT.min + i)
+
+/** 列距的档位：10..40px，每档 2；默认值 17 单独留一格。 */
+export const LANE_STEPS = Array.from({ length: (LANE.max - LANE.min) / 2 + 1 }, (_, i) => LANE.min + i * 2).concat([LANE.fallback]).sort((a, b) => a - b)
+
+/** 图标字号的档位：8..32px。 */
+export const ICON_STEPS = [8, 10, 12, 13, 14, 16, 18, 20, 24, 28, 32]
 
 /**
  * 可以单独覆盖图标字号的状态。顺序就是设置卡里的顺序。
- * `0` = 跟随全局 `iconScale`；没有这个状态时也跟随全局。
+ * `0` = 跟随全局 `iconSize`；没有这个状态时也跟随全局。
  */
 export const ICON_OVERRIDES = [
-	{ key: 'normal', field: 'plainIconScale', label: '普通轮', shape: 'plainShape' },
-	{ key: 'l2', field: 'l2IconScale', label: 'L2 摘要', shape: 'l2Shape' },
-	{ key: 'l1', field: 'l1IconScale', label: 'L1 操作', shape: 'l1Shape' },
-	{ key: 'compact', field: 'nativeIconScale', label: '原生压缩', shape: 'nativeShape' },
-	{ key: 'empty', field: 'emptyIconScale', label: '空节点', shape: 'emptyShape' },
-	{ key: 'favorite', field: 'favoriteIconScale', label: '收藏', shape: 'favoriteShape' },
+	{ key: 'normal', field: 'plainIconSize', label: '普通轮', shape: 'plainShape' },
+	{ key: 'l2', field: 'l2IconSize', label: 'L2 摘要', shape: 'l2Shape' },
+	{ key: 'l1', field: 'l1IconSize', label: 'L1 操作', shape: 'l1Shape' },
+	{ key: 'compact', field: 'nativeIconSize', label: '原生压缩', shape: 'nativeShape' },
+	{ key: 'empty', field: 'emptyIconSize', label: '空节点', shape: 'emptyShape' },
+	{ key: 'favorite', field: 'favoriteIconSize', label: '收藏', shape: 'favoriteShape' },
 ]
 
-/**
- * 一档的人话。
- * @param step - 档位值
- */
-export function stepText(step) {
-	return step === RADIUS.off ? '不省略' : `${step} 步`
+/** 圆点直径：缺省 / 脏值都回到 11px。 */
+export function dotPxOf(values) {
+	const raw = values === undefined || values === null ? undefined : values.dotSize
+	return Math.max(DOT.min, Math.min(DOT.max, Number.isFinite(raw) ? raw : DOT.fallback))
+}
+
+/** 列距：缺省 / 脏值都回到 17px。 */
+export function laneWidthOf(values) {
+	const raw = values === undefined || values === null ? undefined : values.laneWidth
+	return Math.max(LANE.min, Math.min(LANE.max, Number.isFinite(raw) ? raw : LANE.fallback))
 }
 
 /**
- * 「按层数」一档的人话。
- * @param step - 档位值
- */
-export function layerText(step) {
-	return step === DEPTH.off ? '不省略' : `${step} 层`
-}
-
-/**
- * 显示范围的两种量法。**二选一**，`visibleMode` 说了算，两边各记各的档位，
- * 来回切换不会把对方的值冲掉。设置卡里左右各画一半（左 = 默认的按层数）。
- */
-export const VISIBLE = [
-	{
-		mode: 'depth', field: 'visibleDepth', label: '按层数', steps: LAYERS, text: layerText, fallback: DEPTH.fallback,
-		hint: '只画与当前这一轮相差指定层数以内的节点。同一层要么都画，要么都不画。',
-	},
-	{
-		mode: 'step', field: 'visibleRadius', label: '按步数', steps: STEPS, text: stepText, fallback: RADIUS.fallback,
-		hint: '只画与当前这一轮相距指定步数以内的节点。父节点算 1 步，父节点的另一个孩子算 2 步。',
-	},
-]
-
-/** `visibleMode` 认的值。 */
-export const isMode = (value) => VISIBLE.some((one) => one.mode === value)
-
-/**
- * 这一帧到底画多大一片：量法 + 上限 + 读数。**rail 和设置卡共用这一个出口**，
- * 免得两边各自兜底、各兜各的。
- * @param values - 设置里存的值
- * @returns `{mode, limit, text, spec}`
- */
-export function visibleRange(values) {
-	const tuned = values || {}
-	const spec = VISIBLE.find((one) => one.mode === tuned.visibleMode) || VISIBLE[0]
-	const limit = Number.isFinite(tuned[spec.field]) ? tuned[spec.field] : spec.fallback
-	return { mode: spec.mode, limit, text: spec.text(limit), spec }
-}
-
-/**
- * 缩放档位的人话。
- * @param step - 百分比
- */
-export function scaleText(step) {
-	return `${step}%`
-}
-
-/**
- * 单个 Unicode / emoji 图标的字号百分比。缺省 / 脏值都回到 120%。
+ * 单个 Unicode / emoji 图标的绝对字号（像素）。0 / 脏值都回落到全局 13px。
  * 只影响图标本身，不影响多字标签和几何形状。
  * @param values - 设置里存的值
- * @returns 50..200 的百分比
+ * @param state - 节点状态；给了就查这个状态的覆盖项
+ * @returns 8..32 的像素值
  */
-export function iconScaleOf(values, state) {
-	const raw = values === undefined || values === null ? undefined : values.iconScale
-	const base = Math.max(50, Math.min(200, Number.isFinite(raw) ? raw : 120))
+export function iconSizeOf(values, state) {
+	const raw = values === undefined || values === null ? undefined : values.iconSize
+	const base = Math.max(ICON.min, Math.min(ICON.max, Number.isFinite(raw) ? raw : ICON.fallback))
 	if (state === undefined || state === null) return base
 	const one = ICON_OVERRIDES.find((row) => row.key === state)
 	if (one === undefined) return base
 	const override = values[one.field]
-	return Number.isFinite(override) && override > 0 ? Math.max(50, Math.min(200, override)) : base
+	return Number.isFinite(override) && override > 0 ? Math.max(ICON.min, Math.min(ICON.max, override)) : base
 }
 
-/** 覆盖档位的人话：0 不是"0%"，是"跟随全局"。 */
-export function iconScaleText(step) {
-	return step === 0 ? '跟随全局' : `${step}%`
+/** 图标字号读数：0 不是"0px"，是"跟随全局"。 */
+export function iconSizeText(step) {
+	return step === 0 ? '跟随全局' : `${step}px`
+}
+
+/** 固定行高：缺省 / 脏值都回到 24px。 */
+export function rowHeightOf(values) {
+	const raw = values === undefined || values === null ? undefined : values.rowHeight
+	return Math.max(ROW.min, Math.min(ROW.max, Number.isFinite(raw) ? raw : ROW.fallback))
+}
+
+/** 窗口行数：缺省 / 脏值都回到 18 行；0 = 不限制。 */
+export function visibleRows(values) {
+	const raw = values === undefined || values === null ? undefined : values.visibleDepth
+	const value = Number.isFinite(raw) ? Math.trunc(raw) : ROWS.fallback
+	return value <= 0 ? 0 : Math.min(ROWS.max, value)
 }
 
 export const isHex = (value) => typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value)
@@ -187,23 +177,33 @@ export const INK_ROWS = [
  * `kind` 决定用哪种控件；`accept` 决定什么样的值算数（host 那边存的是任意 JSON）。
  */
 export const FIELDS = [
-	// 显示范围是**一项设置、三个字段**：一个量法 + 两个各自的上限。
-	// `group: 'visible'` 让设置卡把它们收进同一个方框里左右排开，别一项一行 ——
-	// 二选一的东西分成三行，看着就像三项互不相干的设置。
-	{ field: 'visibleMode', kind: 'mode', group: 'visible', label: '显示范围', fallback: VISIBLE[0].mode, accept: isMode, hint: '' },
-	...VISIBLE.map((one) => ({
-		field: one.field, kind: 'range', group: 'visible', label: `显示范围（${one.label}）`,
-		steps: one.steps, text: one.text, fallback: one.fallback, accept: Number.isFinite, hint: one.hint,
-	})),
-	{ field: 'nodeScale', kind: 'range', label: '节点大小', steps: SCALES, text: scaleText, fallback: SCALE.fallback, accept: Number.isFinite,
-		hint: '点、连线、列间距、命中区一起等比例缩放。' },
-	{ field: 'iconScale', kind: 'range', label: 'Unicode 图标大小', steps: ICON_SCALES, text: scaleText, fallback: 120, accept: Number.isFinite,
-		hint: '单个 Unicode 字符 / emoji 图标的字号，占节点直径的比例。多字标签和几何形状不受影响。' },
+	// 固定行高和窗口行数是两个独立的纵向参数：行高管密度，行数管一次看多远。
+	{ field: 'rowHeight', kind: 'range', label: '行高', steps: ROW_STEPS, text: rowText, fallback: ROW.fallback,
+		accept: (value) => Number.isFinite(value) && value >= ROW.min && value <= ROW.max,
+		hint: '固定像素高；8px 很挤，24px 是默认，48px 很松。' },
+	{ field: 'visibleDepth', kind: 'range', label: '显示行数', steps: ROW_COUNTS, text: rowsText, fallback: ROWS.fallback,
+		accept: (value) => Number.isFinite(value) && value >= 0 && value <= ROWS.max,
+		hint: '窗口最多显示几行；屏幕放不下时在窗口内用滚轮移动，0 = 不限制。' },
+	{ field: 'branchWindow', kind: 'range', label: '分支展开窗口', steps: BRANCH_STEPS, text: (step) => (step === 0 ? '全部展开' : `${step} 轮`), fallback: BRANCH.windowFallback,
+		accept: (value) => Number.isFinite(value) && value >= BRANCH.windowMin && value <= BRANCH.windowMax,
+		hint: '分叉点离焦点超过这么多轮的分支默认折成摘要节点；0 = 全部展开。' },
+	{ field: 'maxBranchColumns', kind: 'range', label: '最多展开分支', steps: BRANCH_COLUMNS, text: (step) => (step === 0 ? '不限制' : `${step} 条`), fallback: BRANCH.colsFallback,
+		accept: (value) => Number.isFinite(value) && value >= BRANCH.colsMin && value <= BRANCH.colsMax,
+		hint: '超出预算的侧分支折成摘要节点；0 = 不限制。' },
+	{ field: 'dotSize', kind: 'range', label: '节点直径', steps: DOT_STEPS, text: rowText, fallback: DOT.fallback,
+		accept: (value) => Number.isFinite(value) && value >= DOT.min && value <= DOT.max,
+		hint: '普通圆点的像素直径；压缩 / 收藏形状按比例画。' },
+	{ field: 'laneWidth', kind: 'range', label: '列距', steps: LANE_STEPS, text: rowText, fallback: LANE.fallback,
+		accept: (value) => Number.isFinite(value) && value >= LANE.min && value <= LANE.max,
+		hint: '相邻列的基准间距；形状更宽时自动让位。' },
+	{ field: 'iconSize', kind: 'range', label: '图标字号', steps: ICON_STEPS, text: rowText, fallback: ICON.fallback,
+		accept: (value) => Number.isFinite(value) && value >= ICON.min && value <= ICON.max,
+		hint: '单个 Unicode / emoji 图标的绝对字号；多字标签和几何形状不受影响。' },
 	// 覆盖项不排在上面：它们只在对应状态的形状是单字符图标时才有意义，设置卡里单独一组。
 	...ICON_OVERRIDES.map((one) => ({
-		field: one.field, kind: 'range', group: 'iconSize', label: `${one.label}图标大小`,
-		steps: [0, ...ICON_SCALES], text: iconScaleText, fallback: 0,
-		accept: (value) => value === 0 || (Number.isFinite(value) && value >= 50 && value <= 200), hint: '',
+		field: one.field, kind: 'range', group: 'iconSize', label: `${one.label}图标字号`,
+		steps: [0, ...ICON_STEPS], text: iconSizeText, fallback: 0,
+		accept: (value) => value === 0 || (Number.isFinite(value) && value >= ICON.min && value <= ICON.max), hint: '',
 	})),
 	// 聊天区右侧给树垫出来的带子。拖树左边那条分隔线也能改，存的是任意像素，滑杆只给整档。
 	{ field: 'railBand', kind: 'range', label: '会话森林占位宽度', steps: BANDS, text: bandText, fallback: BAND.fallback, accept: Number.isFinite,

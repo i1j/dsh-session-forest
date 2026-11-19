@@ -33,13 +33,16 @@ import { STAR, dotSizeOf, shapeHeight, shapeOf } from './shapes.js'
  * @param room - 横向最多能占多宽（`railRoom` 算的）。省略 = 不设限
  * @returns 尺寸表 + 两个换算函数
  */
-export function railLayout(box, scale, rows, maxColumn, widestOf, room) {
-	const z = scaleZ(scale)
+export function railLayout(box, scale, rows, maxColumn, widestOf, room, rowHeight, sizes) {
+	const z = sizes !== undefined && sizes !== null ? Object.assign({}, Z, sizes) : scaleZ(scale)
 	const available = box.height - z.pad * 2
-	// 放不下就压行高（下限 rowMin）。鱼眼不额外占行：淡出的那两圈本来就在半径里面，
-	// 顶底不再留"放省略号"的空行。
-	const rowH = Math.max(z.rowMin, Math.min(z.row, available / Math.max(1, rows)))
-	const dotSize = Math.max(z.dotMin, Math.min(z.dot, rowH - z.dotPad))
+	// 固定行高：不再由 available / rows 反算。没给 rowHeight 时保留老算法，
+	// 给旧测试和别的调用方留一条明确的路。
+	const fixed = Number.isFinite(rowHeight) && rowHeight > 0
+	const rowH = fixed ? rowHeight : Math.max(z.rowMin, Math.min(z.row, available / Math.max(1, rows)))
+	// 行高很小时，上下留白也要跟着夹：否则 8px 行高 + 6px pad 会把点算得比行还高。
+	const padY = Math.min(z.dotPad, rowH * 0.25)
+	const dotSize = Math.max(Math.min(z.dotMin, rowH * 0.8), Math.min(z.dot, rowH - padY))
 	// ⚠️ 列距按**这棵树上真画出来最宽的那个形状**留，不能按点的直径留。
 	//    `Z.lane` 是圆点时代定的，只够放下 11px 的圆；收藏的五角星要 18.4px，
 	//    四角星（sparkle）更要 19.9px —— 硬塞进 17px 的列里，相邻两列就贴在一起。
@@ -275,6 +278,24 @@ export const CARD_GAP = 8
  */
 export function cardAnchor(railWidth, x, hitW) {
 	return railWidth - x + hitW / 2 + CARD_GAP
+}
+
+/**
+ * 带子实际宽度：不超过用户设置，也不超过树自己画出来需要的宽度。
+ *
+ * 树很窄时继续占 240px 只会白空一条；树变宽时再跟着长。滚轮和 hover 不改树宽，
+ * 所以带子不会因为浏览而抖；只有 agent 回答完 / 焦点换分支导致 graph 变了才重算。
+ *
+ * @param want - 设置里的上限（像素）
+ * @param naturalWidth - 树自然画出来的宽度（railLayout 不传 room 时的 railWidth）
+ * @param gap - 两侧各留多少
+ * @returns 实际带子宽度；不想留或没有树就是 0
+ */
+export function fitBand(want, naturalWidth, gap) {
+	if (!(Number.isFinite(want) && want > 0)) return 0
+	const pad = Number.isFinite(gap) ? gap : Z.gap
+	if (!(Number.isFinite(naturalWidth) && naturalWidth > 0)) return 0
+	return Math.min(want, Math.ceil(naturalWidth + 2 * pad))
 }
 
 /**

@@ -192,7 +192,10 @@ const treesOf = (groupOf) => {
 }
 
 console.log(`读到 ${sessions.length} 条真实会话，${treesOf({}).size} 棵树\n`)
-check(sessions.length > 0, `${REAL_HOME}/sessions 下一条会话都没读到，这个脚本等于没跑`)
+if (sessions.length === 0) {
+	console.log(`跳过：${REAL_HOME}/sessions 下没有可读会话（设 DSH_HOME 或 DSH_HOME_REAL 指到真实 home）`)
+	report()
+}
 
 // ===== 第 4 步：场景 1 —— 真实分叉树上分离再接回去 =====
 

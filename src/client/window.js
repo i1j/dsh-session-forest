@@ -1,0 +1,127 @@
+/**
+ * 纵向行窗口：固定行高之后，屏幕能放几行、窗口从第几行开始、滚到哪。
+ *
+ * 这是 P1「固定行高 + 行窗口」的纯算术部分，不碰 React / DOM / 设置。
+ * 目标语义（DESIGN.md「纵向：固定行高 + 行窗口」）：
+ *
+ *   · `visibleRows` 是窗口总行数（旧 `visibleDepth` 的新语义），0 = 不限；
+ *   · 窗口以焦点行为中心，头尾夹紧；
+ *   · 窗口比屏幕容量小：整块在可用高度里居中，不滚动；
+ *   · 窗口比屏幕容量大：占满容量，只在窗口内部滚动；
+ *   · `scrollRow` 是用户在窗口内部滚了多少行，不是全局滚动位置。
+ *
+ * 这里只算行号，不乘行高；像素换算留给 geometry.js。
+ *
+ * 小例子（容量 10、窗口 18、总行数 100、焦点第 50 行）：
+ *   requested = 18，start = 50 − floor(18/2) = 41，viewportRows = 10，
+ *   scrollMax = 8；scrollRow = 0 时看到 41..50，滚到底看到 49..58。
+ */
+
+/**
+ * 屏幕能放几行。至少 1 行，避免除零 / 空图。
+ * @param available - 可用高度（像素）
+ * @param rowHeight - 固定行高（像素）
+ * @returns 容量行数
+ */
+export function rowCapacity(available, rowHeight) {
+	const height = Number.isFinite(rowHeight) && rowHeight > 0 ? rowHeight : 24
+	const room = Number.isFinite(available) && available > 0 ? available : 0
+	return Math.max(1, Math.floor(room / height))
+}
+
+/**
+ * 算一帧的行窗口。
+ *
+ * @param {object} input
+ * @param {number} input.totalRows - 折叠后图里一共几行
+ * @param {number} input.capacity - 屏幕容量，通常来自 `rowCapacity`
+ * @param {number} input.visibleRows - 窗口总行数；0 = 不限
+ * @param {number} input.focusRow - 焦点行（0 起）
+ * @param {number} [input.scrollRow] - 窗口内部已经滚了几行；省略 = 0
+ * @returns {object} 窗口范围、滚动上限、居中偏移
+ */
+export function windowPlan(input) {
+	const source = input || {}
+	const totalRows = Math.max(0, Math.trunc(Number(source.totalRows)) || 0)
+	const capacity = Math.max(1, Math.trunc(Number(source.capacity)) || 1)
+	const focusRow = Math.min(Math.max(0, Math.trunc(Number(source.focusRow)) || 0), Math.max(0, totalRows - 1))
+
+	if (totalRows === 0) {
+		return {
+			totalRows: 0, capacity, requested: 0, viewportRows: 0,
+			start: 0, viewportStart: 0, viewportEnd: 0, scrollRow: 0, scrollMax: 0,
+			offsetRows: Math.floor(capacity / 2), centered: true,
+		}
+	}
+
+	const want = Number.isFinite(source.visibleRows) ? Math.trunc(source.visibleRows) : 18
+	const requested = want <= 0 ? totalRows : Math.min(want, totalRows)
+	const viewportRows = Math.min(requested, capacity)
+	const start = Math.min(Math.max(0, focusRow - Math.floor(requested / 2)), totalRows - requested)
+	const scrollMax = Math.max(0, requested - viewportRows)
+	const rawScroll = Number.isFinite(source.scrollRow) ? Math.trunc(source.scrollRow) : 0
+	const scrollRow = Math.min(Math.max(0, rawScroll), scrollMax)
+	const viewportStart = start + scrollRow
+	const offsetRows = viewportRows < capacity ? Math.floor((capacity - viewportRows) / 2) : 0
+
+	return {
+		totalRows,
+		capacity,
+		requested,
+		viewportRows,
+		start,
+		viewportStart,
+		viewportEnd: viewportStart + viewportRows,
+		scrollRow,
+		scrollMax,
+		offsetRows,
+		centered: viewportRows < capacity,
+	}
+}
+
+/**
+ * 把节点集合套进纵向行窗口。
+ *
+ * 输入是 buildGraph 的节点（每个都有 depth），输出是这一帧真正要画的节点、
+ * 每个可见 depth 对应第几行，以及上 / 下各藏了几行。
+ *
+ * 窗口按 **depth 行**移动，不按节点移动：同一层的兄弟节点必须同进同出，
+ * 否则一横排会缺一块。
+ *
+ * @param {Array} nodes - 全部图节点
+ * @param {object} anchor - 焦点节点（用于决定窗口中心）；没有就取第一行
+ * @param {object} options
+ * @param {number} options.visibleRows - 窗口最多几行；0 = 全部
+ * @param {number} options.capacity - 屏幕容量
+ * @param {number} [options.scrollRow] - 窗口内滚了几行
+ * @returns {object} plan + shown / rowOf / dimOf / topHidden / bottomHidden
+ */
+export function windowView(nodes, anchor, options) {
+	const list = Array.isArray(nodes) ? nodes : []
+	const depths = [...new Set(list.map((node) => node.depth).filter((depth) => Number.isFinite(depth)))].sort((a, b) => a - b)
+	const depthRow = new Map(depths.map((depth, at) => [depth, at]))
+	const focusRow = anchor !== undefined && anchor !== null && depthRow.has(anchor.depth) ? depthRow.get(anchor.depth) : 0
+	const plan = windowPlan(Object.assign({}, options || {}, { totalRows: depths.length, focusRow }))
+	const rowOf = new Map()
+	const shown = new Set()
+	const dimOf = new Map()
+	const rings = 2
+	const last = plan.viewportRows - 1
+	for (const node of list) {
+		const at = depthRow.get(node.depth)
+		if (at === undefined || at < plan.viewportStart || at >= plan.viewportEnd) continue
+		shown.add(node)
+		const row = at - plan.viewportStart
+		rowOf.set(node.depth, row)
+		const edge = Math.min(row, last - row)
+		dimOf.set(node, node === anchor ? 0 : Math.max(0, rings - edge))
+	}
+	return Object.assign({}, plan, {
+		shown,
+		rowOf,
+		dimOf,
+		rows: plan.viewportRows,
+		topHidden: plan.viewportStart,
+		bottomHidden: Math.max(0, depths.length - plan.viewportEnd),
+	})
+}

@@ -50,23 +50,37 @@ console.log('用例 2：默认值 —— schema 的 default 和 FIELDS 的 fallb
 
 console.log('用例 3：上下限 —— 滑杆的档位表不许超出 schema 认的范围，也不许比它窄')
 {
+	const row = SETTINGS_SCHEMA.dict.rowHeight.meta
 	const depth = SETTINGS_SCHEMA.dict.visibleDepth.meta
-	const radius = SETTINGS_SCHEMA.dict.visibleRadius.meta
-	const scale = SETTINGS_SCHEMA.dict.nodeScale.meta
-	const icon = SETTINGS_SCHEMA.dict.iconScale.meta
-	check(depth.max === pure.DEPTH.max, `visibleDepth：host max ${depth.max}，浏览器 DEPTH.max ${pure.DEPTH.max}`)
-	check(radius.max === pure.RADIUS.max, `visibleRadius：host max ${radius.max}，浏览器 RADIUS.max ${pure.RADIUS.max}`)
-	check(scale.min === pure.SCALE.min && scale.max === pure.SCALE.max, `nodeScale：host ${scale.min}..${scale.max}，浏览器 ${pure.SCALE.min}..${pure.SCALE.max}`)
-	check(icon.min === pure.ICON_SCALES[0] && icon.max === pure.ICON_SCALES[pure.ICON_SCALES.length - 1], `iconScale：host ${icon.min}..${icon.max}，浏览器 ${pure.ICON_SCALES[0]}..${pure.ICON_SCALES[pure.ICON_SCALES.length - 1]}`)
-	// 档位表里每一格 host 都得认：0（不省略）靠 natural() 的下限 0 放行
+	const dot = SETTINGS_SCHEMA.dict.dotSize.meta
+	const lane = SETTINGS_SCHEMA.dict.laneWidth.meta
+	const icon = SETTINGS_SCHEMA.dict.iconSize.meta
+	const branch = SETTINGS_SCHEMA.dict.branchWindow.meta
+	const columns = SETTINGS_SCHEMA.dict.maxBranchColumns.meta
+	check(row.min === pure.ROW.min && row.max === pure.ROW.max, `rowHeight：host ${row.min}..${row.max}，浏览器 ROW ${pure.ROW.min}..${pure.ROW.max}`)
+	check(depth.max === pure.ROWS.max, `visibleDepth：host max ${depth.max}，浏览器 ROWS.max ${pure.ROWS.max}`)
+	check(dot.min === pure.DOT.min && dot.max === pure.DOT.max, `dotSize：host ${dot.min}..${dot.max}，浏览器 DOT ${pure.DOT.min}..${pure.DOT.max}`)
+	check(lane.min === pure.LANE.min && lane.max === pure.LANE.max, `laneWidth：host ${lane.min}..${lane.max}，浏览器 LANE ${pure.LANE.min}..${pure.LANE.max}`)
+	check(icon.min === pure.ICON.min && icon.max === pure.ICON.max, `iconSize：host ${icon.min}..${icon.max}，浏览器 ICON ${pure.ICON.min}..${pure.ICON.max}`)
+	check(branch.max === pure.BRANCH.windowMax, `branchWindow：host max ${branch.max}，浏览器 ${pure.BRANCH.windowMax}`)
+	check(columns.max === pure.BRANCH.colsMax, `maxBranchColumns：host max ${columns.max}，浏览器 ${pure.BRANCH.colsMax}`)
+	// 档位表里每一格 host 都得认：0（不限制）靠 natural() 的下限 0 放行
 	const bad = (steps, meta) => steps.filter((step) => step < (meta.min === undefined ? 0 : meta.min) || step > meta.max)
-	check(bad(pure.LAYERS, depth).length === 0, `LAYERS 里 host 不认的档位：${bad(pure.LAYERS, depth).join(',')}`)
-	check(bad(pure.STEPS, radius).length === 0, `STEPS 里 host 不认的档位：${bad(pure.STEPS, radius).join(',')}`)
-	check(bad(pure.SCALES, scale).length === 0, `SCALES 里 host 不认的档位：${bad(pure.SCALES, scale).join(',')}`)
-	check(bad(pure.ICON_SCALES, icon).length === 0, `ICON_SCALES 里 host 不认的档位：${bad(pure.ICON_SCALES, icon).join(',')}`)
+	check(bad(pure.ROW_STEPS, row).length === 0, `ROW_STEPS 里 host 不认的档位：${bad(pure.ROW_STEPS, row).join(',')}`)
+	check(bad(pure.ROW_COUNTS, depth).length === 0, `ROW_COUNTS 里 host 不认的档位：${bad(pure.ROW_COUNTS, depth).join(',')}`)
+	check(bad(pure.DOT_STEPS, dot).length === 0, `DOT_STEPS 里 host 不认的档位：${bad(pure.DOT_STEPS, dot).join(',')}`)
+	check(bad(pure.LANE_STEPS, lane).length === 0, `LANE_STEPS 里 host 不认的档位：${bad(pure.LANE_STEPS, lane).join(',')}`)
+	check(bad(pure.ICON_STEPS, icon).length === 0, `ICON_STEPS 里 host 不认的档位：${bad(pure.ICON_STEPS, icon).join(',')}`)
+	check(bad(pure.BRANCH_STEPS, branch).length === 0, `BRANCH_STEPS 里 host 不认的档位：${bad(pure.BRANCH_STEPS, branch).join(',')}`)
+	check(bad(pure.BRANCH_COLUMNS, columns).length === 0, `BRANCH_COLUMNS 里 host 不认的档位：${bad(pure.BRANCH_COLUMNS, columns).join(',')}`)
 	// 默认档必须在档位表里，否则滑杆第一帧就跳到第 0 格
-	check(pure.LAYERS.includes(pure.DEPTH.fallback), `DEPTH.fallback=${pure.DEPTH.fallback} 不在 LAYERS 里`)
-	check(pure.STEPS.includes(pure.RADIUS.fallback), `RADIUS.fallback=${pure.RADIUS.fallback} 不在 STEPS 里`)
+	check(pure.ROW_STEPS.includes(pure.ROW.fallback), `ROW.fallback=${pure.ROW.fallback} 不在 ROW_STEPS 里`)
+	check(pure.ROW_COUNTS.includes(pure.ROWS.fallback), `ROWS.fallback=${pure.ROWS.fallback} 不在 ROW_COUNTS 里`)
+	check(pure.DOT_STEPS.includes(pure.DOT.fallback), `DOT.fallback=${pure.DOT.fallback} 不在 DOT_STEPS 里`)
+	check(pure.LANE_STEPS.includes(pure.LANE.fallback), `LANE.fallback=${pure.LANE.fallback} 不在 LANE_STEPS 里`)
+	check(pure.ICON_STEPS.includes(pure.ICON.fallback), `ICON.fallback=${pure.ICON.fallback} 不在 ICON_STEPS 里`)
+	check(pure.BRANCH_STEPS.includes(pure.BRANCH.windowFallback), `branchWindow fallback 不在档位里`)
+	check(pure.BRANCH_COLUMNS.includes(pure.BRANCH.colsFallback), `maxBranchColumns fallback 不在档位里`)
 }
 
 console.log('用例 4：每个字段都标了 volatile —— 0.2 宿主只把 volatile 的字段投影成表单')

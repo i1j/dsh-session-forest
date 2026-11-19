@@ -22,7 +22,8 @@
 import { adoptBranch, agentOf, cancelPendingGrafts, forkTurnOf, inheritedPendingIds, scheduleGraftRetry } from './src/host/adopt.js'
 import { applyTopicStarts, parseTopicLog, topicLogPath, topicStartsOf } from './src/host/ca-topics.js'
 import { collect } from './src/host/collect.js'
-import { cacheKeyOf, compressionKindOf, effectiveForkTurn, flattenSeqs, foldedTurnRangeOf, latestReplacementOf, shadowedSeqs, surfaceReplacements } from './src/host/outline.js'
+import { detailOf } from './src/host/detail.js'
+import { cacheKeyOf, compressionKindOf, effectiveForkTurn, flattenSeqs, foldedTurnRangeOf, latestReplacementOf, outlineOf, shadowedSeqs, surfaceReplacements } from './src/host/outline.js'
 import { patchLabels, readLabels } from './src/host/labels.js'
 import { graft } from './src/host/graft.js'
 import { HttpError, raw, route } from './src/host/http.js'
@@ -134,6 +135,24 @@ export function apply(ctx) {
 				})
 			inflight.set(cwd, task)
 			return task
+		},
+	})
+
+	// 局部细节卡：只读当前会话日志，按焦点轮取前后 radius 轮。
+	// 不把摘要塞进 /outlines —— 那是每次轮询全量下发的目录数据。
+	route(ctx, '/detail', {
+		GET: async ({ query }) => {
+			const id = query.get('session') || ''
+			const turn = Number.parseInt(query.get('turn') || '', 10)
+			const radiusRaw = Number.parseInt(query.get('radius') || '2', 10)
+			if (id === '' || !Number.isInteger(turn)) throw new HttpError(400, '缺少 session / turn')
+			const radius = Number.isFinite(radiusRaw) ? Math.max(0, Math.min(10, radiusRaw)) : 2
+			const snapshots = await ctx.sessionPersistence.list()
+			const snapshot = snapshots.find((one) => one.header && one.header.id === id)
+			if (snapshot === undefined) throw new HttpError(404, '没有这条会话')
+			const outline = await outlineOf(ctx, snapshot)
+			const body = detailOf(outline, turn, radius)
+			return { session: id, ...body }
 		},
 	})
 

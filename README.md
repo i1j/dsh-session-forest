@@ -122,10 +122,13 @@ The hover card explains L2 / L1 / native compaction; the rail itself stays text-
 
 **Settings → Plugins → Session forest**.
 
-**Visible range** keeps big trees readable by drawing only what's near your
-current turn — by depth or by distance, whichever you prefer. Either one has an
-"off" setting. Nodes at the edge shrink and fade rather than vanishing, and come
-back the moment you hover them.
+**Row height** is a fixed pixel value. **Visible rows** is the vertical window
+size (default 18; 0 = unlimited). A window smaller than the screen is centered;
+a larger one fills the screen and scrolls with the wheel. Browsing does not snap
+back to the latest turn: clicking a node jumps to that turn, and only the **V**
+button at the bottom-right returns to the latest turn. When the top is cut, a
+faded "N more rows above" line appears. `railBand` is an upper bound and shrinks
+to the tree's actual width.
 
 **Node size** scales dots, lines and spacing together, 50%–250%. **Unicode icon size**
 scales only one-character/emoji icons, 50%–200% (default 120%); labels and
@@ -173,7 +176,7 @@ Want to hack on it? [AGENTS.md](AGENTS.md)
 
 ## Origin
 
-This project is derived from [dsh-chat-tree](https://github.com/JRJRJPRO/dsh-chat-tree)
+This project is derived from [dsh-session-forest](https://github.com/JRJRJPRO/dsh-session-forest)
 (MIT, Rongjie Jiang). The original license and copyright notice are retained in
 [LICENSE](LICENSE) and [NOTICE](NOTICE).
 

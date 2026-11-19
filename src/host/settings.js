@@ -36,21 +36,21 @@ const live = (schema) => schema.extra('volatile', true)
  * 前端滑杆只给这几档，但设置文件是人可以手改的，所以边界还是写在 schema 里。
  */
 const FIELDS = {
-	// 合法值由浏览器半的 FIELDS.accept 把关（和下面那几个 *Shape 一个道理）：
-	// 手改进来一个认不得的量法不该把树搞崩，退回默认就行。
-	visibleMode: Schema.string().default('depth').description('显示范围怎么量：depth = 按层高差，step = 按树上的无向步数'),
-	// ⚠️ 上限 / 默认值和浏览器半 const.js 的 DEPTH / RADIUS 必须一致（test-contract.mjs 逐项核对）
-	visibleDepth: Schema.natural().max(30).default(18).description('和当前这一轮差几层以内的节点才画出来；0 = 不省略'),
-	visibleRadius: Schema.natural().max(60).default(30).description('离当前这一轮多少步以内的节点才画出来；0 = 不省略'),
-	nodeScale: Schema.natural().min(50).max(250).default(100).description('节点、连线、列间距的整体缩放百分比'),
-	iconScale: Schema.natural().min(50).max(200).default(120).description('单个 Unicode / emoji 图标的字号百分比；多字标签和几何形状不受影响'),
-	// 0 = 跟随 iconScale。只在该状态形状是单字符图标时有意义。
-	plainIconScale: Schema.natural().max(200).default(0).description('普通轮 Unicode 图标字号；0 = 跟随全局'),
-	l2IconScale: Schema.natural().max(200).default(0).description('L2 轮摘要 Unicode 图标字号；0 = 跟随全局'),
-	l1IconScale: Schema.natural().max(200).default(0).description('L1 操作摘要 Unicode 图标字号；0 = 跟随全局'),
-	nativeIconScale: Schema.natural().max(200).default(0).description('原生压缩 Unicode 图标字号；0 = 跟随全局'),
-	emptyIconScale: Schema.natural().max(200).default(0).description('空节点 Unicode 图标字号；0 = 跟随全局'),
-	favoriteIconScale: Schema.natural().max(200).default(0).description('收藏图标字号；0 = 跟随全局'),
+	// ⚠️ 上限 / 默认值和浏览器半 const.js 的 ROWS / ROW 必须一致（test-contract.mjs 逐项核对）
+	rowHeight: Schema.natural().min(8).max(48).default(24).description('导轨固定行高（像素）；8 = 很挤，48 = 很松'),
+	visibleDepth: Schema.natural().max(80).default(18).description('窗口最多显示几行；0 = 不限制，超出屏幕容量时用滚轮在窗口内移动'),
+	branchWindow: Schema.natural().max(200).default(20).description('分叉点离焦点多少轮以内才展开分支；0 = 全部展开'),
+	maxBranchColumns: Schema.natural().max(20).default(5).description('最多展开几条侧分支；0 = 不限制'),
+	dotSize: Schema.natural().min(6).max(20).default(11).description('普通圆点直径（像素）'),
+	laneWidth: Schema.natural().min(10).max(40).default(17).description('列距（像素）；形状更宽时会自动让位'),
+	iconSize: Schema.natural().min(8).max(32).default(13).description('单个 Unicode / emoji 图标的绝对字号（像素）'),
+	// 0 = 跟随 iconSize。只在该状态形状是单字符图标时有意义。
+	plainIconSize: Schema.natural().max(32).default(0).description('普通轮 Unicode 图标字号；0 = 跟随全局'),
+	l2IconSize: Schema.natural().max(32).default(0).description('L2 轮摘要 Unicode 图标字号；0 = 跟随全局'),
+	l1IconSize: Schema.natural().max(32).default(0).description('L1 操作摘要 Unicode 图标字号；0 = 跟随全局'),
+	nativeIconSize: Schema.natural().max(32).default(0).description('原生压缩 Unicode 图标字号；0 = 跟随全局'),
+	emptyIconSize: Schema.natural().max(32).default(0).description('空节点 Unicode 图标字号；0 = 跟随全局'),
+	favoriteIconSize: Schema.natural().max(32).default(0).description('收藏图标字号；0 = 跟随全局'),
 	railBand: Schema.natural().max(600).default(240).description('聊天区右侧给会话森林留的带子宽度（像素）；0 = 不留'),
 	sidebarFold: Schema.boolean().default(true).description('左侧会话列表按会话森林折叠：一棵树一行，分支收在树头底下'),
 	// 形状一维：只表达压缩 / 摘要状态。

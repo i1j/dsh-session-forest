@@ -2,21 +2,24 @@
  * 树本体：把 graph + elide 的结果画成一条贴着聊天区右缘的导轨。
  */
 import { h, portal, react } from './runtime.js'
-import { BAND, C, SCALE, Z } from './const.js'
+import { BAND, C, Z } from './const.js'
 import { warn } from './net.js'
 import { readFavColors, readFavIcons, readFavorites, readLabels, writeFavColor, writeFavIcon, writeFavorite, writeLabel } from './labels.js'
-import { branchAction, breaksTopic, compressionStateOf, conversationOf, currentOf, cutPointOf, cutSet, escapeFrom, forkBlockedWhy, forkCutSeq, isFocusedNode, isRootKey, jumpTarget, mergeTargets, shapeOps, treeOfSession, visibleTree, withStatus, workspaceOf } from './tree.js'
+import { branchAction, breaksTopic, compressionStateOf, conversationOf, currentOf, cutPointOf, cutSet, escapeFrom, forkBlockedWhy, forkCutSeq, isFocusedNode, isRootKey, jumpTarget, keyOf, mergeTargets, shapeOps, treeOfSession, visibleTree, withStatus, workspaceOf } from './tree.js'
 import { branchSpanOf, buildGraph } from './graph.js'
 import { installDiagnostics } from './diagnose.js'
-import { anchorNode, elide, fisheye } from './elide.js'
+import { anchorNode, fisheye } from './elide.js'
+import { rowCapacity, windowView } from './window.js'
 import { GLYPH_RADIUS, compressionShapeOf, dotInside, dotSizeOf, dotStyle, drawnWidth, fade, favShape, glyphSpanFor, inkFor, lineOf, shapeHeight, specialShapeOf, starSkin } from './shapes.js'
-import { bandWidth, boxShift, cardAnchor, edgeOrder, hoverNext, nodeAt, railLayout, railRight, railRoom, reachFor, rowSlots, segments, shrinkToLane, trimRuns } from './geometry.js'
-import { RAIL_MARK, STAR_ANIM_MS, hideNativeRail, installBand, installStarAnimation, nextReadBoundary, readAnimation, readPhase, starAnimation, unpinActiveTurn, useActiveTurn, useChatBox, useObservable, useOutlines } from './hooks.js'
+import { bandWidth, boxShift, cardAnchor, edgeOrder, fitBand, hoverNext, nodeAt, railLayout, railRight, railRoom, reachFor, rowSlots, segments, shrinkToLane, trimRuns } from './geometry.js'
+import { RAIL_MARK, STAR_ANIM_MS, hideNativeRail, installStarAnimation, nextReadBoundary, readAnimation, readPhase, starAnimation, unpinActiveTurn, useActiveTurn, useChatBox, useObservable, useOutlines } from './hooks.js'
 import { useColorScheme } from './theme.js'
 import { foldReport, useSidebarFold } from './sidebar.js'
 import { TAPPABLE, overRail, tapNext, useHover } from './pointer.js'
-import { iconScaleOf, themeFrom, visibleRange } from './settings-model.js'
-import { Detail } from './ui-detail.js'
+import { dotPxOf, iconSizeOf, laneWidthOf, rowHeightOf, themeFrom, visibleRows } from './settings-model.js'
+import { CARD_MARK, Detail } from './ui-detail.js'
+import { LocalPanel } from './local-panel.js'
+import { publishPanelState } from './panel-bridge.js'
 
 /** 树本体。 */
 export function Rail(props) {
@@ -34,22 +37,81 @@ export function Rail(props) {
 	// → 换成"点一下开卡片，再点一下才跳"。判据和切换时机见 pointer.js。
 	const canHover = useHover()
 	const tuned = settings.values || {}
-	// 画多大一片：量法（按层数 / 按步数）+ 上限，兜底也在里面，见 visibleRange
-	const range = visibleRange(tuned)
+	// 纵向：固定行高 + 窗口行数。兜底都在 settings-model 里，别在渲染里各写一套。
+	const rowHeight = rowHeightOf(tuned)
+	const windowRows = visibleRows(tuned)
 	// 主题：每个字段各自回退，缺一项不影响其他项
 	// 没改过的颜色跟着配色方案 + 明暗走，改过的钉死（见 themeFrom）
 	const theme = themeFrom(tuned, settings.user)
-	const scale = Number.isFinite(tuned.nodeScale) ? tuned.nodeScale : SCALE.fallback
-	const iconScaleFor = (state) => iconScaleOf(tuned, state)
+	const dotBase = dotPxOf(tuned)
+	const laneBase = laneWidthOf(tuned)
+	const iconSizeFor = (state) => iconSizeOf(tuned, state)
 	// 0.1.5 直接给 current，0.2 要从列表项的 retainedBy 里找（tree.js 的 currentOf）
 	const current = currentOf(listState)
 	// 最后一次点击的节点；和 activeTurn 各自表达"点过哪里"和"现在看到哪里"。
 	// 不按会话清空：点跨会话节点后，目标树里同名 key 还在，热点要能跟着过去。
 	const [hotspot, setHotspot] = react.useState(null)
+	// 浏览态：滚轮 / 点节点进入。焦点独立于 activeTurn，聊天滚动和新消息都不改它。
+	const [browse, setBrowse] = react.useState(false)
+	const [browseKey, setBrowseKey] = react.useState(null)
+	const [browseSession, setBrowseSession] = react.useState(null)
+	const browsePending = react.useRef(null)
+	const [scrollRow, setScrollRow] = react.useState(0)
+	// 折叠摘要节点点开后列出的隐藏分支 / 省略段。更重型的局部侧栏是 P2，这里先用一个轻量浮层。
+	const [foldList, setFoldList] = react.useState(null)
+	// 局部细节视图：中键节点后打开。focus 是图节点，不是聊天轮次 —— 面板有自己的焦点。
+	const [local, setLocal] = react.useState(null)
+	const openLocal = (node) => {
+		if (node === undefined || node === null || node.entry === undefined) return
+		setFoldList(null)
+		if (typeof api.localView === 'function' && api.localView({ session: node.session.id, turn: node.entry.turn, key: node.key })) return
+		setLocal(node)
+	}
+	// 滚轮状态放 ref：监听器只挂一次，每帧把当前窗口/焦点写进来。
+	const wheelState = react.useRef({ max: 0, scrollRow: 0, focus: undefined, browse: false })
 	const cwd = current && listState.byId[current] ? listState.byId[current].cwd : undefined
 	// 点击跳转钉住的那一轮只在本会话里有意义：换了会话就解钉。
 	// （jump 自己也会换会话：它是 open 之后隔了 loadThrough + 60ms 才钉，这条效果早就跑完了，不会把它解掉。）
 	react.useEffect(() => unpinActiveTurn(), [current])
+	// 从侧栏切走会话时退出浏览；点节点跨会话跳转时 browseSession 已经先设成目标，
+	// 所以 current 变化后能对上，不会把刚进的浏览态清掉。
+	react.useEffect(() => {
+		// 跨会话点节点时 open 是异步的：先记下目标会话，等 current 真的到那边再放开，
+		// 否则这一帧会被误判成「用户从侧栏切走了」而把刚进的浏览态清掉。
+		if (browsePending.current !== null) {
+			if (current === browsePending.current) browsePending.current = null
+			return
+		}
+		if (browse && browseSession !== null && browseSession !== current) {
+			setBrowse(false)
+			setBrowseKey(null)
+			setBrowseSession(null)
+			setScrollRow(0)
+		}
+	}, [current, browse, browseSession])
+	// 导轨上的滚轮：只在窗口确实有溢出时接管；不退出浏览态。
+	// 监听器挂一次，当前窗口从 wheelState 里读，避免每次滚动重挂。
+	react.useEffect(() => {
+		const onWheel = (event) => {
+			const now = wheelState.current
+			if (!(now.max > 0)) return
+			const target = event.target
+			if (target && typeof target.closest === 'function') {
+				if (target.closest(`[${RAIL_MARK}]`) === null) return
+				if (target.closest(`[${CARD_MARK}]`) !== null) return
+			}
+			event.preventDefault()
+			if (!now.browse && now.focus !== undefined) {
+				setBrowse(true)
+				setBrowseKey(now.focus.key)
+				setBrowseSession(now.focus.session)
+			}
+			const step = event.deltaY > 0 ? 1 : -1
+			setScrollRow(Math.min(now.max, Math.max(0, now.scrollRow + step)))
+		}
+		document.addEventListener('wheel', onWheel, { passive: false })
+		return () => document.removeEventListener('wheel', onWheel, { passive: false })
+	}, [])
 	const [nonce, setNonce] = react.useState(0)
 	const [echo, setEcho] = react.useState(undefined)
 	const outlines = useOutlines(cwd, listState, nonce)
@@ -152,9 +214,27 @@ export function Rail(props) {
 		return () => clearTimeout(timer)
 	}, [bandPending, tuned.railBand])
 	const bandWant = bandDrag !== null ? bandDrag : Number.isFinite(tuned.railBand) ? tuned.railBand : BAND.fallback
-	const band = bandWidth(bandWant, box === undefined ? undefined : box.width)
+	const bandMax = bandWidth(bandWant, box === undefined ? undefined : box.width)
 	const bandOn = box !== undefined && !!listState && !!current
-	react.useEffect(() => (bandOn && band > 0 ? installBand(band) : undefined), [band, bandOn])
+	// 实际带子宽度在拿到 graph 之后算：自然树宽 + 两侧留白，再夹到用户设置的上限。
+	// 这个 ref 让下面那个 effect 能在渲染后读到本帧的真实宽度。
+	const bandFit = react.useRef(0)
+	const bandTag = react.useRef(null)
+	react.useEffect(() => {
+		const px = bandOn ? Math.max(0, Math.round(bandFit.current)) : 0
+		if (px <= 0) {
+			if (bandTag.current !== null) { bandTag.current.remove(); bandTag.current = null }
+			return
+		}
+		if (bandTag.current === null) {
+			const tag = document.createElement('style')
+			tag.dataset.dshTree = 'band'
+			document.head.appendChild(tag)
+			bandTag.current = tag
+		}
+		bandTag.current.textContent = `[data-conversation-scroll]{padding-right:${px}px !important;box-sizing:border-box}`
+	})
+	react.useEffect(() => () => { if (bandTag.current !== null) { bandTag.current.remove(); bandTag.current = null } }, [])
 	const release = react.useCallback(() => {
 		if (locked.current) return
 		// ⚠️ 触摸设备上这条**整个不能跑**。手指没有"移开"这个状态，可 iOS 在别处一戳
@@ -254,12 +334,28 @@ export function Rail(props) {
 		completed: (listState.byId[item.id] || {}).completed === true,
 		running: item.running === true || (listState.byId[item.id] || {}).running === true,
 	}))
+	const graphFocus = browse && browseKey !== null ? browseKey : Number.isFinite(activeTurn) ? keyOf(current, activeTurn) : undefined
 	let graph
 	try {
-		graph = picked.length > 0 ? buildGraph(marked, current, cutSet(shape.detached, picked), shape.adopted, treeOfSession(picked, shape.groupOf, current)) : undefined
+		graph = picked.length > 0 ? buildGraph(marked, current, cutSet(shape.detached, picked), shape.adopted, treeOfSession(picked, shape.groupOf, current), graphFocus, {
+			branchWindow: tuned.branchWindow,
+			maxBranchColumns: tuned.maxBranchColumns,
+			favorites,
+		}) : undefined
 	} catch (error) {
 		warn('建图失败，先拿上一棵顶着', error)
 	}
+	// 局部视图要看**整棵树**，不参与导轨的横向折叠；没有 foldOptions 的 buildGraph 就是旧的全量图。
+	let fullGraph
+	try {
+		fullGraph = picked.length > 0 ? buildGraph(marked, current, cutSet(shape.detached, picked), shape.adopted, treeOfSession(picked, shape.groupOf, current), graphFocus) : undefined
+	} catch (error) {
+		warn('局部视图建图失败', error)
+	}
+	react.useEffect(() => {
+		publishPanelState({ sessionId: current, graph, fullGraph: fullGraph || graph })
+	}, [current, graph, fullGraph])
+
 	const failed = outlines !== undefined && outlines.error !== undefined
 	if (graph !== undefined) lastGraph.current = { cwd, graph }
 	else if (!failed && lastGraph.current !== undefined && lastGraph.current.cwd === cwd) graph = lastGraph.current.graph
@@ -307,20 +403,37 @@ export function Rail(props) {
 	}
 	void readTick // 只为让到点的那次 setReadTick 触发重画；值本身不用
 
-	// 省略太远的节点。上限 = 0 时 elide 全留，下面这一整套退化成原来的画法。
-	// 放在自诊断钩子前面，好让钩子能把"到底省了几个"一起倒出来。
-	const view = elide(graph.nodes, anchorNode(graph.nodes, activeTurn), range.limit, range.mode)
+	// 浏览态：焦点由点击 / 滚轮决定；否则跟聊天当前轮。
+	// 关键：聊天滚动只改 activeTurn，不改 browseKey；新消息也不清窗口。
+	const browseNode = browse && browseKey !== null ? graph.nodes.find((node) => node.key === browseKey) : undefined
+	const focusNode = browseNode === undefined ? anchorNode(graph.nodes, activeTurn) : browseNode
+	const capacity = rowCapacity(box.height - Z.pad * 2, rowHeight)
+	const view = windowView(graph.nodes, focusNode, { visibleRows: windowRows, capacity, scrollRow })
+	const focusKey = browse && browseNode !== undefined ? browseNode.key : undefined
 	const rowOfNode = (node) => view.rowOf.get(node.depth)
+	wheelState.current = { max: view.scrollMax, scrollRow: view.scrollRow, focus: focusNode === undefined ? undefined : { key: focusNode.key, session: focusNode.session.id }, browse }
+	// 最后一次对话 = 当前会话自己的最后一轮；V 退出浏览并跳回去。
+	const ownNodes = graph.nodes.filter((node) => node.entry !== undefined && node.entry.inherited !== true && node.session.id === current)
+	const lastOwn = ownNodes.length === 0 ? undefined : ownNodes.reduce((last, node) => (last === undefined || node.entry.turn > last.entry.turn ? node : last), undefined)
+	const exitBrowse = () => {
+		setBrowse(false)
+		setBrowseKey(null)
+		setBrowseSession(null)
+		setScrollRow(0)
+		if (lastOwn !== undefined) api.jump(current, lastOwn.entry.turn, lastOwn.entry.seq)
+		else api.open(current)
+	}
 
 	// 自诊断钩子：症状出现时在浏览器控制台敲 __dshTree() 就能把当时的真实状态倒出来。
 	// 加这个是因为"某些点莫名变白"这类问题光看代码猜不出来，
 	// 而每猜错一轮都要 用户 重启一次。
 	installDiagnostics({
-		current, cwd, activeTurn, view, scale, tuned, settings, picked, archived,
-		radiusText: `${range.text}（${range.spec.label}）`,
+		current, cwd, activeTurn, view, dotBase, laneBase, tuned, settings, picked, archived,
+		radiusText: `${windowRows === 0 ? '不限制' : windowRows + ' 行'} / 容量 ${capacity} 行 / 行高 ${rowHeight}px`,
 		nodes: graph.nodes,
 		sessionCount: (listState.ids || []).length,
 		sidebar: foldReport,
+		browse, browseKey, scrollRow,
 	})
 
 	// 这棵树上画出来最宽的那个形状占多少像素 —— 列距按它留（见 railLayout）。
@@ -340,9 +453,18 @@ export function Rail(props) {
 		}
 		return most
 	}
+	// 先算"自然宽度"，再把带子收缩到它：树窄的时候不该继续占 240px 的空白。
+	// 只有 graph / 设置 / 窗口变化才重算；滚轮和 hover 不会让带子来回跳。
+	const sizes = { dot: dotBase, lane: laneBase, hit: Math.max(dotBase * 2, laneBase) }
+	const natural = railLayout(box, 100, Math.max(1, view.rows), graph.maxColumn, widestOf, undefined, rowHeight, sizes)
+	const wantedBand = bandDrag !== null
+		? bandWidth(bandDrag, box.width)
+		: fitBand(bandMax, natural.railWidth, Z.gap)
+	bandFit.current = wantedBand
+	const band = wantedBand
 	// 留了带子就只许在带子里长（用户：树不在分隔线右边 = 没意义）；没留才用正文旁边的空当
 	const room = band > 0 ? Math.max(0, band - 2 * Z.gap) : railRoom(box)
-	const { z, available, rowH, treeHeight, railWidth, lane, dotSize, xOf, yOf } = railLayout(box, scale, view.rows, graph.maxColumn, widestOf, room)
+	const { z, available, rowH, treeHeight, railWidth, lane, dotSize, xOf, yOf } = railLayout(box, 100, view.rows, graph.maxColumn, widestOf, room, rowHeight, sizes)
 	// 列距被压过之后（横向放不下，见 railLayout 的 `room`），带框的字**按压完的列距重截**：
 	// 框不许比列距宽，字装不下就少画几个加省略号。不这么做的话相邻两列的字框会叠在一起
 	// （youli42 报的 issue #1）。布局那边（widestOf）仍按全宽算，空间够了列距自然会撑回去。
@@ -517,8 +639,26 @@ export function Rail(props) {
 		if (!view.shown.has(node)) continue
 		const x = xOf(node.column)
 		const y = yOf(rowOfNode(node))
-		const isFocused = isFocusedNode(node, activeTurn)
+		const isFocused = focusKey !== undefined ? node.key === focusKey : isFocusedNode(node, activeTurn)
 		const isHover = hover !== null && hover.node === node
+		// 折叠摘要 / 省略段：不是真实轮次，不画点、不能跳转，点开列隐藏内容。
+		if (node.synthetic !== undefined) {
+			const open = () => setFoldList({ node, x, y })
+			parts.push(h('span', {
+				key: `sum${node.key}`,
+				style: { position: 'absolute', left: `${x - 13}px`, top: `${y - 7}px`, minWidth: '26px', height: '14px', boxSizing: 'border-box', padding: '0 2px', borderRadius: '4px', border: `1px solid ${C.line}`, background: C.card, color: C.muted, font: '10px/12px -apple-system,"Segoe UI","PingFang SC",sans-serif', textAlign: 'center', cursor: 'pointer', pointerEvents: 'auto' },
+				TAPPABLE,
+				onClick: open,
+				title: node.synthetic === 'branches' ? `还有 ${node.count} 条分支，点开列表` : `省略了 ${node.count} 轮，点开列表`,
+			}, node.label))
+			parts.push(h('span', {
+				key: `hit${node.key}`,
+				style: { position: 'absolute', left: `${x - hitW / 2}px`, top: `${y - rowH / 2}px`, width: `${hitW}px`, height: `${rowH}px`, cursor: 'pointer' },
+				TAPPABLE,
+				onClick: open,
+			}))
+			continue
+		}
 		const eye = eyeOf(node)
 		const size = sizeOf(node)
 		// 滑上去就把淡出撤掉，但**不改尺寸** —— size 决定 left/top，一变就整个点跳一下，
@@ -530,9 +670,26 @@ export function Rail(props) {
 		// 能悬停的机器上点一下就跳，和原来一模一样。手指上要两下：第一下把卡片开在
 		// 这个点上（＋ / ☆ / 改名这些只在卡片里，不先开出来就永远够不着），
 		// 第二下戳同一个点才真的跳过去 —— 规矩见 pointer.js 的 tapNext。
+		const enterBrowse = () => {
+			if (node.entry === undefined) {
+				setBrowse(false)
+				setBrowseKey(null)
+				setBrowseSession(null)
+				setScrollRow(0)
+				return
+			}
+			setBrowse(true)
+			setBrowseKey(node.key)
+			setBrowseSession(node.session.id)
+			if (node.session.id !== current) browsePending.current = node.session.id
+			setScrollRow(0)
+		}
 		const go = () => {
 			setHotspot(node.key)
-			if (canHover || tapNext(hover === null ? null : hover.node, node) === 'go') return jump()
+			if (canHover || tapNext(hover === null ? null : hover.node, node) === 'go') {
+				enterBrowse()
+				return jump()
+			}
 			clearTimeout(restTimer.current)
 			clearTimeout(closeTimer.current)
 			setHover({ node, y })
@@ -569,12 +726,16 @@ export function Rail(props) {
 				phaseOf(node) === 'melt' ? { transition: 'border-color .4s ease, background .4s ease, color .4s ease, transform .12s ease, opacity .12s ease' } : {},
 			),
 			onClick: go,
-		}, dotInside(shape, drawn, skin, (1.5 * drawn) / Z.dot, line === 'dashed', iconScaleFor(iconState))))
+			onMouseDown: (event) => { if (event.button === 1) event.preventDefault() },
+			onAuxClick: (event) => { if (event.button === 1) { event.preventDefault(); event.stopPropagation(); openLocal(node) } },
+		}, dotInside(shape, drawn, skin, (1.5 * drawn) / dotBase, line === 'dashed', undefined, iconSizeFor(iconState))))
 		// 透明加宽命中区：点很小，直接点很难中
 		parts.push(h('span', {
 			key: `hit${node.key}`,
 			style: Object.assign({ position: 'absolute', left: `${x - hitW / 2}px`, top: `${y - rowH / 2}px`, width: `${hitW}px`, height: `${rowH}px`, cursor: 'pointer' }, TAPPABLE),
 			onClick: go,
+			onMouseDown: (event) => { if (event.button === 1) event.preventDefault() },
+			onAuxClick: (event) => { if (event.button === 1) { event.preventDefault(); event.stopPropagation(); openLocal(node) } },
 		}))
 	}
 
@@ -585,12 +746,69 @@ export function Rail(props) {
 
 	// 鼠标能落在哪些点上 —— 交给容器的 mousemove 做命中测试（见下面 hover intent）。
 	const seats = graph.nodes
-		.filter((node) => view.shown.has(node))
+		.filter((node) => view.shown.has(node) && node.synthetic === undefined)
 		.map((node) => ({ x: xOf(node.column), y: yOf(rowOfNode(node)), node }))
 	const top = box.top + Z.pad
 	// 贴着聊天区右缘。空间不够是靠上面压列距解决的（railRoom），不是靠挪位置。
 	const right = railRight(box, railWidth, window.innerWidth)
 	const height = available
+	const treeTop = Math.max(0, (height - treeHeight) / 2)
+	const context = view.topHidden > 0
+		? h('div', {
+			style: { position: 'absolute', right: 0, top: `${Math.max(0, treeTop - 16)}px`, width: `${railWidth}px`, height: '16px', pointerEvents: 'none', textAlign: 'right', font: '10px/16px -apple-system,"Segoe UI","PingFang SC",sans-serif', color: C.muted, opacity: 0.55, whiteSpace: 'nowrap', overflow: 'hidden' },
+		}, `↑ 上面还有 ${view.topHidden} 行`)
+		: null
+	const foldCard = foldList === null ? null : (() => {
+		const node = foldList.node
+		const targets = node.synthetic === 'branches' ? (node.hiddenBranches || []) : (node.hiddenNodes || [])
+		const openTarget = (one) => {
+			setFoldList(null)
+			if (one.entry === undefined) { api.open(one.session.id); return }
+			setBrowse(true)
+			setBrowseKey(one.key)
+			setBrowseSession(one.session.id)
+			if (one.session.id !== current) browsePending.current = one.session.id
+			setScrollRow(0)
+			api.jump(jumpTarget(one, current), one.entry.turn, one.entry.seq)
+		}
+		const item = (one, index) => {
+			const text = one.entry === undefined
+				? (one.session.title || one.session.id)
+				: '#' + one.entry.turn + ' ' + ((one.entry.prompt || '').slice(0, 54) || '（没有提问预览）')
+			return h('button', {
+				key: 'f' + index, type: 'button',
+				style: { display: 'block', width: '100%', padding: '4px 6px', border: 0, borderTop: index === 0 ? 0 : '1px solid ' + C.line, background: 'transparent', color: C.text, textAlign: 'left', font: '11px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', cursor: 'pointer' },
+				onClick: () => openTarget(one),
+				title: text,
+			}, text)
+		}
+		return h('div', {
+			style: { position: 'absolute', left: Math.max(0, Math.min(railWidth - 236, foldList.x - 118)) + 'px', top: Math.max(0, Math.min(height - 190, foldList.y + 10)) + 'px', width: '236px', maxHeight: '180px', overflowY: 'auto', zIndex: 3, pointerEvents: 'auto', border: '1px solid ' + C.line, borderRadius: '7px', background: C.card, boxShadow: '0 4px 16px rgba(0,0,0,.25)' },
+			onClick: (event) => event.stopPropagation(),
+		}, [
+			h('div', { key: 't', style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '5px 7px', color: C.muted, font: '11px/1.4 -apple-system,"Segoe UI","PingFang SC",sans-serif', borderBottom: '1px solid ' + C.line } }, [
+				(node.synthetic === 'branches' ? '折叠的分支 ' : '省略的轮次 ') + node.count,
+				h('button', { key: 'x', type: 'button', 'aria-label': '关闭列表', onClick: () => setFoldList(null), style: { border: 0, background: 'transparent', color: C.muted, cursor: 'pointer', font: '13px/1' } }, '×'),
+			]),
+			...targets.map(item),
+		])
+	})()
+	const localPanel = local === null ? null : h(LocalPanel, {
+		api,
+		fullGraph: fullGraph || graph,
+		focus: local,
+		sessionId: local.session.id,
+		onFocus: (node) => { if (node.entry !== undefined) setLocal(node) },
+		onJump: (entry) => { setLocal(null); api.jump(local.session.id, entry.turn, entry.seq) },
+		onClose: () => setLocal(null),
+	})
+	const back = browse
+		? h('button', {
+			type: 'button', title: '回到最后一次对话', 'aria-label': '回到最后一次对话',
+			onClick: exitBrowse,
+			style: { position: 'absolute', right: 0, bottom: 0, width: '18px', height: '18px', padding: 0, borderRadius: '50%', border: `1px solid ${C.line}`, background: C.card, color: C.text, font: '11px/16px -apple-system,"Segoe UI",sans-serif', cursor: 'pointer', pointerEvents: 'auto', zIndex: 2 },
+		}, 'V')
+		: null
 
 	const shell = h(
 		'div',
@@ -604,12 +822,15 @@ export function Rail(props) {
 			style: { position: 'fixed', top: `${top}px`, height: `${height}px`, right: `${right}px`, width: `${railWidth}px`, zIndex: 40, pointerEvents: 'none' },
 			onMouseLeave: release,
 		},
+		context,
+		foldCard,
+		localPanel,
 		// 会话跑着时撤回记录读不了（见 src/host/rewind.js），树先按上一次读到的画，
 		// 跑完自动重拉更正（hooks.js 的 rewindRetryDelay）。以前这里挂一个 ⏳ 提示，已去掉。
 		h(
 			'div',
 			{
-				style: { position: 'absolute', right: 0, top: `${Math.max(0, (height - treeHeight) / 2)}px`, width: `${railWidth}px`, height: `${treeHeight}px`, pointerEvents: 'auto' },
+				style: { position: 'absolute', right: 0, top: `${treeTop}px`, width: `${railWidth}px`, height: `${treeHeight}px`, pointerEvents: 'auto' },
 				// hover intent：整条导轨只有这一个 mousemove 在做命中。
 				//   · 还没开卡片 → 碰到点就立刻开（要跟手）
 				//   · 已经开着  → 每次移动都把计时器清掉；只有**停住** restMs 才换目标
@@ -710,6 +931,7 @@ export function Rail(props) {
 				},
 			}),
 		),
+		back,
 	)
 	// 分隔线：带子的左缘，一条细线，按住左右拖。松手把宽度写进设置（railBand）。
 	// 平时就画一根淡线（不然找不到 —— 用户 找了半天）；压上去变实，拖的时候变强调色。

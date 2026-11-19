@@ -1095,7 +1095,7 @@ export function shapeSpec(want, span) {
  *                   把解析权拿走 —— 而不是在这里再塞一个"是不是收藏"的开关。
  * @returns 一个 <span>
  */
-export function preview(want, color, size, dashed, override, iconScale) {
+export function preview(want, color, size, dashed, override, iconScale, iconPx) {
 	const spec = override === undefined || override === null ? shapeSpec(want) : override
 	// ⚠️ 选择器里看到的必须是**节点平时的样子**，所以走同一个 `paint`（非实心那一档）。
 	//    以前这里写死 0.3、树上普通节点又是不填 —— 于是选择器里挑的和树上画出来的
@@ -1115,7 +1115,7 @@ export function preview(want, color, size, dashed, override, iconScale) {
 		// ⚠️ 字要按 `size / GLYPH_PAD` 画：这里的外框是固定的 size×size 小方块，
 		//    而带框的字占 `size × GLYPH_PAD`，照原尺寸画会从选择器按钮里溢出来。
 		//    缩回去之后单字正好填满这颗预览，和别的形状一样齐。
-	}, dotInside(spec, spec.glyph === undefined ? size : size / GLYPH_PAD, skin, 1.5, dashed, iconScale))
+	}, dotInside(spec, spec.glyph === undefined ? size : size / GLYPH_PAD, skin, 1.5, dashed, iconScale, iconPx))
 }
 
 /**
@@ -1265,9 +1265,9 @@ export function dotStyle(kind, active, hover, size, focused, theme, alpha, star,
  * @param stroke - 描边宽度，和同尺寸下方框类形状的边框一样粗
  * @returns 子节点，或 null
  */
-export function dotInside(shape, size, skin, stroke, dashed, iconScale) {
+export function dotInside(shape, size, skin, stroke, dashed, iconScale, iconPx) {
 	// 单个 Unicode / emoji：直接画图标，没有字框。
-	if (shape.glyph !== undefined && shape.icon === true) return h('span', { style: glyphIconStyle(shape, size, skin, iconScale) }, shape.glyph)
+	if (shape.glyph !== undefined && shape.icon === true) return h('span', { style: glyphIconStyle(shape, size, skin, iconScale, iconPx) }, shape.glyph)
 	// ⚠️ 多字标签**不能**直接当 <span> 的文本内容返回。那个 span 是 size×size 的方框，
 	//    两个字以上就会从右边糊出去（不是居中溢出）—— 这就是"超过 2 个字就不对劲"的
 	//    另一半。和多边形一样绝对居中，字号按字数自己缩，横向往两边等量溢出。
@@ -1328,16 +1328,17 @@ export function foldLineProps(shape, size, skin, stroke) {
  * @param skin - `paint` / `inkFor` 的结果
  * @returns 内联样式
  */
-export function glyphIconStyle(shape, size, skin, iconScale) {
+export function glyphIconStyle(shape, size, skin, iconScale, iconPx) {
 	const shift = Number.isFinite(shape.shift) ? shape.shift : 0
 	const scale = Number.isFinite(iconScale) ? Math.max(50, Math.min(200, iconScale)) : 120
+	const fontPx = Number.isFinite(iconPx) && iconPx > 0 ? iconPx : size * scale / 100
 	return {
 		position: 'absolute', left: shift === 0 ? '50%' : `calc(50% + ${shift}px)`, top: '50%',
 		transform: 'translate(-50%, -50%)',
 		width: `${drawnWidth(shape, size)}px`, height: `${shapeHeight(shape, size)}px`,
 		display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box',
 		borderWidth: 0, background: 'none', whiteSpace: 'nowrap', pointerEvents: 'none',
-		fontSize: `${size * scale / 100}px`, lineHeight: 1, textAlign: 'center',
+		fontSize: `${fontPx}px`, lineHeight: 1, textAlign: 'center',
 		color: skin.ink,
 	}
 }

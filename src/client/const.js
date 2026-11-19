@@ -9,30 +9,28 @@
 export const SETTINGS_NS = 'dsh-session-forest'
 
 /**
- * 「按步数」那一档的半径。0 = 不省略；滑杆位置就是 [10..60, 0]。
- *
- * ⚠️ RADIUS / DEPTH 的 min / max / fallback 和 host 的 schema（src/host/settings.js）必须一致，
- *    test-contract.mjs 逐项核对。改这里就得改那边。
- */
-export const RADIUS = { min: 10, max: 60, fallback: 30, off: 0 }
-
-/**
- * 「按层数」那一档的层高差。0 = 不省略；滑杆位置就是 [1..30, 0]。
- *
- * 为什么要有第二种量法：步数是树上的**无向**距离，兄弟分支要"上去再下来"。
- * 于是同一层的两个节点可能差 20 步，看着明明并排却一个在一个不在 —— 观感很怪。
- * 按层数量的话，一横排要么整排都在，要么整排都不在，眼睛好受得多。
- */
-export const DEPTH = { min: 1, max: 30, fallback: 18, off: 0 }
-
-/**
  * 给树留的带子（聊天区右侧垫出来的那一条）宽度，像素。0 = 不垫，树只用宿主本来留的空当。
  * 和 host schema 的 railBand 一致（test-contract.mjs 核对）。
  */
 export const BAND = { min: 0, max: 600, step: 20, fallback: 240 }
 
-/** 节点缩放，百分比。 */
-export const SCALE = { min: 50, max: 250, step: 10, fallback: 100 }
+/** 固定行高（像素）。8 = 很挤，48 = 很松。 */
+export const ROW = { min: 8, max: 48, fallback: 24 }
+
+/** 窗口最多显示几行；0 = 不限制。 */
+export const ROWS = { min: 6, max: 80, fallback: 18, off: 0 }
+
+/** 普通圆点直径（像素）。 */
+export const DOT = { min: 6, max: 20, fallback: 11 }
+
+/** 列距（像素）。 */
+export const LANE = { min: 10, max: 40, fallback: 17 }
+
+/** 单字符 / emoji 图标的绝对字号（像素）。 */
+export const ICON = { min: 8, max: 32, fallback: 13 }
+
+/** 横向折叠：分叉年龄窗口（轮）与最大展开分支数。 */
+export const BRANCH = { windowMin: 0, windowMax: 200, windowFallback: 20, colsMin: 0, colsMax: 20, colsFallback: 5 }
 
 // hit = 命中区宽度，同时也是导轨右侧留给第 0 列的**下限**（圆心在这条宽度的一半处）。
 // 以前 18 和 9 是散在渲染里的魔数，收进来才能跟着缩放一起动。

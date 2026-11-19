@@ -9,6 +9,7 @@ import { warn, postJson } from './net.js'
 import { pinActiveTurn } from './hooks.js'
 import { settingsStore } from './settings-model.js'
 import { SettingsCard } from './ui-settings.js'
+import { SidebarLocalView } from './local-panel.js'
 import { Rail } from './rail.js'
 
 export const inject = ['slots', 'sessions', 'workspaces']
@@ -178,6 +179,40 @@ export function apply(ctx) {
 	}
 
 	api.settings = settingsStore(ctx)
+
+	// ===== 右侧栏局部页（宿主 0.2 有 sidebarRight 时）=====
+	//
+	// 有服务就开成停靠页；没有（0.1.5）api.localView 返回 false，Rail 退回浮层。
+	// 这里用 ctx.inject 可选接：没有服务时根 fiber 照样能起，导轨不会因为缺一个服务消失。
+	let sidebarRight
+	api.localView = (params) => {
+		if (sidebarRight === undefined) return false
+		try {
+			sidebarRight.openTab('dsh-session-forest-local', { params: params || {} })
+			return true
+		} catch (error) {
+			warn('打开右侧栏局部页失败，退回浮层', error)
+			return false
+		}
+	}
+	try {
+		ctx.inject(['sidebarRight', 'sidebarRightTabs'], (scoped) => {
+			sidebarRight = scoped.sidebarRight
+			scoped.effect(() => scoped.sidebarRightTabs.register({
+				id: 'dsh-session-forest/local',
+				kind: 'dsh-session-forest-local',
+				priority: 'extension',
+				title: () => '对话局部',
+			}), 'dsh-session-forest: local tab type')
+			scoped.effect(() => scoped.slots.inject('sidebar.right.pane.tab', () => scoped.slots.register({
+				name: 'sidebar.right.pane.tab',
+				key: 'dsh-session-forest/local',
+				inject: () => ({ api }),
+			}, SidebarLocalView)), 'dsh-session-forest: local tab body')
+		})
+	} catch (error) {
+		warn('接右侧栏失败，局部详情继续用浮层', error)
+	}
 
 	// 自诊断钩子（window.__dshTree）是 Rail 每帧覆盖上去的，**它是个全局变量，
 	// 没人替我们收**。插件被停用之后还留在那儿的话，敲出来的是停用那一刻的陈年数据，

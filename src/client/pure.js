@@ -13,7 +13,7 @@
  * （test-kit.mjs 的 `mount`）。所以"碰 react"不再是进不了这张表的理由；
  * 真进不来的只剩直接 fetch 的那几处（net.js 会在 node 里没有 fetch 时抛）。
  */
-import { BAND, C, DEPTH, RADIUS, SCALE, SETTINGS_NS, Z, scaleZ } from './const.js'
+import { BAND, BRANCH, C, DOT, ICON, LANE, ROW, ROWS, SETTINGS_NS, Z, scaleZ } from './const.js'
 import {
 	branchAction,
 	blockedWhy,
@@ -48,6 +48,7 @@ import { branchSpanOf, buildGraph } from './graph.js'
 import { OPEN_KEY, foldHeads, foldRows, nextOpen, readOpenTrees, writeOpenTrees } from './fold.js'
 import { FOLD_ATTR, FOLD_BUTTON, applyFold, clearFold, foldReport, sessionIdOf, unitOf } from './sidebar.js'
 import { FADE, anchorNode, elide, fisheye, layersAway, stepsAway } from './elide.js'
+import { rowCapacity, windowPlan, windowView } from './window.js'
 import {
 	CUSTOM,
 	ICON_EDGE,
@@ -122,13 +123,15 @@ import {
 	starPoly,
 	starSkin,
 } from './shapes.js'
-import { CARD_GAP, MIN_RUN, bandWidth, boxShift, cardAnchor, edgeOrder, hoverNext, nodeAt, railLayout, railRight, railRoom, reachFor, rowSlots, segments, shrinkToLane, trimRuns } from './geometry.js'
+import { CARD_GAP, MIN_RUN, bandWidth, boxShift, cardAnchor, edgeOrder, fitBand, hoverNext, nodeAt, railLayout, railRight, railRoom, reachFor, rowSlots, segments, shrinkToLane, trimRuns } from './geometry.js'
 import { PIN_SETTLE_MS, PIN_SLACK, RAIL_MARK, READ_ANIM, READ_FADE_MS, READ_HOLD_MS, READ_MELT_MS, STAR_ANIM, installBand, STAR_ANIM_MS, contentRightOf, isCovered, isRewindPending, listStamp, otherViewShown, nextReadBoundary, nudgePin, pickActiveTurn, pinActiveTurn, pinnedTurn, readAnimation, readPhase, rewindRetryDelay, runningCount, settleDelay, settlePin, starAnimation, tagOutlines, unpinActiveTurn, watchViewport } from './hooks.js'
 import { isColor, nextFavColors, nextFavIcons, nextFavorites, readFavColors, readFavIcons, readFavorites, readLabels, writeFavColor, writeFavIcon, writeFavorite, writeLabel } from './labels.js'
 import { CARD_MARK, Detail, FAV_COLORS, FAV_DROP, FAV_SHAPES, FavIconRow, GAP, HexField, LEAVE_MS, MergeList, NameField, PICK, clampGlyph, favSwatch, isComposingKey, isDirty, keepsCard, shouldRefocus } from './ui-detail.js'
 import { SettingsCard } from './ui-settings.js'
+import { LocalPanel, SidebarLocalView } from './local-panel.js'
+import { panelState, publishPanelState, subscribePanel } from './panel-bridge.js'
 import { Rail } from './rail.js'
-import { BANDS, FIELDS, ICON_OVERRIDES, ICON_SCALES, INK_ROWS, LAYERS, SCALES, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, STEPS, VISIBLE, bandText, hexOf, iconScaleOf, iconScaleText, isHex, isMode, layerText, scaleText, settingsStore, stepText, themeFrom, visibleRange } from './settings-model.js'
+import { BANDS, BRANCH_COLUMNS, BRANCH_STEPS, DOT_STEPS, FIELDS, ICON_OVERRIDES, ICON_STEPS, INK_ROWS, LANE_STEPS, ROW_COUNTS, ROW_STEPS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, bandText, dotPxOf, hexOf, iconSizeOf, iconSizeText, isHex, laneWidthOf, rowHeightOf, rowText, rowsText, settingsStore, themeFrom, visibleRows } from './settings-model.js'
 import { isDark } from './theme.js'
 import { NO_ZOOM, TAPPABLE, hasHover, overRail, tapNext } from './pointer.js'
 
@@ -142,6 +145,8 @@ export const __pure = {
 	deletePlan, deleteBlockedWhy, escapeFrom,
 	// 图
 	buildGraph, branchSpanOf, elide, fisheye, FADE, anchorNode,
+	// 纵向行窗口：固定行高后算容量、焦点窗口和窗口内滚动
+	rowCapacity, windowPlan, windowView,
 	// 左侧会话列表怎么折：算座位的纯函数，以及往宿主行上贴记号的那半（测试用假 DOM 喂它）
 	foldHeads, foldRows, nextOpen, readOpenTrees, writeOpenTrees, OPEN_KEY,
 	applyFold, clearFold, foldReport, sessionIdOf, unitOf, FOLD_ATTR, FOLD_BUTTON,
@@ -169,7 +174,7 @@ export const __pure = {
 	// 配色与明暗
 	PALETTE, paletteOf, themeFrom, isDark, isHex, hexOf,
 	// 几何
-	reachFor, segments, edgeOrder, nodeAt, hoverNext, railLayout, railRight, railRoom, shrinkToLane, trimRuns, MIN_RUN, cardAnchor, CARD_GAP, rowSlots, boxShift,
+	reachFor, segments, edgeOrder, nodeAt, hoverNext, railLayout, railRight, railRoom, fitBand, shrinkToLane, trimRuns, MIN_RUN, cardAnchor, CARD_GAP, rowSlots, boxShift,
 	// 版式上的共处：正文栏右缘在哪、聊天是不是被别的插件盖住了、容器里挂的是不是别的页签
 	contentRightOf, isCovered, otherViewShown, RAIL_MARK,
 	// 指针：能不能悬停、手指戳一下算什么、WebKit 上必须补的那几条样式
@@ -181,10 +186,12 @@ export const __pure = {
 	// 未读节点读过之后的三段式节奏
 	readPhase, readAnimation, nextReadBoundary, READ_ANIM, READ_HOLD_MS, READ_FADE_MS, READ_MELT_MS,
 	// 设置（SETTINGS_NS 同时是 0.2 宿主眼里的 entry id，测试要核它）
-	SETTINGS_NS, settingsStore, stepText, layerText, scaleText, scaleZ, STEPS, LAYERS, SCALES, ICON_OVERRIDES, ICON_SCALES, iconScaleOf, iconScaleText, RADIUS, DEPTH, SCALE, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, INK_ROWS, Z, C,
+	SETTINGS_NS, settingsStore, scaleZ, DOT_STEPS, LANE_STEPS, ICON_STEPS, ICON_OVERRIDES, dotPxOf, laneWidthOf, iconSizeOf, iconSizeText, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, INK_ROWS, Z, C,
+	ROW, ROWS, DOT, LANE, ICON, BRANCH, BRANCH_STEPS, BRANCH_COLUMNS, ROW_STEPS, ROW_COUNTS, rowText, rowsText, rowHeightOf, visibleRows,
 	// 给树留的带子：档位、读数、实际宽度的夹法、往宿主 DOM 上垫 padding 的那段样式
 	BAND, BANDS, bandText, bandWidth, installBand,
-	VISIBLE, isMode, visibleRange, stepsAway, layersAway,
+	stepsAway, layersAway,
 	// 组件：离线测试用 react-lite 挂起来测交互（tests/test-card.mjs 是例子）
-	Detail, NameField, FavIconRow, HexField, MergeList, SettingsCard, Rail,
+	Detail, NameField, FavIconRow, HexField, MergeList, SettingsCard, LocalPanel, SidebarLocalView, Rail,
+	panelState, publishPanelState, subscribePanel,
 }

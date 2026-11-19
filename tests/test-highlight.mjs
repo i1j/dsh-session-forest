@@ -898,12 +898,13 @@ console.log('\n用例 14：倒三角、自定义字符、自定义图片')
 	const iconStyle = pure.glyphIconStyle(iconSpec, 11, pure.inkFor('normal', false, pure.THEME))
 	check(iconStyle.borderWidth === 0 && iconStyle.background === 'none', 'Unicode 图标不该再套边框和底色')
 	check(iconStyle.fontSize === '13.2px', '图标默认 120% 字号，按节点直径走')
-	check(pure.glyphIconStyle(iconSpec, 11, pure.inkFor('normal', false, pure.THEME), 150).fontSize === '16.5px', '图标字号百分比该能调')
-	check(pure.iconScaleOf({}) === 120 && pure.iconScaleOf({ iconScale: 10 }) === 50 && pure.iconScaleOf({ iconScale: 999 }) === 200, '图标字号缺省 120%，越界夹到 50..200')
-	check(pure.iconScaleOf({ iconScale: 120, l2IconScale: 160 }, 'l2') === 160, 'L2 覆盖该盖过全局')
-	check(pure.iconScaleOf({ iconScale: 120, l2IconScale: 0 }, 'l2') === 120, '0 该回落到全局')
-	check(pure.iconScaleOf({ iconScale: 120, plainIconScale: 150 }, 'l2') === 120, '别的状态的覆盖不该串台')
-	check(pure.iconScaleOf({ iconScale: 120, favoriteIconScale: 200 }, 'favorite') === 200, '收藏覆盖该生效')
+	check(pure.glyphIconStyle(iconSpec, 11, pure.inkFor('normal', false, pure.THEME), 150).fontSize === '16.5px', '旧的百分号参数仍能调（兼容测试）')
+	check(pure.glyphIconStyle(iconSpec, 11, pure.inkFor('normal', false, pure.THEME), undefined, 20).fontSize === '20px', '绝对 px 字号该直接生效')
+	check(pure.iconSizeOf({}) === 13 && pure.iconSizeOf({ iconSize: 2 }) === 8 && pure.iconSizeOf({ iconSize: 99 }) === 32, '图标字号缺省 13px，越界夹到 8..32')
+	check(pure.iconSizeOf({ iconSize: 13, l2IconSize: 20 }, 'l2') === 20, 'L2 覆盖该盖过全局')
+	check(pure.iconSizeOf({ iconSize: 13, l2IconSize: 0 }, 'l2') === 13, '0 该回落到全局')
+	check(pure.iconSizeOf({ iconSize: 13, plainIconSize: 20 }, 'l2') === 13, '别的状态的覆盖不该串台')
+	check(pure.iconSizeOf({ iconSize: 13, favoriteIconSize: 24 }, 'favorite') === 24, '收藏覆盖该生效')
 	const labelSpec = pure.shapeSpec('char:甲乙')
 	check(labelSpec.icon === false && labelSpec.glyph === '甲乙', '多字标签保留字框模式')
 
@@ -936,7 +937,7 @@ console.log('\n用例 14：倒三角、自定义字符、自定义图片')
 	check(pictured.background.includes(id) && /contain/.test(pictured.background), `图片节点该用 contain 铺底，实际 ${pictured.background}`)
 	check(pictured.borderWidth === '0px', '图片节点不该再套方框边')
 	// 存多大要够屏幕上最大的那个点：直径 × 最大缩放 × 悬停放大 × 二倍屏
-	const biggest = pure.Z.dot * (pure.SCALE.max / 100) * 1.4 * 2
+	const biggest = pure.DOT.max * 1.4 * 2
 	check(pure.ICON_EDGE >= biggest, `图存成 ${pure.ICON_EDGE}px，但最大能画到 ${biggest.toFixed(0)}px —— 放大后会糊`)
 	check(pure.ICON_EDGE <= 4 * biggest, `图存成 ${pure.ICON_EDGE}px，比用得上的 ${biggest.toFixed(0)}px 大太多了`)
 
