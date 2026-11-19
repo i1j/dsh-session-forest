@@ -75,6 +75,7 @@ console.log('用例 4：展开的侧分支里，长单链折成 ⋯N 省略段�
 	const gap = graph.nodes.find((node) => node.synthetic === 'gap')
 	check(gap !== undefined, '8 轮的单链该折出省略段节点')
 	check(gap.count === 6 && gap.hiddenNodes.length === 6, '中间 6 轮该进省略段')
+	check(gap.label === '6', '省略段标签直接用数字，不带省略号')
 	check(gap.parent.key === 'LONG:3' && gap.children[0].key === 'LONG:10', '省略段接在头尾之间')
 	check(keys(graph).includes('LONG:4') === false && keys(graph).includes('LONG:9') === false, '中间的轮次不再直接出现在图上')
 	check(gap.children[0].depth === gap.parent.depth + 2, '省掉几轮后 depth 要重新压实')
@@ -106,6 +107,14 @@ console.log('用例 6：折叠后 parent / depth / children 仍然自洽')
 	for (const node of graph.nodes) {
 		for (const kid of node.children) check(visible.has(kid), node.key + ' 的孩子不在图里')
 	}
+}
+
+console.log('用例 7：省略超过 9 轮时标签只写 N，避免超出节点宽度')
+{
+	const sessions = tree([{ id: 'LONG', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('LONG', 16, 3) }])
+	const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:9', { branchWindow: 20, maxBranchColumns: 5, favorites: new Set() })
+	const gap = graph.nodes.find((node) => node.synthetic === 'gap')
+	check(gap !== undefined && gap.count > 9 && gap.label === 'N', `超过 9 轮该写 N，实际 ${gap && gap.label}`)
 }
 
 report()

@@ -130,7 +130,7 @@ function foldBranches(nodes, root, options) {
 		const hidden = run.slice(1, -1)
 		if (hidden.length < 2) continue
 		const gap = {
-			key: `fold:${first.key}:gap`, kind: 'summary', synthetic: 'gap', label: `⋯${hidden.length}`,
+			key: `fold:${first.key}:gap`, kind: 'summary', synthetic: 'gap', label: hidden.length > 9 ? 'N' : String(hidden.length),
 			session: first.session, entry: undefined, parent: first, children: [last], depth: first.depth + 1,
 			hiddenNodes: hidden, count: hidden.length, tree: first.tree,
 		}

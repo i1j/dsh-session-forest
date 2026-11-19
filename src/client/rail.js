@@ -625,6 +625,17 @@ export function Rail(props) {
 		if (!view.shown.has(node) || !view.shown.has(node.parent)) return
 		// 话题切开的两个节点之间不画连线。横向折痕仍标出切口，但树不再把两段接回去。
 		if (breaksTopic(node)) return
+		// 省略段不画实线：两截线之间用三个竖点表示"这里跳过了 N 轮"。
+		if (node.synthetic === 'gap') {
+			const x = xOf(node.column)
+			const yFrom = yOf(rowOfNode(node.parent))
+			const yTo = yOf(rowOfNode(node))
+			for (let i = 1; i <= 3; i += 1) {
+				const top = yFrom + (yTo - yFrom) * i / 4 - 1
+				parts.push(h('span', { key: `gapdot${node.key}${i}`, style: { position: 'absolute', left: `${x - 1}px`, top: `${top}px`, width: '2px', height: '2px', borderRadius: '50%', background: C.muted, opacity: 0.7, pointerEvents: 'none' } }))
+			}
+			return
+		}
 		const color = node.active ? fade(theme.currentColor, 0.6) : C.line
 		// 线按**淡的那一头**走：亮点连着淡点时，线跟着亮会显得那个淡点还没退场
 		const alpha = Math.min(eyeOf(node).alpha, eyeOf(node.parent).alpha)
@@ -779,25 +790,31 @@ export function Rail(props) {
 		const item = (one, index) => {
 			const text = one.entry === undefined
 				? (one.session.title || one.session.id)
-				: '#' + one.entry.turn + ' ' + ((one.entry.prompt || '').slice(0, 54) || '（没有提问预览）')
+				: (one.entry.prompt || '（没有提问预览）')
 			return h('button', {
 				key: 'f' + index, type: 'button',
-				style: { display: 'block', width: '100%', padding: '4px 6px', border: 0, borderTop: index === 0 ? 0 : '1px solid ' + C.line, background: 'transparent', color: C.text, textAlign: 'left', font: '11px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', cursor: 'pointer' },
+				style: { display: 'block', width: '100%', padding: '4px 6px', border: 0, borderTop: index === 0 ? 0 : '1px solid ' + C.line, background: 'transparent', color: C.text, textAlign: 'left', font: '11px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
 				onClick: () => openTarget(one),
 				title: text,
 			}, text)
 		}
+		const popTop = Math.max(0, Math.min(height - 190, foldList.y + 10))
+		const maxHeight = Math.max(120, Math.min(420, height - popTop - 8))
 		return h('div', {
-			style: { position: 'absolute', left: Math.max(0, Math.min(railWidth - 236, foldList.x - 118)) + 'px', top: Math.max(0, Math.min(height - 190, foldList.y + 10)) + 'px', width: '236px', maxHeight: '180px', overflowY: 'auto', zIndex: 3, pointerEvents: 'auto', border: '1px solid ' + C.line, borderRadius: '7px', background: C.card, boxShadow: '0 4px 16px rgba(0,0,0,.25)' },
+			style: { position: 'absolute', left: 'auto', right: (railWidth + 8) + 'px', top: popTop + 'px', width: '236px', maxHeight: maxHeight + 'px', overflowY: 'auto', zIndex: 3, pointerEvents: 'auto', border: '1px solid ' + C.line, borderRadius: '7px', background: C.card, boxShadow: '0 4px 16px rgba(0,0,0,.25)' },
 			onClick: (event) => event.stopPropagation(),
 		}, [
-			h('div', { key: 't', style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '5px 7px', color: C.muted, font: '11px/1.4 -apple-system,"Segoe UI","PingFang SC",sans-serif', borderBottom: '1px solid ' + C.line } }, [
-				(node.synthetic === 'branches' ? '折叠的分支 ' : '省略的轮次 ') + node.count,
+			h('div', { key: 't', style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '5px 7px', borderBottom: '1px solid ' + C.line } }, [
+				h('button', { key: 'b', type: 'button', onClick: () => setFoldList(null), style: { border: 0, background: 'transparent', color: C.muted, cursor: 'pointer', font: '11px/1.4 -apple-system,"Segoe UI","PingFang SC",sans-serif' } }, '返回'),
 				h('button', { key: 'x', type: 'button', 'aria-label': '关闭列表', onClick: () => setFoldList(null), style: { border: 0, background: 'transparent', color: C.muted, cursor: 'pointer', font: '13px/1' } }, '×'),
 			]),
 			...targets.map(item),
 		])
 	})()
+	const foldBackdrop = foldList === null ? null : h('div', {
+		style: { position: 'fixed', inset: 0, zIndex: 2, pointerEvents: 'auto' },
+		onClick: () => setFoldList(null),
+	})
 	const localPanel = local === null ? null : h(LocalPanel, {
 		api,
 		fullGraph: fullGraph || graph,
@@ -828,6 +845,7 @@ export function Rail(props) {
 			onMouseLeave: release,
 		},
 		context,
+		foldBackdrop,
 		foldCard,
 		localPanel,
 		// 会话跑着时撤回记录读不了（见 src/host/rewind.js），树先按上一次读到的画，
