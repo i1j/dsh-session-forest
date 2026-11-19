@@ -8456,21 +8456,21 @@ window.__ModuleLoader__.load({
 						},
 					}, '├' + hiddenBranches.length))
 				}
-				// 导航关键节点：A = agent 最后一次回答；方框 = 足迹；粗框 = 最后点开。
-				// 足迹不再附加圆圈，改成绕节点一圈的方框，避免和点本身抢视觉。
+				// 导航关键节点：淡绿实心方 = agent 最后一次回答；细蓝框 = 本次足迹；粗蓝框 = 最后点开。
+				// 三类都用绕节点一圈的方块表达，不再在节点旁边加 A / 圆圈。
 				if (node.key === lastAgentKey) {
 					parts.push(h('span', {
 						key: `mark${node.key}a`,
 						title: 'agent 最后一次回答',
-						style: { position: 'absolute', left: `${x + drawn / 2 + 2}px`, top: `${y - 15}px`, color: '#3fb950', font: '9px/10px -apple-system,"Segoe UI","PingFang SC",sans-serif', pointerEvents: 'none' },
-					}, 'A'))
+						style: { position: 'absolute', left: `${x - drawn / 2 - 2}px`, top: `${y - drawn / 2 - 2}px`, width: `${drawn + 4}px`, height: `${drawn + 4}px`, boxSizing: 'border-box', borderRadius: '2px', background: 'rgba(63,185,80,.18)', pointerEvents: 'none' },
+					}))
 				}
 				if (visitedKeys.includes(node.key)) {
 					const last = node.key === lastVisited
 					parts.push(h('span', {
 						key: `mark${node.key}frame`,
 						title: last ? '最后一次点开' : '本次导航点过',
-						style: { position: 'absolute', left: `${x - drawn / 2 - 2}px`, top: `${y - drawn / 2 - 2}px`, width: `${drawn + 4}px`, height: `${drawn + 4}px`, boxSizing: 'border-box', border: last ? '2px solid #58a6ff' : '1px solid rgba(88,166,255,.75)', borderRadius: '2px', background: last ? 'rgba(88,166,255,.16)' : 'transparent', pointerEvents: 'none' },
+						style: { position: 'absolute', left: `${x - drawn / 2 - 3}px`, top: `${y - drawn / 2 - 3}px`, width: `${drawn + 6}px`, height: `${drawn + 6}px`, boxSizing: 'border-box', border: last ? '2px solid #58a6ff' : '1px solid rgba(88,166,255,.75)', borderRadius: '2px', background: 'transparent', pointerEvents: 'none' },
 					}))
 				}
 			}
@@ -8551,9 +8551,9 @@ window.__ModuleLoader__.load({
 			})
 			// 记号说明：不用额外圆圈，避免和节点本身抢注意力。
 			const legend = h('div', {
-				title: 'A = agent 最后一次回答；细方框 = 本次足迹；粗方框 = 最后点开',
+				title: '淡绿方 = agent 最后一次回答；细方框 = 本次足迹；粗方框 = 最后点开',
 				style: { position: 'absolute', right: 0, bottom: '2px', width: `${railWidth + 26}px`, color: C.muted, opacity: 0.6, pointerEvents: 'none', textAlign: 'right', whiteSpace: 'pre', font: '9px/11px -apple-system,"Segoe UI","PingFang SC",sans-serif', zIndex: 1 },
-			}, 'A 最后答\n细框 足迹\n粗框 最后点')
+			}, '淡绿方 最后答\n细框 足迹\n粗框 最后点')
 			const back = browse
 				? h('button', {
 					type: 'button', title: '回到最后一次对话', 'aria-label': '回到最后一次对话',
