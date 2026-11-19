@@ -48,7 +48,7 @@ import { branchSpanOf, buildGraph } from './graph.js'
 import { OPEN_KEY, foldHeads, foldRows, nextOpen, readOpenTrees, writeOpenTrees } from './fold.js'
 import { FOLD_ATTR, FOLD_BUTTON, applyFold, clearFold, foldReport, sessionIdOf, unitOf } from './sidebar.js'
 import { FADE, anchorNode, elide, fisheye, layersAway, stepsAway } from './elide.js'
-import { rowCapacity, windowPlan, windowView } from './window.js'
+import { indexView, rowCapacity, windowPlan, windowView } from './window.js'
 import {
 	CUSTOM,
 	ICON_EDGE,
@@ -146,7 +146,7 @@ export const __pure = {
 	// 图
 	buildGraph, branchSpanOf, elide, fisheye, FADE, anchorNode,
 	// 纵向行窗口：固定行高后算容量、焦点窗口和窗口内滚动
-	rowCapacity, windowPlan, windowView,
+	rowCapacity, windowPlan, windowView, indexView,
 	// 左侧会话列表怎么折：算座位的纯函数，以及往宿主行上贴记号的那半（测试用假 DOM 喂它）
 	foldHeads, foldRows, nextOpen, readOpenTrees, writeOpenTrees, OPEN_KEY,
 	applyFold, clearFold, foldReport, sessionIdOf, unitOf, FOLD_ATTR, FOLD_BUTTON,

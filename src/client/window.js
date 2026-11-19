@@ -96,6 +96,43 @@ export function windowPlan(input) {
  * @param {number} [options.scrollRow] - 窗口内滚了几行
  * @returns {object} plan + shown / rowOf / dimOf / topHidden / bottomHidden
  */
+export function indexView(nodes, anchor, options) {
+	const list = Array.isArray(nodes) ? nodes : []
+	const source = options || {}
+	const depths = [...new Set(list.map((node) => node.depth).filter((depth) => Number.isFinite(depth)))].sort((a, b) => a - b)
+	const totalRows = depths.length
+	const capacity = Math.max(1, Math.trunc(Number(source.capacity)) || 1)
+	const want = Number.isFinite(source.rows) ? Math.trunc(source.rows) : 18
+	const requested = want <= 0 ? totalRows : Math.min(want, totalRows)
+	const viewportRows = Math.min(requested, capacity)
+	const maxStart = Math.max(0, totalRows - requested)
+	const depthRow = new Map(depths.map((depth, at) => [depth, at]))
+	const focusRow = anchor !== undefined && anchor !== null && depthRow.has(anchor.depth) ? depthRow.get(anchor.depth) : 0
+	const fallback = Math.min(Math.max(0, focusRow - Math.floor(requested / 2)), maxStart)
+	const raw = Number.isFinite(source.start) ? Math.trunc(source.start) : fallback
+	const start = Math.min(Math.max(0, raw), maxStart)
+	const rowOf = new Map()
+	const shown = new Set()
+	const dimOf = new Map()
+	const rings = 2
+	const last = viewportRows - 1
+	for (const node of list) {
+		const at = depthRow.get(node.depth)
+		if (at === undefined || at < start || at >= start + viewportRows) continue
+		shown.add(node)
+		const row = at - start
+		rowOf.set(node.depth, row)
+		const edge = Math.min(row, last - row)
+		dimOf.set(node, node === anchor ? 0 : Math.max(0, rings - edge))
+	}
+	return {
+		totalRows, capacity, requested, viewportRows, start, viewportStart: start, viewportEnd: start + viewportRows,
+		scrollRow: start, scrollMax: maxStart, offsetRows: viewportRows < capacity ? Math.floor((capacity - viewportRows) / 2) : 0,
+		centered: viewportRows < capacity, shown, rowOf, dimOf, rows: viewportRows, topHidden: start,
+		bottomHidden: Math.max(0, totalRows - start - viewportRows),
+	}
+}
+
 export function windowView(nodes, anchor, options) {
 	const list = Array.isArray(nodes) ? nodes : []
 	const depths = [...new Set(list.map((node) => node.depth).filter((depth) => Number.isFinite(depth)))].sort((a, b) => a - b)

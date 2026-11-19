@@ -53,8 +53,12 @@ function foldBranches(nodes, root, options) {
 
 	const keyNodes = options.keyNodes instanceof Set ? options.keyNodes : new Set()
 	const expanded = options.expanded instanceof Set ? options.expanded : new Set()
+	const navSessions = options.navSessions instanceof Set ? options.navSessions : new Set()
 	/** 这一轮是不是导航关键节点（最后一次回答 / 点过 / 最后点开的）。 */
-	const isKey = (node) => keyNodes.has(node.key) || node.kind === 'unread' || node.session.running === true || favorites.has(node.key)
+	// 分支节点 / 分叉点也算关键节点，但它们不自动把侧枝展开；
+	// 只有导航、用户标记、未读 / 运行中这类"需要看内容"的关键节点才参与折叠预算。
+	const strongKey = new Set(['mainline', 'navigation', 'favorite', 'marked', 'unread', 'running'])
+	const isKey = (node) => node.keyNode === true && (node.keyReasons || []).some((reason) => strongKey.has(reason))
 	/** 这条子树里有没有必须留着的信号。 */
 	const strong = (start) => {
 		const stack = [start]
@@ -73,7 +77,7 @@ function foldBranches(nodes, root, options) {
 		for (const kid of node.children.slice()) {
 			if (path.has(kid) || kid.synthetic !== undefined) continue
 			const distance = Math.abs(anchor.depth - node.depth)
-			branches.push({ root: kid, parent: node, distance, strong: strong(kid), time: kid.entry === undefined ? 0 : (kid.entry.time || 0) })
+			branches.push({ root: kid, parent: node, distance, strong: strong(kid), nav: navSessions.has(kid.session.id), time: kid.entry === undefined ? 0 : (kid.entry.time || 0) })
 		}
 	}
 	if (branches.length === 0) return
@@ -83,6 +87,7 @@ function foldBranches(nodes, root, options) {
 		? (options.maxBranches === 0 ? Infinity : options.maxBranches)
 		: 5
 	const ranked = branches.slice().sort((left, right) => {
+		if (left.nav !== right.nav) return left.nav ? -1 : 1
 		if (left.strong !== right.strong) return left.strong ? -1 : 1
 		if (left.distance !== right.distance) return left.distance - right.distance
 		return right.time - left.time
@@ -92,7 +97,7 @@ function foldBranches(nodes, root, options) {
 	// 有关键节点的分支才进入预算，用户手动展开的也保留。
 	let used = 0
 	for (const branch of ranked) {
-		if (expanded.has(branch.root.key)) { keep.add(branch); continue }
+		if (expanded.has(branch.root.key) || branch.nav) { keep.add(branch); continue }
 		if (!branch.strong) continue
 		if (used >= limit) continue
 		keep.add(branch)
@@ -353,6 +358,39 @@ export function buildGraph(sessions, currentId, cuts, adopted, tree, focusKey, f
 		node.no = index + 1
 	})
 
+	// 关键节点是图节点的一个字段，不是渲染时按类别临时判断。
+	// 分支折叠、显示标记都只认这个字段，避免各类节点各写一套条件。
+	{
+		const nav = foldOptions && foldOptions.keyNodes instanceof Set ? foldOptions.keyNodes : new Set()
+		const marked = foldOptions && foldOptions.markedKeys instanceof Set ? foldOptions.markedKeys : new Set()
+		const keyFavorites = foldOptions && foldOptions.favorites instanceof Set ? foldOptions.favorites : new Set()
+		// 当前主干：树里最后一次**提问**，从它往树根回溯的整条链。
+		// 用提问而不是回答：发送后新节点立刻成为主干末端，不必等回答回来再改标记。
+		let latestQuestion
+		for (const node of nodes) {
+			if (node.entry === undefined || node.entry.inherited === true || node.entry.rewound === true) continue
+			if (typeof node.entry.prompt !== 'string' || node.entry.prompt === '') continue
+			if (latestQuestion === undefined || (node.entry.time || 0) > (latestQuestion.entry.time || 0) || ((node.entry.time || 0) === (latestQuestion.entry.time || 0) && node.entry.turn > latestQuestion.entry.turn)) latestQuestion = node
+		}
+		const mainline = new Set()
+		for (let node = latestQuestion; node !== undefined; node = node.parent) mainline.add(node)
+		for (const node of nodes) {
+			const reasons = []
+			if (mainline.has(node)) reasons.push('mainline')
+			if (node === latestQuestion) reasons.push('question')
+			if (node.entry !== undefined) {
+				if (nav.has(node.key)) reasons.push('navigation')
+				if (keyFavorites.has(node.key)) reasons.push('favorite')
+				if (marked.has(node.key)) reasons.push('marked')
+				if (node.kind === 'unread') reasons.push('unread')
+				if (node.session.running === true) reasons.push('running')
+				if (node.children.length > 1) reasons.push('fork')
+			}
+			node.keyReasons = reasons
+			node.keyNode = reasons.length > 0
+		}
+	}
+
 	if (foldOptions !== undefined && foldOptions !== null) {
 		foldBranches(nodes, root, {
 			focus: typeof focusKey === 'string' ? nodeOf.get(focusKey) : undefined,
@@ -361,6 +399,7 @@ export function buildGraph(sessions, currentId, cuts, adopted, tree, focusKey, f
 			maxBranches: foldOptions.maxBranchColumns,
 			favorites: foldOptions.favorites,
 			keyNodes: foldOptions.keyNodes,
+			navSessions: foldOptions.navSessions,
 			expanded: foldOptions.expanded,
 		})
 	}

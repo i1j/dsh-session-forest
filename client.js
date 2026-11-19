@@ -1637,8 +1637,12 @@ window.__ModuleLoader__.load({
 
 			const keyNodes = options.keyNodes instanceof Set ? options.keyNodes : new Set()
 			const expanded = options.expanded instanceof Set ? options.expanded : new Set()
+			const navSessions = options.navSessions instanceof Set ? options.navSessions : new Set()
 			/** 这一轮是不是导航关键节点（最后一次回答 / 点过 / 最后点开的）。 */
-			const isKey = (node) => keyNodes.has(node.key) || node.kind === 'unread' || node.session.running === true || favorites.has(node.key)
+			// 分支节点 / 分叉点也算关键节点，但它们不自动把侧枝展开；
+			// 只有导航、用户标记、未读 / 运行中这类"需要看内容"的关键节点才参与折叠预算。
+			const strongKey = new Set(['mainline', 'navigation', 'favorite', 'marked', 'unread', 'running'])
+			const isKey = (node) => node.keyNode === true && (node.keyReasons || []).some((reason) => strongKey.has(reason))
 			/** 这条子树里有没有必须留着的信号。 */
 			const strong = (start) => {
 				const stack = [start]
@@ -1657,7 +1661,7 @@ window.__ModuleLoader__.load({
 				for (const kid of node.children.slice()) {
 					if (path.has(kid) || kid.synthetic !== undefined) continue
 					const distance = Math.abs(anchor.depth - node.depth)
-					branches.push({ root: kid, parent: node, distance, strong: strong(kid), time: kid.entry === undefined ? 0 : (kid.entry.time || 0) })
+					branches.push({ root: kid, parent: node, distance, strong: strong(kid), nav: navSessions.has(kid.session.id), time: kid.entry === undefined ? 0 : (kid.entry.time || 0) })
 				}
 			}
 			if (branches.length === 0) return
@@ -1667,6 +1671,7 @@ window.__ModuleLoader__.load({
 				? (options.maxBranches === 0 ? Infinity : options.maxBranches)
 				: 5
 			const ranked = branches.slice().sort((left, right) => {
+				if (left.nav !== right.nav) return left.nav ? -1 : 1
 				if (left.strong !== right.strong) return left.strong ? -1 : 1
 				if (left.distance !== right.distance) return left.distance - right.distance
 				return right.time - left.time
@@ -1676,7 +1681,7 @@ window.__ModuleLoader__.load({
 			// 有关键节点的分支才进入预算，用户手动展开的也保留。
 			let used = 0
 			for (const branch of ranked) {
-				if (expanded.has(branch.root.key)) { keep.add(branch); continue }
+				if (expanded.has(branch.root.key) || branch.nav) { keep.add(branch); continue }
 				if (!branch.strong) continue
 				if (used >= limit) continue
 				keep.add(branch)
@@ -1937,6 +1942,39 @@ window.__ModuleLoader__.load({
 				node.no = index + 1
 			})
 
+			// 关键节点是图节点的一个字段，不是渲染时按类别临时判断。
+			// 分支折叠、显示标记都只认这个字段，避免各类节点各写一套条件。
+			{
+				const nav = foldOptions && foldOptions.keyNodes instanceof Set ? foldOptions.keyNodes : new Set()
+				const marked = foldOptions && foldOptions.markedKeys instanceof Set ? foldOptions.markedKeys : new Set()
+				const keyFavorites = foldOptions && foldOptions.favorites instanceof Set ? foldOptions.favorites : new Set()
+				// 当前主干：树里最后一次**提问**，从它往树根回溯的整条链。
+				// 用提问而不是回答：发送后新节点立刻成为主干末端，不必等回答回来再改标记。
+				let latestQuestion
+				for (const node of nodes) {
+					if (node.entry === undefined || node.entry.inherited === true || node.entry.rewound === true) continue
+					if (typeof node.entry.prompt !== 'string' || node.entry.prompt === '') continue
+					if (latestQuestion === undefined || (node.entry.time || 0) > (latestQuestion.entry.time || 0) || ((node.entry.time || 0) === (latestQuestion.entry.time || 0) && node.entry.turn > latestQuestion.entry.turn)) latestQuestion = node
+				}
+				const mainline = new Set()
+				for (let node = latestQuestion; node !== undefined; node = node.parent) mainline.add(node)
+				for (const node of nodes) {
+					const reasons = []
+					if (mainline.has(node)) reasons.push('mainline')
+					if (node === latestQuestion) reasons.push('question')
+					if (node.entry !== undefined) {
+						if (nav.has(node.key)) reasons.push('navigation')
+						if (keyFavorites.has(node.key)) reasons.push('favorite')
+						if (marked.has(node.key)) reasons.push('marked')
+						if (node.kind === 'unread') reasons.push('unread')
+						if (node.session.running === true) reasons.push('running')
+						if (node.children.length > 1) reasons.push('fork')
+					}
+					node.keyReasons = reasons
+					node.keyNode = reasons.length > 0
+				}
+			}
+
 			if (foldOptions !== undefined && foldOptions !== null) {
 				foldBranches(nodes, root, {
 					focus: typeof focusKey === 'string' ? nodeOf.get(focusKey) : undefined,
@@ -1945,6 +1983,7 @@ window.__ModuleLoader__.load({
 					maxBranches: foldOptions.maxBranchColumns,
 					favorites: foldOptions.favorites,
 					keyNodes: foldOptions.keyNodes,
+					navSessions: foldOptions.navSessions,
 					expanded: foldOptions.expanded,
 				})
 			}
@@ -2320,6 +2359,43 @@ window.__ModuleLoader__.load({
 		 * @param {number} [options.scrollRow] - 窗口内滚了几行
 		 * @returns {object} plan + shown / rowOf / dimOf / topHidden / bottomHidden
 		 */
+		function indexView(nodes, anchor, options) {
+			const list = Array.isArray(nodes) ? nodes : []
+			const source = options || {}
+			const depths = [...new Set(list.map((node) => node.depth).filter((depth) => Number.isFinite(depth)))].sort((a, b) => a - b)
+			const totalRows = depths.length
+			const capacity = Math.max(1, Math.trunc(Number(source.capacity)) || 1)
+			const want = Number.isFinite(source.rows) ? Math.trunc(source.rows) : 18
+			const requested = want <= 0 ? totalRows : Math.min(want, totalRows)
+			const viewportRows = Math.min(requested, capacity)
+			const maxStart = Math.max(0, totalRows - requested)
+			const depthRow = new Map(depths.map((depth, at) => [depth, at]))
+			const focusRow = anchor !== undefined && anchor !== null && depthRow.has(anchor.depth) ? depthRow.get(anchor.depth) : 0
+			const fallback = Math.min(Math.max(0, focusRow - Math.floor(requested / 2)), maxStart)
+			const raw = Number.isFinite(source.start) ? Math.trunc(source.start) : fallback
+			const start = Math.min(Math.max(0, raw), maxStart)
+			const rowOf = new Map()
+			const shown = new Set()
+			const dimOf = new Map()
+			const rings = 2
+			const last = viewportRows - 1
+			for (const node of list) {
+				const at = depthRow.get(node.depth)
+				if (at === undefined || at < start || at >= start + viewportRows) continue
+				shown.add(node)
+				const row = at - start
+				rowOf.set(node.depth, row)
+				const edge = Math.min(row, last - row)
+				dimOf.set(node, node === anchor ? 0 : Math.max(0, rings - edge))
+			}
+			return {
+				totalRows, capacity, requested, viewportRows, start, viewportStart: start, viewportEnd: start + viewportRows,
+				scrollRow: start, scrollMax: maxStart, offsetRows: viewportRows < capacity ? Math.floor((capacity - viewportRows) / 2) : 0,
+				centered: viewportRows < capacity, shown, rowOf, dimOf, rows: viewportRows, topHidden: start,
+				bottomHidden: Math.max(0, totalRows - start - viewportRows),
+			}
+		}
+
 		function windowView(nodes, anchor, options) {
 			const list = Array.isArray(nodes) ? nodes : []
 			const depths = [...new Set(list.map((node) => node.depth).filter((depth) => Number.isFinite(depth)))].sort((a, b) => a - b)
@@ -7710,9 +7786,9 @@ window.__ModuleLoader__.load({
 			const [scrollRow, setScrollRow] = react.useState(0)
 			// 手动展开过的分支（点 ├N 之后）。下一次建图时不再折掉它们。
 			const [expandedBranches, setExpandedBranches] = react.useState(new Set())
-			// 滚轮进入浏览后，窗口放宽到整棵树，滚轮才有东西可滚。
+			// 滚轮进入浏览后，窗口保持 visibleDepth 行，只在完整索引上移动起点。
 			const [wheelMode, setWheelMode] = react.useState(false)
-			// 导航关键节点：agent 最后一次回答、本次点过的节点、最后点开的节点。
+			// 导航关键节点：最后一次提问、本次点过的节点、最后点开的节点。
 			const [visitedKeys, setVisitedKeys] = react.useState([])
 			const [lastVisited, setLastVisited] = react.useState(null)
 			// 折叠摘要节点点开后列出的隐藏分支 / 省略段。更重型的局部侧栏是 P2，这里先用一个轻量浮层。
@@ -7751,33 +7827,34 @@ window.__ModuleLoader__.load({
 					setWheelMode(false)
 				}
 			}, [current, browse, browseSession])
-			// 导轨上的滚轮：第一次滚就把窗口放宽到整棵树；不退出浏览态。
+			// 导轨上的滚轮：固定行窗口 + 完整索引起点移动；不退出浏览态。
 			// 监听器挂一次，当前窗口从 wheelState 里读，避免每次滚动重挂。
 			react.useEffect(() => {
+				const node = shellRef.current
+				if (node === null) return undefined
 				const onWheel = (event) => {
 					const now = wheelState.current
 					const target = event.target
-					if (target && typeof target.closest === 'function') {
-						if (target.closest(`[${RAIL_MARK}]`) === null) return
-						if (target.closest(`[${CARD_MARK}]`) !== null) return
-					}
-					if (!(now.totalRows > now.capacity)) return
+					if (target && typeof target.closest === 'function' && target.closest(`[${CARD_MARK}]`) !== null) return
+					if (!(now.totalRows > now.visibleRows)) return
 					event.preventDefault()
 					if (!now.browse && now.focus !== undefined) {
 						setBrowse(true)
 						setBrowseKey(now.focus.key)
 						setBrowseSession(now.focus.session)
 					}
-					// 第一次滚轮把窗口放宽到整棵树：18 行窗口常常装得下，不会产生滚动条。
+					// 滚动时保持 visibleDepth 行窗口，只移动窗口在完整索引上的起点；
+					// 不要把窗口放宽到整棵树，否则一滚就超出显示行数约束。
 					setWheelMode(true)
 					const step = event.deltaY > 0 ? wheelStep : -wheelStep
-					const base = now.wheelMode ? now.scrollRow : now.startRow
-					const max = Math.max(0, now.totalRows - now.capacity)
+					const size = now.windowRows > 0 ? Math.min(now.windowRows, now.totalRows) : Math.min(now.capacity, now.totalRows)
+					const base = now.wheelMode ? now.scrollRow : Math.max(0, now.focusRow - Math.floor(size / 2))
+					const max = Math.max(0, now.totalRows - size)
 					setScrollRow(Math.min(max, Math.max(0, base + step)))
 				}
-				document.addEventListener('wheel', onWheel, { passive: false })
-				return () => document.removeEventListener('wheel', onWheel, { passive: false })
-			}, [wheelStep])
+				node.addEventListener('wheel', onWheel, { passive: false })
+				return () => node.removeEventListener('wheel', onWheel)
+			}, [wheelStep, current, box])
 			const [nonce, setNonce] = react.useState(0)
 			const [echo, setEcho] = react.useState(undefined)
 			const outlines = useOutlines(cwd, listState, nonce)
@@ -7972,11 +8049,15 @@ window.__ModuleLoader__.load({
 			// 新的一问一答产生后，导航足迹归零。这个 effect 必须在下面的早退之前调用；
 			// 用大纲里当前会话最后一轮做戳，不再依赖 picked（它在早退之后才成立）。
 			const resetStamp = (() => {
-				if (!current || outlines === undefined || !Array.isArray(outlines.sessions)) return current || ''
-				const item = outlines.sessions.find((one) => one.id === current)
-				const turns = item && Array.isArray(item.turns) ? item.turns.filter((entry) => entry.inherited !== true && entry.rewound !== true) : []
-				const last = turns.reduce((best, entry) => (best === undefined || entry.turn > best.turn ? entry : best), undefined)
-				return current + ':' + (last === undefined ? '' : String(last.turn))
+				if (outlines === undefined || !Array.isArray(outlines.sessions)) return ''
+				let latest = -1
+				for (const item of outlines.sessions) {
+					for (const entry of item.turns || []) {
+						if (entry.inherited === true || entry.rewound === true) continue
+						latest = Math.max(latest, Number.isFinite(entry.seq) ? entry.seq : (entry.time || 0))
+					}
+				}
+				return String(latest)
 			})()
 			react.useEffect(() => {
 				setVisitedKeys([])
@@ -8017,13 +8098,9 @@ window.__ModuleLoader__.load({
 				completed: (listState.byId[item.id] || {}).completed === true,
 				running: item.running === true || (listState.byId[item.id] || {}).running === true,
 			}))
-			// agent 最后一次回答：当前会话里最后一轮有 answer 的自有轮；Agent 托管正文没有 answer 时退回最后一轮。
-			const currentSession = picked.find((item) => item.id === current)
-			const ownTurns = (currentSession && currentSession.turns ? currentSession.turns : []).filter((entry) => !entry.inherited && entry.rewound !== true)
-			const answered = ownTurns.filter((entry) => typeof entry.answer === 'string' && entry.answer !== '')
-			const lastAgentTurn = (answered.length > 0 ? answered : ownTurns).reduce((best, entry) => (best === undefined || entry.turn > best.turn ? entry : best), undefined)
-			const lastAgentKey = lastAgentTurn === undefined ? undefined : keyOf(current, lastAgentTurn.turn)
-			const keyNodes = new Set([...visitedKeys, lastVisited, lastAgentKey].filter((key) => typeof key === 'string'))
+			const keyNodes = new Set([...visitedKeys, lastVisited].filter((key) => typeof key === 'string'))
+			// 足迹按分支会话记账：同一轮里点过多个分支时，这些分支不能被列预算折掉。
+			const visitedSessions = new Set(visitedKeys.map((key) => (key.includes(':') ? key.slice(0, key.lastIndexOf(':')) : key)))
 			const graphFocus = browse && browseKey !== null ? browseKey : Number.isFinite(activeTurn) ? keyOf(current, activeTurn) : undefined
 			let graph
 			try {
@@ -8032,6 +8109,8 @@ window.__ModuleLoader__.load({
 					maxBranchColumns: tuned.maxBranchColumns,
 					favorites,
 					keyNodes,
+					markedKeys: new Set(Object.keys(labels)),
+					navSessions: visitedSessions,
 					expanded: expandedBranches,
 				}) : undefined
 			} catch (error) {
@@ -8098,23 +8177,29 @@ window.__ModuleLoader__.load({
 			const browseNode = browse && browseKey !== null ? graph.nodes.find((node) => node.key === browseKey) : undefined
 			const focusNode = browseNode === undefined ? anchorNode(graph.nodes, activeTurn) : browseNode
 			const capacity = rowCapacity(box.height - Z.pad * 2, rowHeight)
-			const view = windowView(graph.nodes, focusNode, { visibleRows: wheelMode && browse ? 0 : windowRows, capacity, scrollRow })
+			const indexMode = wheelMode && browse
+			const view = indexMode
+				? indexView(graph.nodes, focusNode, { rows: windowRows, capacity, start: scrollRow })
+				: windowView(graph.nodes, focusNode, { visibleRows: windowRows, capacity, scrollRow })
 			const focusKey = browse && browseNode !== undefined ? browseNode.key : undefined
 			const rowOfNode = (node) => view.rowOf.get(node.depth)
-			wheelState.current = { max: view.scrollMax, scrollRow: view.scrollRow, startRow: view.viewportStart, totalRows: view.totalRows, capacity: view.capacity, wheelMode, focus: focusNode === undefined ? undefined : { key: focusNode.key, session: focusNode.session.id }, browse }
-			// 最后一次对话 = 当前会话自己的最后一轮；V 退出浏览并跳回去。
-			const ownNodes = graph.nodes.filter((node) => node.entry !== undefined && node.entry.inherited !== true && node.session.id === current)
-			const lastOwn = ownNodes.length === 0 ? undefined : ownNodes.reduce((last, node) => (last === undefined || node.entry.turn > last.entry.turn ? node : last), undefined)
+			// 第一帧进入索引滚动时，从焦点在完整索引里的位置开始，不从折叠图的行号开始。
+			const indexDepths = [...new Set(graph.nodes.map((node) => node.depth).filter((depth) => Number.isFinite(depth)))].sort((a, b) => a - b)
+			const indexFocusRow = focusNode === undefined ? 0 : Math.max(0, indexDepths.indexOf(focusNode.depth))
+			wheelState.current = { max: view.scrollMax, scrollRow: view.scrollRow, startRow: view.viewportStart, focusRow: indexFocusRow, windowRows, totalRows: view.totalRows, visibleRows: view.viewportRows, capacity: view.capacity, wheelMode, focus: focusNode === undefined ? undefined : { key: focusNode.key, session: focusNode.session.id }, browse }
+			// 导轨的“回到最新”是整棵树的最新一轮，不是原版聊天的本分支最新。
+			const treeLatest = graph.nodes
+				.filter((node) => node.entry !== undefined && node.entry.rewound !== true)
+				.reduce((best, node) => (best === undefined || (node.entry.time || 0) > (best.entry.time || 0) ? node : best), undefined)
 			const exitBrowse = () => {
 				setBrowse(false)
 				setBrowseKey(null)
 				setBrowseSession(null)
 				setScrollRow(0)
 				setWheelMode(false)
-				if (lastOwn !== undefined) api.jump(current, lastOwn.entry.turn, lastOwn.entry.seq)
+				if (treeLatest !== undefined) api.jump(treeLatest.session.id, treeLatest.entry.turn, treeLatest.entry.seq)
 				else api.open(current)
 			}
-
 			// 自诊断钩子：症状出现时在浏览器控制台敲 __dshTree() 就能把当时的真实状态倒出来。
 			// 加这个是因为"某些点莫名变白"这类问题光看代码猜不出来，
 			// 而每猜错一轮都要 用户 重启一次。
@@ -8456,12 +8541,12 @@ window.__ModuleLoader__.load({
 						},
 					}, '├' + hiddenBranches.length))
 				}
-				// 导航关键节点：淡绿实心方 = agent 最后一次回答；细蓝框 = 本次足迹；粗蓝框 = 最后点开。
+				// 导航关键节点：淡绿实心方 = 最后一次提问；细蓝框 = 本次足迹；粗蓝框 = 最后点开。
 				// 三类都用绕节点一圈的方块表达，不再在节点旁边加 A / 圆圈。
-				if (node.key === lastAgentKey) {
+				if (node.keyNode === true && Array.isArray(node.keyReasons) && node.keyReasons.includes('question')) {
 					parts.push(h('span', {
 						key: `mark${node.key}a`,
-						title: 'agent 最后一次回答',
+						title: '最后一次提问',
 						style: { position: 'absolute', left: `${x - drawn / 2 - 2}px`, top: `${y - drawn / 2 - 2}px`, width: `${drawn + 4}px`, height: `${drawn + 4}px`, boxSizing: 'border-box', borderRadius: '2px', background: 'rgba(63,185,80,.18)', pointerEvents: 'none' },
 					}))
 				}
@@ -8489,6 +8574,7 @@ window.__ModuleLoader__.load({
 			const right = railRight(box, railWidth, window.innerWidth)
 			const height = available
 			const treeTop = Math.max(0, (height - treeHeight) / 2)
+
 			const foldCard = foldList === null ? null : (() => {
 				const node = foldList.node
 				const targets = node.synthetic === 'branches' ? (node.hiddenBranches || []) : (node.hiddenNodes || [])
@@ -8549,19 +8635,13 @@ window.__ModuleLoader__.load({
 				onJump: (entry) => { setLocal(null); api.jump(local.session.id, entry.turn, entry.seq) },
 				onClose: () => setLocal(null),
 			})
-			// 记号说明：不用额外圆圈，避免和节点本身抢注意力。
-			const legend = h('div', {
-				title: '淡绿方 = agent 最后一次回答；细方框 = 本次足迹；粗方框 = 最后点开',
-				style: { position: 'absolute', right: 0, bottom: '2px', width: `${railWidth + 26}px`, color: C.muted, opacity: 0.6, pointerEvents: 'none', textAlign: 'right', whiteSpace: 'pre', font: '9px/11px -apple-system,"Segoe UI","PingFang SC",sans-serif', zIndex: 1 },
-			}, '淡绿方 最后答\n细框 足迹\n粗框 最后点')
 			const back = browse
 				? h('button', {
-					type: 'button', title: '回到最后一次对话', 'aria-label': '回到最后一次对话',
+					type: 'button', 'aria-label': '回到整棵树最新一轮',
 					onClick: exitBrowse,
 					style: { position: 'absolute', right: 0, bottom: 0, width: '18px', height: '18px', padding: 0, borderRadius: '50%', border: `1px solid ${C.line}`, background: C.card, color: C.text, font: '11px/16px -apple-system,"Segoe UI",sans-serif', cursor: 'pointer', pointerEvents: 'auto', zIndex: 2 },
-				}, 'V')
+				}, '︾')
 				: null
-
 			const shell = h(
 				'div',
 				{
@@ -8683,7 +8763,6 @@ window.__ModuleLoader__.load({
 						},
 					}),
 				),
-				legend,
 				back,
 			)
 			// 分隔线：带子的左缘，一条细线，按住左右拖。松手把宽度写进设置（railBand）。
@@ -8752,7 +8831,7 @@ window.__ModuleLoader__.load({
 			// 图
 			buildGraph, branchSpanOf, elide, fisheye, FADE, anchorNode,
 			// 纵向行窗口：固定行高后算容量、焦点窗口和窗口内滚动
-			rowCapacity, windowPlan, windowView,
+			rowCapacity, windowPlan, windowView, indexView,
 			// 左侧会话列表怎么折：算座位的纯函数，以及往宿主行上贴记号的那半（测试用假 DOM 喂它）
 			foldHeads, foldRows, nextOpen, readOpenTrees, writeOpenTrees, OPEN_KEY,
 			applyFold, clearFold, foldReport, sessionIdOf, unitOf, FOLD_ATTR, FOLD_BUTTON,

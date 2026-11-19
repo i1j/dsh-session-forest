@@ -132,4 +132,17 @@ console.log('用例 9：windowView 按 depth 行窗口，同层兄弟同进同�
 	console.log('  ✓ depth 行窗口')
 }
 
+console.log('用例 10：indexView 用固定行窗口在完整索引上滚动')
+{
+	const nodes = Array.from({ length: 20 }, (_, depth) => ({ key: `A:${depth}`, depth }))
+	const anchor = nodes.find((node) => node.depth === 10)
+	const first = pure.indexView(nodes, anchor, { rows: 5, capacity: 3, start: 0 })
+	check(first.scrollMax === 15 && first.viewportRows === 3, `20 行 / 5 行窗口 / 3 行容量应有 15 行可滚、看 3 行，实际 ${first.scrollMax}/${first.viewportRows}`)
+	check(first.viewportStart === 0 && first.shown.has(nodes[0]) && !first.shown.has(nodes[3]), '窗口只画前 3 行')
+	const last = pure.indexView(nodes, anchor, { rows: 5, capacity: 3, start: 99 })
+	check(last.scrollRow === 15 && last.viewportStart === 15 && last.rowOf.get(15) === 0, '滚到底夹到 15，只画 15..17')
+	const centered = pure.indexView(nodes, anchor, { rows: 5, capacity: 10, start: 3 })
+	check(centered.viewportRows === 5 && centered.offsetRows === 2 && centered.shown.has(nodes[7]), '窗口小于容量时 5 行居中，且从 start 开始画')
+}
+
 report()
