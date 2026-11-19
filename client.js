@@ -1672,15 +1672,18 @@ window.__ModuleLoader__.load({
 				return right.time - left.time
 			})
 			const keep = new Set()
-			// 关键节点所在分支不受窗口 / 预算限制；否则关键节点根本露不出来。
-			for (const branch of ranked) if (branch.strong || expanded.has(branch.root.key)) keep.add(branch)
+			// 没有关键节点的分支不自动画节点，只在分叉点留 ├N；
+			// 有关键节点的分支才进入预算，用户手动展开的也保留。
 			let used = 0
 			for (const branch of ranked) {
-				if (keep.has(branch) || used >= limit) continue
-				if (window === 0 || branch.distance <= window) { keep.add(branch); used += 1 }
+				if (expanded.has(branch.root.key)) { keep.add(branch); continue }
+				if (!branch.strong) continue
+				if (used >= limit) continue
+				keep.add(branch)
+				used += 1
 			}
 
-			// 被折掉的分支不画节点，只在分叉节点右侧挂一个 ->N 标识。
+			// 被折掉的分支不画节点，只在分叉节点右侧挂一个 ├N 标识。
 			for (const branch of branches) {
 				if (keep.has(branch)) continue
 				const list = branch.parent.branchRoots || []
@@ -7705,8 +7708,10 @@ window.__ModuleLoader__.load({
 			const [browseSession, setBrowseSession] = react.useState(null)
 			const browsePending = react.useRef(null)
 			const [scrollRow, setScrollRow] = react.useState(0)
-			// 手动展开过的分支（点 ->N 之后）。下一次建图时不再折掉它们。
+			// 手动展开过的分支（点 ├N 之后）。下一次建图时不再折掉它们。
 			const [expandedBranches, setExpandedBranches] = react.useState(new Set())
+			// 滚轮进入浏览后，窗口放宽到整棵树，滚轮才有东西可滚。
+			const [wheelMode, setWheelMode] = react.useState(false)
 			// 导航关键节点：agent 最后一次回答、本次点过的节点、最后点开的节点。
 			const [visitedKeys, setVisitedKeys] = react.useState([])
 			const [lastVisited, setLastVisited] = react.useState(null)
@@ -7721,7 +7726,7 @@ window.__ModuleLoader__.load({
 				setLocal(node)
 			}
 			// 滚轮状态放 ref：监听器只挂一次，每帧把当前窗口/焦点写进来。
-			const wheelState = react.useRef({ max: 0, scrollRow: 0, focus: undefined, browse: false })
+			const wheelState = react.useRef({ max: 0, scrollRow: 0, startRow: 0, totalRows: 0, capacity: 1, wheelMode: false, focus: undefined, browse: false })
 			// 右侧栏局部页要的当前树。先写 ref，再用早退之前的 effect 发布 ——
 			// 不能在本组件 return 之后再加 hook，否则会话一出现就违反 Hooks 顺序。
 			const panelLive = react.useRef(null)
@@ -7743,27 +7748,32 @@ window.__ModuleLoader__.load({
 					setBrowseKey(null)
 					setBrowseSession(null)
 					setScrollRow(0)
+					setWheelMode(false)
 				}
 			}, [current, browse, browseSession])
-			// 导轨上的滚轮：只在窗口确实有溢出时接管；不退出浏览态。
+			// 导轨上的滚轮：第一次滚就把窗口放宽到整棵树；不退出浏览态。
 			// 监听器挂一次，当前窗口从 wheelState 里读，避免每次滚动重挂。
 			react.useEffect(() => {
 				const onWheel = (event) => {
 					const now = wheelState.current
-					if (!(now.max > 0)) return
 					const target = event.target
 					if (target && typeof target.closest === 'function') {
 						if (target.closest(`[${RAIL_MARK}]`) === null) return
 						if (target.closest(`[${CARD_MARK}]`) !== null) return
 					}
+					if (!(now.totalRows > now.capacity)) return
 					event.preventDefault()
 					if (!now.browse && now.focus !== undefined) {
 						setBrowse(true)
 						setBrowseKey(now.focus.key)
 						setBrowseSession(now.focus.session)
 					}
+					// 第一次滚轮把窗口放宽到整棵树：18 行窗口常常装得下，不会产生滚动条。
+					setWheelMode(true)
 					const step = event.deltaY > 0 ? wheelStep : -wheelStep
-					setScrollRow(Math.min(now.max, Math.max(0, now.scrollRow + step)))
+					const base = now.wheelMode ? now.scrollRow : now.startRow
+					const max = Math.max(0, now.totalRows - now.capacity)
+					setScrollRow(Math.min(max, Math.max(0, base + step)))
 				}
 				document.addEventListener('wheel', onWheel, { passive: false })
 				return () => document.removeEventListener('wheel', onWheel, { passive: false })
@@ -7959,6 +7969,19 @@ window.__ModuleLoader__.load({
 			// shape 用 Rail 手里的（改树形的回显也在里面）；还没开任何会话时它是 undefined，钩子自己拉。
 			useSidebarFold(listState, echo || (outlines && outlines.shape) || undefined, tuned.sidebarFold !== false, (workspaceState && workspaceState.archivedSessionIds) || [])
 			react.useEffect(() => { publishPanelState(panelLive.current) }, [current, outlines, activeTurn, browse, browseKey])
+			// 新的一问一答产生后，导航足迹归零。这个 effect 必须在下面的早退之前调用；
+			// 用大纲里当前会话最后一轮做戳，不再依赖 picked（它在早退之后才成立）。
+			const resetStamp = (() => {
+				if (!current || outlines === undefined || !Array.isArray(outlines.sessions)) return current || ''
+				const item = outlines.sessions.find((one) => one.id === current)
+				const turns = item && Array.isArray(item.turns) ? item.turns.filter((entry) => entry.inherited !== true && entry.rewound !== true) : []
+				const last = turns.reduce((best, entry) => (best === undefined || entry.turn > best.turn ? entry : best), undefined)
+				return current + ':' + (last === undefined ? '' : String(last.turn))
+			})()
+			react.useEffect(() => {
+				setVisitedKeys([])
+				setLastVisited(null)
+			}, [resetStamp])
 
 			// 导轨现在是全局常驻的（shell.overlay），所以必须自己判断"该不该露面"：
 			// 量不到聊天区 = 用户不在会话界面（设置页/全局面板），收起来。
@@ -8075,10 +8098,10 @@ window.__ModuleLoader__.load({
 			const browseNode = browse && browseKey !== null ? graph.nodes.find((node) => node.key === browseKey) : undefined
 			const focusNode = browseNode === undefined ? anchorNode(graph.nodes, activeTurn) : browseNode
 			const capacity = rowCapacity(box.height - Z.pad * 2, rowHeight)
-			const view = windowView(graph.nodes, focusNode, { visibleRows: windowRows, capacity, scrollRow })
+			const view = windowView(graph.nodes, focusNode, { visibleRows: wheelMode && browse ? 0 : windowRows, capacity, scrollRow })
 			const focusKey = browse && browseNode !== undefined ? browseNode.key : undefined
 			const rowOfNode = (node) => view.rowOf.get(node.depth)
-			wheelState.current = { max: view.scrollMax, scrollRow: view.scrollRow, focus: focusNode === undefined ? undefined : { key: focusNode.key, session: focusNode.session.id }, browse }
+			wheelState.current = { max: view.scrollMax, scrollRow: view.scrollRow, startRow: view.viewportStart, totalRows: view.totalRows, capacity: view.capacity, wheelMode, focus: focusNode === undefined ? undefined : { key: focusNode.key, session: focusNode.session.id }, browse }
 			// 最后一次对话 = 当前会话自己的最后一轮；V 退出浏览并跳回去。
 			const ownNodes = graph.nodes.filter((node) => node.entry !== undefined && node.entry.inherited !== true && node.session.id === current)
 			const lastOwn = ownNodes.length === 0 ? undefined : ownNodes.reduce((last, node) => (last === undefined || node.entry.turn > last.entry.turn ? node : last), undefined)
@@ -8087,6 +8110,7 @@ window.__ModuleLoader__.load({
 				setBrowseKey(null)
 				setBrowseSession(null)
 				setScrollRow(0)
+				setWheelMode(false)
 				if (lastOwn !== undefined) api.jump(current, lastOwn.entry.turn, lastOwn.entry.seq)
 				else api.open(current)
 			}
@@ -8293,8 +8317,8 @@ window.__ModuleLoader__.load({
 					const yFrom = yOf(rowOfNode(node.parent))
 					const yTo = yOf(rowOfNode(node))
 					for (let i = 1; i <= 3; i += 1) {
-						const top = yFrom + (yTo - yFrom) * i / 4 - 1
-						parts.push(h('span', { key: `gapdot${node.key}${i}`, style: { position: 'absolute', left: `${x - 1}px`, top: `${top}px`, width: '2px', height: '2px', borderRadius: '50%', background: C.muted, opacity: 0.7, pointerEvents: 'none' } }))
+						const top = yFrom + (yTo - yFrom) * i / 4 - 0.75
+						parts.push(h('span', { key: `gapdot${node.key}${i}`, style: { position: 'absolute', left: `${x - 1}px`, top: `${top}px`, width: '1.5px', height: '1.5px', borderRadius: '50%', background: C.muted, opacity: 0.65, pointerEvents: 'none' } }))
 					}
 					return
 				}
@@ -8325,7 +8349,7 @@ window.__ModuleLoader__.load({
 					const gap = node.synthetic === 'gap'
 					parts.push(h('span', {
 						key: `sum${node.key}`,
-						style: { position: 'absolute', left: `${x - (gap ? 8 : 13)}px`, top: `${y - 7}px`, minWidth: gap ? '0' : '26px', height: '14px', boxSizing: 'border-box', padding: gap ? '0' : '0 2px', borderRadius: gap ? '0' : '4px', border: gap ? '0' : `1px solid ${C.line}`, background: gap ? 'transparent' : C.card, color: C.muted, font: gap ? '11px/14px -apple-system,"Segoe UI","PingFang SC",sans-serif' : '10px/12px -apple-system,"Segoe UI","PingFang SC",sans-serif', textAlign: 'center', cursor: 'pointer', pointerEvents: 'auto' },
+						style: { position: 'absolute', left: `${x - (gap ? 10 : 13)}px`, top: `${y - 7}px`, width: gap ? '20px' : undefined, minWidth: gap ? '0' : '26px', height: '14px', boxSizing: 'border-box', padding: gap ? '0' : '0 2px', borderRadius: gap ? '0' : '4px', border: gap ? '0' : `1px solid ${C.line}`, background: gap ? 'transparent' : C.card, color: C.muted, font: gap ? '11px/14px -apple-system,"Segoe UI","PingFang SC",sans-serif' : '10px/12px -apple-system,"Segoe UI","PingFang SC",sans-serif', textAlign: 'center', cursor: 'pointer', pointerEvents: 'auto' },
 						TAPPABLE,
 						onClick: open,
 						title: node.synthetic === 'branches' ? `还有 ${node.count} 条分支，点开列表` : `省略了 ${node.count} 轮，点开列表`,
@@ -8418,32 +8442,36 @@ window.__ModuleLoader__.load({
 					onMouseDown: (event) => { if (event.button === 1) event.preventDefault() },
 					onAuxClick: (event) => { if (event.button === 1) { event.preventDefault(); event.stopPropagation(); openLocal(node) } },
 				}))
-				// 没有关键节点的侧分支不在左侧画细节，只在分叉节点右侧标 `->N`。
+				// 分支标识放在父子节点之间的连接线上：用 `├` 代替竖线，右侧接分叉数。
 				const hiddenBranches = node.branchRoots || []
 				if (hiddenBranches.length > 0) {
 					parts.push(h('span', {
 						key: `br${node.key}`,
-						style: { position: 'absolute', left: `${Math.min(railWidth - 22, x + drawn / 2 + 3)}px`, top: `${y - 7}px`, color: C.muted, font: '10px/14px -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
+						style: { position: 'absolute', left: `${x - 4}px`, top: `${y + rowH / 2 - 7}px`, color: C.muted, font: '12px/14px -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
 						TAPPABLE,
 						title: `还有 ${hiddenBranches.length} 条分支，点开`,
 						onClick: (event) => {
 							event.stopPropagation()
 							setExpandedBranches((now) => { const expand = new Set(now); for (const one of hiddenBranches) expand.add(one.key); return expand })
 						},
-					}, '->' + hiddenBranches.length))
+					}, '├' + hiddenBranches.length))
 				}
-				// 导航关键节点的三种记号：A = agent 最后一次回答；空心点 = 本次点过；实心点 = 最后点开的。
-				const marks = []
-				if (node.key === lastAgentKey) marks.push({ key: 'a', text: 'A', color: '#3fb950', title: 'agent 最后一次回答' })
-				if (visitedKeys.includes(node.key)) marks.push({ key: 'v', text: '○', color: '#58a6ff', title: '本次导航点过' })
-				if (node.key === lastVisited) marks.push({ key: 'l', text: '●', color: '#58a6ff', title: '最后一次点开' })
-				for (let i = 0; i < marks.length; i += 1) {
-					const mark = marks[i]
+				// 导航关键节点：A = agent 最后一次回答；方框 = 足迹；粗框 = 最后点开。
+				// 足迹不再附加圆圈，改成绕节点一圈的方框，避免和点本身抢视觉。
+				if (node.key === lastAgentKey) {
 					parts.push(h('span', {
-						key: `mark${node.key}${mark.key}`,
-						title: mark.title,
-						style: { position: 'absolute', left: `${x + drawn / 2 + 2 + i * 7}px`, top: `${y - 15}px`, color: mark.color, font: '9px/10px -apple-system,"Segoe UI","PingFang SC",sans-serif', pointerEvents: 'none' },
-					}, mark.text))
+						key: `mark${node.key}a`,
+						title: 'agent 最后一次回答',
+						style: { position: 'absolute', left: `${x + drawn / 2 + 2}px`, top: `${y - 15}px`, color: '#3fb950', font: '9px/10px -apple-system,"Segoe UI","PingFang SC",sans-serif', pointerEvents: 'none' },
+					}, 'A'))
+				}
+				if (visitedKeys.includes(node.key)) {
+					const last = node.key === lastVisited
+					parts.push(h('span', {
+						key: `mark${node.key}frame`,
+						title: last ? '最后一次点开' : '本次导航点过',
+						style: { position: 'absolute', left: `${x - drawn / 2 - 2}px`, top: `${y - drawn / 2 - 2}px`, width: `${drawn + 4}px`, height: `${drawn + 4}px`, boxSizing: 'border-box', border: last ? '2px solid #58a6ff' : '1px solid rgba(88,166,255,.75)', borderRadius: '2px', background: last ? 'rgba(88,166,255,.16)' : 'transparent', pointerEvents: 'none' },
+					}))
 				}
 			}
 
@@ -8521,6 +8549,11 @@ window.__ModuleLoader__.load({
 				onJump: (entry) => { setLocal(null); api.jump(local.session.id, entry.turn, entry.seq) },
 				onClose: () => setLocal(null),
 			})
+			// 记号说明：不用额外圆圈，避免和节点本身抢注意力。
+			const legend = h('div', {
+				title: 'A = agent 最后一次回答；细方框 = 本次足迹；粗方框 = 最后点开',
+				style: { position: 'absolute', right: 0, bottom: '2px', width: `${railWidth + 26}px`, color: C.muted, opacity: 0.6, pointerEvents: 'none', textAlign: 'right', whiteSpace: 'pre', font: '9px/11px -apple-system,"Segoe UI","PingFang SC",sans-serif', zIndex: 1 },
+			}, 'A 最后答\n细框 足迹\n粗框 最后点')
 			const back = browse
 				? h('button', {
 					type: 'button', title: '回到最后一次对话', 'aria-label': '回到最后一次对话',
@@ -8650,6 +8683,7 @@ window.__ModuleLoader__.load({
 						},
 					}),
 				),
+				legend,
 				back,
 			)
 			// 分隔线：带子的左缘，一条细线，按住左右拖。松手把宽度写进设置（railBand）。

@@ -24,7 +24,7 @@ function tree(extra) {
 const keys = (graph) => graph.nodes.map((node) => node.key)
 const opts = (extra) => Object.assign({ branchWindow: 20, maxBranchColumns: 5, favorites: new Set() }, extra || {})
 
-console.log('用例 1：远分支只留 ->N 标识，近分支展开第一个节点')
+console.log('用例 1：没有关键节点的分支只留 ├N 标识')
 {
 	const sessions = tree([
 		{ id: 'OLD', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('OLD', 2, 3) },
@@ -32,10 +32,11 @@ console.log('用例 1：远分支只留 ->N 标识，近分支展开第一个节
 	])
 	const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ branchWindow: 1 }))
 	const all = keys(graph)
-	check(all.includes('NEAR:5') && !all.includes('NEAR:6'), '近分支该展开第一个节点，后续折成数字')
-	check(!all.includes('OLD:3') && !all.includes('OLD:4'), '远分支不该画节点')
+	check(!all.includes('NEAR:5') && !all.includes('OLD:3'), '没有关键节点的侧分支一律不画节点')
 	const fork = graph.nodes.find((node) => node.key === 'S0:2')
-	check(fork.branchRoots !== undefined && fork.branchRoots.length === 1 && fork.branchRoots[0].key === 'OLD:3', '远分支要挂在分叉节点的 branchRoots 上')
+	check(fork.branchRoots !== undefined && fork.branchRoots[0].key === 'OLD:3', '远分支要挂在分叉节点的 branchRoots 上')
+	const nearFork = graph.nodes.find((node) => node.key === 'S0:4')
+	check(nearFork.branchRoots !== undefined && nearFork.branchRoots[0].key === 'NEAR:5', '近但没有关键节点的分支也只留 ├N')
 	check(graph.nodes.every((node) => node.synthetic !== 'branches'), '不再生成分支摘要节点')
 }
 
@@ -46,14 +47,14 @@ console.log('用例 2：maxBranchColumns 是硬上限；0 = 不限制')
 		{ id: 'B', createdAt: 3, parentId: 'S0', forkTurn: 3, turns: turns('B', 2, 4) },
 		{ id: 'C', createdAt: 4, parentId: 'S0', forkTurn: 4, turns: turns('C', 2, 5) },
 	])
-	const one = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ maxBranchColumns: 1 }))
+	const one = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ maxBranchColumns: 1, keyNodes: new Set(['A:3', 'B:4', 'C:5']) }))
 	const markers = one.nodes.reduce((sum, node) => sum + (node.branchRoots ? node.branchRoots.length : 0), 0)
-	check(markers === 2, `上限 1 时另外两条分支该各留一个 ->N，实际 ${markers}`)
-	check(one.nodes.filter((node) => node.entry !== undefined && node.session.id !== 'S0').length === 1, '只该展开一条侧分支的首节点 + 数字')
+	check(markers === 2, `上限 1 时另外两条分支该各留一个 ├N，实际 ${markers}`)
+	check(one.nodes.filter((node) => node.entry !== undefined && node.session.id !== 'S0').length === 1, '只该展开一条关键分支的首节点 + 数字')
 
-	const all = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ maxBranchColumns: 0 }))
+	const all = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ maxBranchColumns: 0, keyNodes: new Set(['A:3', 'B:4', 'C:5']) }))
 	check(['A:3', 'B:4', 'C:5'].every((key) => keys(all).includes(key)), '0 表示不限制，三条分支都该展开')
-	check(all.nodes.every((node) => !node.branchRoots), '不限制时不该有 ->N')
+	check(all.nodes.every((node) => !node.branchRoots), '不限制时不该有 ├N')
 }
 
 console.log('用例 3：关键节点（运行中 / 未读 / 收藏 / 导航）不受分支窗口限制')
@@ -74,7 +75,7 @@ console.log('用例 3：关键节点（运行中 / 未读 / 收藏 / 导航）�
 console.log('用例 4：没有关键节点时只留第一个节点，后续全折成数字')
 {
 	const sessions = tree([{ id: 'LONG', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('LONG', 8, 3) }])
-	const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:5', opts())
+	const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ expanded: new Set(['LONG:3']) }))
 	const gap = graph.nodes.find((node) => node.synthetic === 'gap')
 	check(gap !== undefined, '8 轮的单链该折出省略段')
 	check(gap.count === 7 && gap.hiddenNodes.length === 7, '根之后的 7 轮该进省略段')
@@ -114,12 +115,12 @@ console.log('用例 6：折叠后 parent / depth / children 仍然自洽')
 console.log('用例 7：省略超过 9 轮时标签只写 N，避免超出节点宽度')
 {
 	const sessions = tree([{ id: 'LONG', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('LONG', 16, 3) }])
-	const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:9', opts())
+	const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:9', opts({ expanded: new Set(['LONG:3']) }))
 	const gap = graph.nodes.find((node) => node.synthetic === 'gap')
 	check(gap !== undefined && gap.count > 9 && gap.label === 'N', `超过 9 轮该写 N，实际 ${gap && gap.label}`)
 }
 
-console.log('用例 8：点击 ->N 后，手动展开的分支不再被折掉')
+console.log('用例 8：点击 ├N 后，手动展开的分支不再被折掉')
 {
 	const sessions = tree([{ id: 'OLD', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('OLD', 2, 3) }])
 	const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ branchWindow: 1, expanded: new Set(['OLD:3']) }))
