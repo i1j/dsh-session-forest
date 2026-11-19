@@ -33,7 +33,11 @@ export const S = {
 	description: { color: 'var(--dsw-alias-label-tertiary)', fontSize: '13px', lineHeight: 1.5 },
 	chevron: (open) => ({ flex: 'none', color: 'var(--dsw-alias-label-tertiary)', transition: 'transform .16s', transform: open ? 'rotate(180deg)' : 'rotate(0deg)' }),
 	body: { borderTop: '.5px solid var(--dsw-alias-border-l2)', margin: '0 16px', paddingBottom: '8px' },
-	field: { display: 'flex', flexDirection: 'column', gap: '6px', padding: '12px 0' },
+	field: { display: 'flex', flexDirection: 'column', gap: '3px', padding: '7px 0' },
+	fieldLine: { display: 'flex', alignItems: 'center', gap: '8px', minHeight: '26px' },
+	stepper: { display: 'flex', alignItems: 'center', gap: '2px', flex: 'none' },
+	stepButton: (on) => ({ width: '22px', height: '24px', padding: 0, font: '13px/1 inherit', color: 'var(--dsw-alias-label-secondary)', background: 'none', borderWidth: '.5px', borderStyle: 'solid', borderColor: 'var(--dsw-alias-border-l4)', borderRadius: '5px', cursor: on ? 'pointer' : 'default', opacity: on ? 1 : 0.5 }),
+	stepInput: (on) => ({ width: '58px', height: '24px', boxSizing: 'border-box', padding: '0 4px', textAlign: 'center', font: 'inherit', fontSize: '12px', fontVariantNumeric: 'tabular-nums', color: 'var(--dsw-alias-label-primary)', background: 'none', borderWidth: '.5px', borderStyle: 'solid', borderColor: 'var(--dsw-alias-border-l4)', borderRadius: '5px', cursor: on ? 'text' : 'default' }),
 	fieldHead: { display: 'flex', alignItems: 'center', gap: '8px' },
 	label: { flex: 1, minWidth: 0, color: 'var(--dsw-alias-label-primary)', fontSize: '13px', fontWeight: 500, lineHeight: 1.5 },
 	value: { color: 'var(--dsw-alias-label-primary)', fontSize: '13px', fontVariantNumeric: 'tabular-nums' },
@@ -92,7 +96,7 @@ export const S = {
 	}),
 	hint: { color: 'var(--dsw-alias-label-tertiary)', margin: 0, fontSize: '12px', lineHeight: 1.5 },
 	// 两组设置之间用一条极淡的分隔线隔开：形状一维、颜色/线型一维，别让用户以为是一张平表。
-	group: { borderTop: '.5px solid var(--dsw-alias-border-l2)', marginTop: '14px', paddingTop: '2px' },
+	group: { borderTop: '.5px solid var(--dsw-alias-border-l2)', marginTop: '8px', paddingTop: '2px' },
 	groupTitle: { margin: '10px 0 2px', color: 'var(--dsw-alias-label-primary)', fontSize: '12px', fontWeight: 600, letterSpacing: '.02em' },
 	groupHint: { margin: '0 0 4px', color: 'var(--dsw-alias-label-tertiary)', fontSize: '12px', lineHeight: 1.5 },
 	// 某一行的形状选到单字符图标之后，尺寸就紧跟在形状格子后面，不再另起一组。
@@ -128,6 +132,67 @@ export function Chevron(props) {
  * @param props.store - 半径 store
  * @param props.section - 是不是独占一节（0.2 的宿主）
  */
+/**
+ * 数值设置：直接填，或者用左右键 / `<` `>` 键按档位调。
+ *
+ * 不再画一整条 34px 高的滑杆 —— 一屏十几个参数时那样太占地方。
+ * 允许填档位表以外的合法值（比如行高 23px）；填坏了回退到最近的档位。
+ * @param props.spec - FIELDS 里的一项
+ * @param props.value - 当前值
+ * @param props.disabled - 设置不可写
+ * @param props.onSet - 提交新值
+ */
+function Stepper(props) {
+	const { spec, value, disabled, onSet } = props
+	const [text, setText] = react.useState(String(value))
+	const editing = react.useRef(false)
+	const steps = spec.steps || []
+	const low = steps.length > 0 ? Math.min(...steps) : 0
+	const high = steps.length > 0 ? Math.max(...steps) : 0
+
+	react.useEffect(() => {
+		if (!editing.current) setText(String(value))
+	}, [value])
+
+	const nearest = (n) => {
+		if (!Number.isFinite(n)) return value
+		const clamped = Math.max(low, Math.min(high, n))
+		if (spec.accept(clamped)) return clamped
+		return steps.reduce((best, step) => (Math.abs(step - clamped) < Math.abs(best - clamped) ? step : best), steps[0] === undefined ? value : steps[0])
+	}
+	const commit = (raw) => {
+		const n = Number(raw)
+		const next = nearest(n)
+		setText(String(next))
+		if (next !== value) onSet(next)
+	}
+	const bump = (direction) => {
+		const at = steps.indexOf(value)
+		if (steps.length === 0) return
+		const from = at >= 0 ? at : steps.reduce((best, step, index) => (Math.abs(step - value) < Math.abs(steps[best] - value) ? index : best), 0)
+		const next = steps[Math.max(0, Math.min(steps.length - 1, from + direction))]
+		setText(String(next))
+		if (next !== value) onSet(next)
+	}
+	return h('div', { key: 'st', style: S.stepper }, [
+		h('button', { key: 'l', type: 'button', disabled: !disabled ? false : true, 'aria-label': `减小${spec.label}`, style: S.stepButton(!disabled), onClick: () => bump(-1) }, '<'),
+		h('input', {
+			key: 'i', type: 'number', value: text, disabled: disabled, 'aria-label': spec.label,
+			min: low, max: high, inputMode: 'numeric', style: S.stepInput(!disabled),
+			onFocus: () => { editing.current = true },
+			onBlur: (event) => { editing.current = false; commit(event.target.value) },
+			onKeyDown: (event) => {
+				if (event.key === 'Enter') { event.preventDefault(); commit(event.target.value); event.target.blur() }
+				else if (event.key === '<' || event.key === 'ArrowLeft' || event.key === 'ArrowDown') { event.preventDefault(); bump(-1) }
+				else if (event.key === '>' || event.key === 'ArrowRight' || event.key === 'ArrowUp') { event.preventDefault(); bump(1) }
+				else if (event.key === 'Escape') { event.preventDefault(); setText(String(value)); event.target.blur() }
+			},
+			onChange: (event) => setText(event.target.value),
+		}),
+		h('button', { key: 'r', type: 'button', disabled: !disabled ? false : true, 'aria-label': `增大${spec.label}`, style: S.stepButton(!disabled), onClick: () => bump(1) }, '>'),
+	])
+}
+
 export function SettingsCard(props) {
 	const store = props.store || {}
 	const state = useObservable(store) || {}
@@ -225,18 +290,17 @@ export function SettingsCard(props) {
 		])
 	}
 
-	/** 剩下的滑杆项（节点大小），仍然一项一行。 */
+	/** 数值项：一行放完 —— 标签 + 输入框 + `<` / `>`，鼠标点或键盘调都行。 */
 	const row = (spec) => {
 		const now = valueOf(spec.field)
-		const at = Math.max(0, spec.steps.indexOf(now))
+		const changed = user[spec.field] === true
 		return h('div', { key: spec.field, style: S.field }, [
-			head(spec.label, spec.text(spec.steps[at]), [spec.field]),
-			h('input', {
-				key: 'i', type: 'range', min: 0, max: spec.steps.length - 1, step: 1, value: at,
-				disabled: !on, style: S.range(on),
-				onChange: (event) => put(spec.field, spec.steps[Number(event.target.value)]),
-			}),
-			spec.hint === '' ? null : h('p', { key: 'p', style: S.hint }, spec.hint),
+			h('div', { key: 'hd', style: S.fieldLine }, [
+				h('label', { key: 'l', style: S.label, title: spec.hint || spec.label }, spec.label),
+				h(Stepper, { spec, value: now, disabled: !on, onSet: (next) => put(spec.field, next) }),
+				changed ? h('span', { key: 'g', style: S.tag }, '已修改') : null,
+				changed ? h('button', { key: 'r', type: 'button', style: S.reset, disabled: !on, onClick: () => clear([spec.field]) }, '重置') : null,
+			]),
 		])
 	}
 
@@ -245,8 +309,8 @@ export function SettingsCard(props) {
 		const now = valueOf(spec.field) === true
 		const changed = user[spec.field] === true
 		return h('div', { key: spec.field, style: S.field }, [
-			h('div', { key: 'hd', style: S.fieldHead }, [
-				h('label', { key: 'l', style: S.label }, spec.label),
+			h('div', { key: 'hd', style: S.fieldLine }, [
+				h('label', { key: 'l', style: S.label, title: spec.hint || spec.label }, spec.label),
 				changed ? h('span', { key: 'g', style: S.tag }, '已修改') : null,
 				changed
 					? h('button', { key: 'r', type: 'button', style: S.reset, disabled: !on, onClick: () => clear([spec.field]) }, '重置')
@@ -257,7 +321,6 @@ export function SettingsCard(props) {
 					onClick: () => put(spec.field, !now),
 				}, h('span', { style: S.knob(now) })),
 			]),
-			spec.hint === '' ? null : h('p', { key: 'p', style: S.hint }, spec.hint),
 		])
 	}
 

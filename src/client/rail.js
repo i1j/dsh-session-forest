@@ -69,6 +69,9 @@ export function Rail(props) {
 	}
 	// 滚轮状态放 ref：监听器只挂一次，每帧把当前窗口/焦点写进来。
 	const wheelState = react.useRef({ max: 0, scrollRow: 0, focus: undefined, browse: false })
+	// 右侧栏局部页要的当前树。先写 ref，再用早退之前的 effect 发布 ——
+	// 不能在本组件 return 之后再加 hook，否则会话一出现就违反 Hooks 顺序。
+	const panelLive = react.useRef(null)
 	const cwd = current && listState.byId[current] ? listState.byId[current].cwd : undefined
 	// 点击跳转钉住的那一轮只在本会话里有意义：换了会话就解钉。
 	// （jump 自己也会换会话：它是 open 之后隔了 loadThrough + 60ms 才钉，这条效果早就跑完了，不会把它解掉。）
@@ -302,11 +305,15 @@ export function Rail(props) {
 	// 不在会话界面（设置页 / 全局面板）时左边的列表照样在，照样要折。
 	// shape 用 Rail 手里的（改树形的回显也在里面）；还没开任何会话时它是 undefined，钩子自己拉。
 	useSidebarFold(listState, echo || (outlines && outlines.shape) || undefined, tuned.sidebarFold !== false, (workspaceState && workspaceState.archivedSessionIds) || [])
+	react.useEffect(() => { publishPanelState(panelLive.current) }, [current, outlines, activeTurn, browse, browseKey])
 
 	// 导轨现在是全局常驻的（shell.overlay），所以必须自己判断"该不该露面"：
 	// 量不到聊天区 = 用户不在会话界面（设置页/全局面板），收起来。
 	// 组件本身不卸载，hover / box / 上一棵树都还在，切回来是瞬时的。
-	if (!listState || !current || box === undefined) return null
+	if (!listState || !current || box === undefined) {
+		panelLive.current = null
+		return null
+	}
 
 	// 可见集 = 会话列表 减去 归档集（归档的会话仍留在 sessions.list 里，必须显式扣）
 	const archived = new Set((workspaceState && workspaceState.archivedSessionIds) || [])
@@ -352,9 +359,7 @@ export function Rail(props) {
 	} catch (error) {
 		warn('局部视图建图失败', error)
 	}
-	react.useEffect(() => {
-		publishPanelState({ sessionId: current, graph, fullGraph: fullGraph || graph })
-	}, [current, graph, fullGraph])
+	panelLive.current = { sessionId: current, graph, fullGraph: fullGraph || graph }
 
 	const failed = outlines !== undefined && outlines.error !== undefined
 	if (graph !== undefined) lastGraph.current = { cwd, graph }

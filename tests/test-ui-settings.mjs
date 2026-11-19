@@ -60,7 +60,7 @@ function fakeStore(snapshot) {
 
 const open = (store) => mount(h(SettingsCard, { store, section: true }))
 // ⚠️ SettingsCard 的 write() 走 Promise.resolve().then(run)，store.set 在下一拍才被调 —— 派完事件要 await tick()
-const ranges = (card) => card.findAll((el) => el.tag === 'input' && el.props.type === 'range')
+const numbers = (card) => card.findAll((el) => el.tag === 'input' && el.props.type === 'number')
 
 // ===== 第 2 步：用例 1 =====
 console.log('用例 1：不可写时说明原因，控件全禁用')
@@ -69,7 +69,7 @@ console.log('用例 1：不可写时说明原因，控件全禁用')
 	const card = open(store)
 	const note = card.find((el) => el.props.role === 'status')
 	check(note !== undefined && note.textContent.includes('暂时不可写') && note.textContent.includes('loading'), `不可写时该有一行说明带状态，实际 ${note && note.textContent}`)
-	check(ranges(card).length > 0 && ranges(card).every((el) => el.props.disabled === true), '不可写时每根滑杆都该禁用')
+	check(numbers(card).length === 8 && numbers(card).every((el) => el.props.disabled === true), '不可写时每个数值框都该禁用')
 	card.unmount()
 }
 
@@ -82,15 +82,12 @@ console.log('用例 2：可写时每一项都在；默认读数是 18 行 / 24px
 	for (const label of ['行高', '显示行数', '节点直径', '列距', '图标字号', '侧栏按对话折叠', '压缩与摘要形状', '特殊形状', '颜色与线型', ...SHAPE_ROWS.map((row) => row.label), ...SPECIAL_SHAPE_ROWS.map((row) => row.label), ...INK_ROWS.map((row) => row.label)]) {
 		check(card.byText(label) !== undefined, `设置卡上该有「${label}」这一项`)
 	}
-	check(card.byText('18 行') !== undefined, '显示行数默认读数该是 18 行')
-	check(card.byText('24px') !== undefined, '行高默认读数该是 24px')
-	// 八根滑杆：行高、显示行数、分支窗口、最多分支、节点直径、列距、图标字号、占位
-	const sliders = ranges(card)
-	check(sliders.length === 8, `该有 8 根滑杆，实际 ${sliders.length}`)
-	check(Number(sliders[0].props.max) === ROW_STEPS.length - 1 && Number(sliders[1].props.max) === ROW_COUNTS.length - 1, '两根范围滑杆的档数该等于档位表长度')
-	check(Number(sliders[1].props.value) === ROW_COUNTS.indexOf(ROWS.fallback), `显示行数滑杆初始该停在默认档 ${ROWS.fallback}`)
-	check(Number(sliders[2].props.value) === BRANCH_STEPS.indexOf(BRANCH.windowFallback) && Number(sliders[3].props.value) === BRANCH_COLUMNS.indexOf(BRANCH.colsFallback), '分支窗口 / 最多分支滑杆初始档不对')
-	check(Number(sliders[4].props.value) === DOT_STEPS.indexOf(DOT.fallback) && Number(sliders[5].props.value) === LANE_STEPS.indexOf(LANE.fallback) && Number(sliders[6].props.value) === ICON_STEPS.indexOf(ICON.fallback), '直径 / 列距 / 图标滑杆初始档不对')
+	// 八个数值框：行高、显示行数、分支窗口、最多分支、节点直径、列距、图标字号、占位
+	const boxes = numbers(card)
+	check(boxes.length === 8, `该有 8 个数值框，实际 ${boxes.length}`)
+	check(boxes[0].props.value === String(ROW.fallback) && boxes[1].props.value === String(ROWS.fallback), '行高 / 显示行数默认值不对')
+	check(boxes[2].props.value === String(BRANCH.windowFallback) && boxes[3].props.value === String(BRANCH.colsFallback), '分支窗口 / 最多分支默认值不对')
+	check(boxes[4].props.value === String(DOT.fallback) && boxes[5].props.value === String(LANE.fallback) && boxes[6].props.value === String(ICON.fallback), '直径 / 列距 / 图标默认值不对')
 	card.unmount()
 }
 
@@ -99,38 +96,44 @@ console.log('用例 3：滑杆 / 开关写的是对的字段和档位值')
 {
 	const store = fakeStore()
 	const card = open(store)
-	const [row, rows, branch, columns, dot, lane, icon, band] = ranges(card)
+	const [row, rows, branch, columns, dot, lane, icon, band] = numbers(card)
 	void band
-	row.value = '2'
-	card.fire(row, 'onChange', { target: row })
+	const commit = async (input, value) => {
+		input.value = String(value)
+		card.fire(input, 'onChange', { target: input })
+		card.fire(input, 'onBlur', { target: input })
+		await tick()
+	}
+	// 用 `>` 按钮走档位；其余直接填值
+	const plus = card.find((el) => el.props['aria-label'] === '增大行高')
+	check(plus !== undefined, '行高该有增大按钮')
+	card.fire(plus, 'onClick')
 	await tick()
-	check(store.writes.some((one) => one[0] === 'set' && one[1] === 'rowHeight' && one[2] === ROW_STEPS[2]), `拖行高到第 2 档该写 rowHeight=${ROW_STEPS[2]}，实际 ${JSON.stringify(store.writes)}`)
-	check(card.byText(`${ROW_STEPS[2]}px`) !== undefined, '读数该立刻回显成新档位（不等 store 回来）')
+	check(store.writes.some((one) => one[0] === 'set' && one[1] === 'rowHeight' && one[2] === ROW_STEPS[5]), `点增大行高该写 rowHeight=${ROW_STEPS[5]}，实际 ${JSON.stringify(store.writes)}`)
 
 	store.writes.length = 0
-	rows.value = '4'
-	card.fire(rows, 'onChange', { target: rows })
-	await tick()
-	check(store.writes.some((one) => one[1] === 'visibleDepth' && one[2] === ROW_COUNTS[4]), `拖显示行数到第 4 档该写 visibleDepth=${ROW_COUNTS[4]}，实际 ${JSON.stringify(store.writes)}`)
+	await commit(rows, 4)
+	check(store.writes.some((one) => one[1] === 'visibleDepth' && one[2] === 4), `填显示行数 4 该写 visibleDepth=4，实际 ${JSON.stringify(store.writes)}`)
 
 	store.writes.length = 0
-	dot.value = '2'
-	card.fire(dot, 'onChange', { target: dot })
-	await tick()
-	check(store.writes.some((one) => one[0] === 'set' && one[1] === 'dotSize' && one[2] === DOT_STEPS[2]), `拖节点直径到第 2 档该写 dotSize=${DOT_STEPS[2]}，实际 ${JSON.stringify(store.writes)}`)
-	check(card.byText(`${DOT_STEPS[2]}px`) !== undefined, '直径读数该立刻回显')
+	await commit(branch, 5)
+	check(store.writes.some((one) => one[1] === 'branchWindow' && one[2] === 5), `填分支窗口 5 该写 branchWindow=5，实际 ${JSON.stringify(store.writes)}`)
 
 	store.writes.length = 0
-	lane.value = '3'
-	card.fire(lane, 'onChange', { target: lane })
-	await tick()
-	check(store.writes.some((one) => one[1] === 'laneWidth' && one[2] === LANE_STEPS[3]), `拖列距到第 3 档该写 laneWidth=${LANE_STEPS[3]}，实际 ${JSON.stringify(store.writes)}`)
+	await commit(columns, 2)
+	check(store.writes.some((one) => one[1] === 'maxBranchColumns' && one[2] === 2), `填最多分支 2 该写 maxBranchColumns=2`)
 
 	store.writes.length = 0
-	icon.value = '4'
-	card.fire(icon, 'onChange', { target: icon })
-	await tick()
-	check(store.writes.some((one) => one[1] === 'iconSize' && one[2] === ICON_STEPS[4]), `拖图标字号到第 4 档该写 iconSize=${ICON_STEPS[4]}，实际 ${JSON.stringify(store.writes)}`)
+	await commit(dot, DOT_STEPS[2])
+	check(store.writes.some((one) => one[0] === 'set' && one[1] === 'dotSize' && one[2] === DOT_STEPS[2]), `填节点直径 ${DOT_STEPS[2]} 该写 dotSize=${DOT_STEPS[2]}，实际 ${JSON.stringify(store.writes)}`)
+
+	store.writes.length = 0
+	await commit(lane, LANE_STEPS[3])
+	check(store.writes.some((one) => one[1] === 'laneWidth' && one[2] === LANE_STEPS[3]), `填列距 ${LANE_STEPS[3]} 该写 laneWidth=${LANE_STEPS[3]}，实际 ${JSON.stringify(store.writes)}`)
+
+	store.writes.length = 0
+	await commit(icon, ICON_STEPS[4])
+	check(store.writes.some((one) => one[1] === 'iconSize' && one[2] === ICON_STEPS[4]), `填图标字号 ${ICON_STEPS[4]} 该写 iconSize=${ICON_STEPS[4]}，实际 ${JSON.stringify(store.writes)}`)
 
 	store.writes.length = 0
 	const toggle = card.find((el) => el.props.role === 'switch')
