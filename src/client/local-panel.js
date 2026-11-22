@@ -105,11 +105,11 @@ function LocalCard(props) {
 		onMouseEnter: () => { setHovered(true); publishPanelHover(card.key) },
 		onMouseLeave: () => { setHovered(false); publishPanelHover(undefined) },
 		title: cardHeaderText(card),
-		style: {
+		style: Object.assign({
 			display: 'block', width: 'calc(100% - 16px)', margin: '0 8px', padding: '6px 8px',
 			border: 0, borderBottom: '1px solid ' + C.line, textAlign: 'left', cursor: 'pointer',
-			background: active ? 'rgba(88,166,255,.07)' : 'transparent', color: C.text, overflow: 'hidden',
-		},
+			background: selected === true ? 'rgba(88,166,255,.10)' : active ? 'rgba(88,166,255,.05)' : 'transparent', color: C.text, overflow: 'hidden',
+		}, selected === true ? { outline: '2px solid #58a6ff', outlineOffset: '-2px' } : {}),
 	}, loading || error
 		? h('div', { style: { color: C.muted, font: '12px/1.45 ' + FONT } }, placeholder)
 		: [

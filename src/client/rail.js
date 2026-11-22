@@ -926,7 +926,7 @@ export function Rail(props) {
 			if (tip !== '') {
 				parts.push(h('span', {
 					key: `paneltip${node.key}`,
-					style: { position: 'absolute', right: `${railWidth - x + 9}px`, top: `${y - 7}px`, padding: '2px 5px', border: '1px solid ' + C.line, borderRadius: '4px', background: C.card, color: C.text, font: '10px/1.3 -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', pointerEvents: 'none', zIndex: 3 },
+					style: { position: 'absolute', right: `${railWidth - x + 9}px`, top: `${y - 7}px`, padding: '2px 5px', border: '1px solid ' + C.line, borderRadius: '4px', background: C.card, color: C.text, font: '10px/1.3 -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', pointerEvents: 'none', zIndex: 5 },
 				}, tip))
 			}
 		}
@@ -1120,7 +1120,7 @@ export function Rail(props) {
 		const popTop = Math.max(8, Math.min(window.innerHeight - 190, anchorTop))
 		const maxHeight = Math.max(120, Math.min(420, window.innerHeight - popTop - 8))
 		return h('div', {
-			style: { position: 'fixed', left: 'auto', right: foldAnchor(right, railWidth, foldList.x, dotSize / 2) + 'px', top: popTop + 'px', width: '236px', maxHeight: maxHeight + 'px', overflowY: 'auto', zIndex: 3, pointerEvents: 'auto', border: '1px solid ' + C.line, borderRadius: '7px', background: C.card, boxShadow: '0 4px 16px rgba(0,0,0,.25)' },
+			style: { position: 'fixed', left: 'auto', right: foldAnchor(right, railWidth, foldList.x, dotSize / 2) + 'px', top: popTop + 'px', width: '236px', maxHeight: maxHeight + 'px', overflowY: 'auto', zIndex: 5, pointerEvents: 'auto', border: '1px solid ' + C.line, borderRadius: '7px', background: C.card, boxShadow: '0 4px 16px rgba(0,0,0,.25)' },
 			onClick: (event) => event.stopPropagation(),
 			// 进入列表 = 停在这个提示上，节点那边的切换表也要撤。
 			onMouseEnter: () => { keepFold(); clearTimeout(restTimer.current) },
@@ -1146,6 +1146,41 @@ export function Rail(props) {
 			style: { position: 'absolute', right: 0, bottom: 0, width: '18px', height: '18px', padding: 0, borderRadius: '50%', border: `1px solid ${C.line}`, background: C.card, color: C.text, font: '11px/16px -apple-system,"Segoe UI",sans-serif', cursor: 'pointer', pointerEvents: 'auto', zIndex: 2 },
 		}, '︾')
 		: null
+	// 分隔线：带子的左缘，一条细线，按住左右拖。松手把宽度写进设置（railBand）。
+	// 平时就画一根淡线（不然找不到 —— 用户 找了半天）；压上去变实，拖的时候变强调色。
+	// ⚠️ zIndex 要压在树内容（1~3）上面：树宽到带子左缘时，树那一层 pointerEvents:auto 会把它整个盖住；
+	//    但要压在详情卡 / 编号 tip（5）下面，否则提示会被这条线切掉。
+	const handleLine = (color, alpha) => `linear-gradient(to right, transparent 3px, ${color} 3px, ${color} 4px, transparent 4px)`
+	const handle = band <= 0 && bandDrag === null ? null : h('div', {
+		key: 'band-handle',
+		title: `会话森林占位 ${Math.round(band)}px，拖动调整`,
+		style: Object.assign({
+			position: 'fixed', top: `${box.top}px`, height: `${box.height}px`, left: `${box.right - band - 3}px`, width: '7px',
+			zIndex: 4, cursor: 'col-resize', pointerEvents: 'auto',
+			background: handleLine(bandDrag !== null ? C.accent : C.line), opacity: bandDrag !== null ? 1 : 0.45,
+			transition: 'opacity .12s ease',
+		}, TAPPABLE),
+		onPointerEnter: (event) => { event.currentTarget.style.opacity = '1' },
+		onPointerLeave: (event) => { if (bandDrag === null) event.currentTarget.style.opacity = '0.45' },
+		onPointerDown: (event) => {
+			event.preventDefault()
+			const right = box.right
+			const width = box.width
+			const move = (ev) => setBandDrag(bandWidth(right - ev.clientX, width))
+			const up = (ev) => {
+				document.removeEventListener('pointermove', move)
+				document.removeEventListener('pointerup', up)
+				const final = Math.round(bandWidth(right - ev.clientX, width))
+				setBandDrag(final)
+				setBandPending(final)
+				if (api.settings && typeof api.settings.set === 'function') {
+					Promise.resolve(api.settings.set('railBand', final)).catch((error) => warn('占位宽度没存进设置', error))
+				}
+			}
+			document.addEventListener('pointermove', move)
+			document.addEventListener('pointerup', up)
+		},
+	})
 	const shell = h(
 		'div',
 		{
@@ -1275,40 +1310,7 @@ export function Rail(props) {
 			}),
 		),
 		back,
+		handle,
 	)
-	// 分隔线：带子的左缘，一条细线，按住左右拖。松手把宽度写进设置（railBand）。
-	// 平时就画一根淡线（不然找不到 —— 用户 找了半天）；压上去变实，拖的时候变强调色。
-	// ⚠️ zIndex 要压在导轨（40）上面：树宽到带子左缘时，导轨那层 pointerEvents:auto 会把它整个盖住。
-	const handleLine = (color, alpha) => `linear-gradient(to right, transparent 3px, ${color} 3px, ${color} 4px, transparent 4px)`
-	const handle = band <= 0 && bandDrag === null ? null : h('div', {
-		key: 'band-handle',
-		title: `会话森林占位 ${Math.round(band)}px，拖动调整`,
-		style: Object.assign({
-			position: 'fixed', top: `${box.top}px`, height: `${box.height}px`, left: `${box.right - band - 3}px`, width: '7px',
-			zIndex: 41, cursor: 'col-resize', pointerEvents: 'auto',
-			background: handleLine(bandDrag !== null ? C.accent : C.line), opacity: bandDrag !== null ? 1 : 0.45,
-			transition: 'opacity .12s ease',
-		}, TAPPABLE),
-		onPointerEnter: (event) => { event.currentTarget.style.opacity = '1' },
-		onPointerLeave: (event) => { if (bandDrag === null) event.currentTarget.style.opacity = '0.45' },
-		onPointerDown: (event) => {
-			event.preventDefault()
-			const right = box.right
-			const width = box.width
-			const move = (ev) => setBandDrag(bandWidth(right - ev.clientX, width))
-			const up = (ev) => {
-				document.removeEventListener('pointermove', move)
-				document.removeEventListener('pointerup', up)
-				const final = Math.round(bandWidth(right - ev.clientX, width))
-				setBandDrag(final)
-				setBandPending(final)
-				if (api.settings && typeof api.settings.set === 'function') {
-					Promise.resolve(api.settings.set('railBand', final)).catch((error) => warn('占位宽度没存进设置', error))
-				}
-			}
-			document.addEventListener('pointermove', move)
-			document.addEventListener('pointerup', up)
-		},
-	})
-	return typeof document === 'undefined' ? null : portal(h('div', { key: 'dsh-session-forest-root' }, shell, handle), document.body)
+	return typeof document === 'undefined' ? null : portal(h('div', { key: 'dsh-session-forest-root' }, shell), document.body)
 }

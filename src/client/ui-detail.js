@@ -887,6 +887,8 @@ export function Detail(props) {
 			[CARD_MARK]: '1',
 			ref: self,
 			style: {
+				// 压在分隔线（4）上面：卡片 / tip 是浮层，不能被那条可拖动的线切掉。
+				zIndex: 5,
 				position: 'absolute', right: `${anchor}px`, top: `${y}px`,
 				transform: `translateY(-50%) translateX(${shown ? 0 : 8}px)`,
 				opacity: shown ? 1 : 0,

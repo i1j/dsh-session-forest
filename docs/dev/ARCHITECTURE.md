@@ -79,8 +79,8 @@ npm test          # 先构建再跑全部测试脚本
 | `sidebar.js` | 往宿主的会话行上贴折叠记号（全插件唯一碰 React fiber 的地方，认不出来就不折） |
 | `settings-model.js` | 设置项总表 + store；折叠标识的文案 / 字号（`branchMarkText` / `summaryFontOf`）也在这里 |
 | `ui-detail.js` | 悬停详情卡（收起／展开两档）、改名框、收藏图标选择器、合并清单 |
-| `panel-bridge.js` | Rail → 右侧栏局部页的当前树快照（只传引用，不读盘） |
-| `local-panel.js` | 局部细节视图：整棵树 + `/detail` 摘要卡 |
+| `panel-bridge.js` | Rail → 右侧栏局部页的当前树快照与节点焦点通道（只传引用 / key，不读盘） |
+| `local-panel.js` | 局部细节视图：按 rail 可见顺序的卡片流；rail 焦点滚动到第四张并展开，选中卡带蓝框 |
 | `ui-settings.js` | 设置卡片 |
 | `rail.js` | 树本体；连线颜色 `lineInk`、省略段 `n` / 分支 N 标识和省略点都从这里画；折叠列表用 `foldAnchor` 贴标记打开，无表头、悬停自动收起，并与节点详情卡共用热座；折回热区在父行被窗口裁掉时改挂到分支头节点上；`markVisited` 统一记录点击足迹 |
 | `pure.js` | 离线测试出口 `__pure` |
@@ -103,6 +103,7 @@ npm test          # 先构建再跑全部测试脚本
 | 改分支折叠 / 关键节点 | `src/client/graph.js` 的 `keyNode` 计算与 `foldBranches` + `tests/test-fold-tree.mjs` |
 | 改显示窗口 / 列预算 / 分支折回 | `src/client/graph.js` 的 `compactPath` / `layoutColumns` / `openBranches`，`rail.js` 的 `collapsedBranches` + `tests/test-fold-tree.mjs` |
 | 改折叠标识的文案 / 字号 / 颜色 | 文案：`settings-model.js` 的 `branchMarkText`、`graph.js` 的 gap label；字号：`summaryFontOf`；颜色 / 几何：`rail.js` 的 `lineInk`、openBranches 折回区和 synthetic 分支；测试：`test-fold-tree.mjs`、`test-marks.mjs` |
+| 改 rail → 侧栏联动 / 选中卡样式 | `rail.js` 的节点 `onMouseEnter` + `panel-bridge.js` 的 `publishPanelFocus`；滚动到第四张、展开和 `#58a6ff` 蓝框在 `local-panel.js`；测试：`test-local-panel.mjs` |
 | 加一个画界面的模块 | 同上建 part；还要登记进 `tools/lint.mjs` 的 `UI_PARTS`（不登记 lint 报错：纯函数文件不许 import react）；组件也挂进 `__pure` 好用 react-lite 测 |
 | 加一个测试文件 | `tests/test-<名字>.mjs`，`tests/run.mjs` 按文件名自动发现，不用登记；以 `report()` 收尾（lint 盯着） |
 

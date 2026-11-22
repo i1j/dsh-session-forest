@@ -107,6 +107,7 @@ console.log('用例 1：收起档只有 ＋ 和 ☆，双击展开才有改树�
 	check(card.find((el) => el.tag === 'input') === undefined, '收起档不该有任何输入框')
 	check(card.el.style.width === `${pure.Z.card}px`, `收起档宽度该是 Z.card=${pure.Z.card}，实际 ${card.el.style.width}`)
 
+	check(String(card.el.style.zIndex) === '5', '详情卡是浮层，要压在可拖动的分隔线（4）上面')
 	card.fire(card.el, 'onDoubleClick')
 	check(card.byTitle(DETACH) !== undefined, '双击展开后该露出 ⇥')
 	const name = card.find((el) => el.tag === 'input' && el.props.placeholder === '第2问')

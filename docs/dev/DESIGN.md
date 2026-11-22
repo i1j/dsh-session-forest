@@ -72,7 +72,7 @@
 | **省略段节点** | 一段不重要轮次折成一个数字节点，数字表示被省略的轮数；超过 9 轮写小写 `n` | 无，UI 派生 |
 | **分支 N 标识** | 一个分叉点下未展开的 N 条分支只在连接线上留一个 N（实际如 3、N）标识 | 无，UI 派生 |
 | **重要分支** | 当前焦点链、未读 / 运行 / 收藏 / 标注等强信号分支；其余只留 N | 无，UI 派生 |
-| **局部细节视图** | 中键或全屏侧栏里"整棵树 + 焦点附近摘要卡"的视图 | 无，UI 派生 |
+| **局部细节视图** | 中键打开、按 rail 可见节点顺序排列的卡片流；卡内是提问 / 回答，不再复制第二棵树 | 无，UI 派生（焦点 key 不落盘） |
 
 ---
 
@@ -592,6 +592,8 @@ activities      ← 裁到岔路那一轮（UI 里助手正文的唯一来源）
 - 宽度是设置 `railBand`（默认 240px，0 = 不垫）；树左边那条分隔线（`Rail` 里的 `handle`）
   按住能拖，拖的时候用本地值跟手，松手才写设置。实际宽度经 `bandWidth` 夹：不超过聊天区一半、
   不超过 `BAND.max`。
+- 层级固定为：树内节点 / 连线（1~3）< 分隔线（4）< 详情卡 / 编号 tip（5）。分隔线必须在树上面
+  才拖得动；卡片必须在分隔线上面，否则提示会被那条线切掉。
 - 带子垫出来之后 `railRoom` 自然变大（它量的是正文右缘到容器右缘），列距就不压了 ——
   树的落位、省略、字框借空位（下一节）一行都不用改。
 - ⚠️ 宿主自己也有一对拖正文宽度的把手（`widthHandle`，改 `--dsh-chat-user-width`），和这条带子
@@ -1519,10 +1521,10 @@ conversation.beforeSubmit(sessionId, (submission) => { ... })
 
 #### 与局部细节视图的关系
 
-- 中键 / 侧栏选中的节点也设置 `focusPoint`；
-- 侧栏摘要卡的"在此继续"走同一条发送流程；
-- 侧栏焦点和导轨焦点是同一个 store，不各存一份；
-- 发送后侧栏可以把焦点移到新分支的第一轮，或关闭并回到导轨。
+- 左键 / 中键打开侧栏时，跳转目标仍由 `focusPoint` 决定；
+- rail 悬停产生的卡片选中是独立的 `panelFocus` UI 状态，不写 `focusPoint`，也不改发送目标；
+- 点击侧栏卡片走同一条 `jump`；hover 只做导航，不改变聊天位置；
+- 切会话时侧栏按宿主 tab 生命周期处理，不把上一条会话的卡片挂到新会话上。
 
 #### 验收
 
@@ -1656,110 +1658,74 @@ antd 的 rc-input、Slate、CodeMirror 的 React 封装用的都是同一套）�
 > `compositionstart/end` 自己兜一层（Safari 和几个国产输入法不给那个标志）。
 > test-highlight 用例 22 钉着这条。
 
-### 局部细节视图：中键 / 全屏侧边栏（已定，未实现）
+### 局部细节视图：中键 / 全屏侧边栏（v1 已落地）
 
-> 状态：本节是下一版的设计口径。当前只有悬停详情卡，没有中键和全屏局部视图。
-> 全屏侧栏依赖宿主 0.2 的 `ctx.sidebarRight`；0.1.5 走插件自己的浮层回退。
+> 状态：v1 已实现。右侧栏是**按 rail 可见节点顺序排列的卡片流**，不再重复画第二棵树；
+> 导轨仍是索引，局部视图负责看细节。0.2 宿主走 `ctx.sidebarRight`，0.1.5 退回
+> `shell.overlay` 里的 `LocalPanel`。
 
 #### 入口与焦点
 
 - 在树上**中键单击**节点：打开局部细节视图，焦点落在该节点；**不跳转聊天**。
-- 左键单击节点：仍然 `jump`，跳完后局部视图（如果开着）把焦点同步到新节点。
-- 中键要同时处理 `mousedown` 和 `auxclick`：前者 `preventDefault` 阻止浏览器自动滚动，
-  后者 `button === 1` 才触发；滚轮和右键行为不动。
-- 触摸设备没有中键：详情卡展开档加一个"局部"入口，长按节点也走同一条路。
+- 左键单击节点：仍然 `jump`；局部视图如果开着，焦点同步到该节点。
+- 触摸设备没有中键：详情卡展开档的「局部」入口走同一条路。
+- 鼠标移到 rail 的真实节点上：不点击、不跳聊天，直接发布 `focusKey`，侧栏自动滚动并展开对应卡片。
 - 中键命中测试复用 `nodeAt(seats, x, y, hitW, rowH)`，和悬停是同一套坐标。
 
-#### 全屏布局
+#### 侧栏布局
 
-侧栏展开到全屏后，不是把导轨那张折叠图放大，而是切到"整棵树 + 摘要"的阅读布局：
+- 只渲染 rail 当前窗口里的可见节点，顺序与 rail 从上到下一致；不另开「对话列表」栏，
+  也不在当前 v1 里复制整棵树。
+- 每张卡开头是节点标记（形状 / 颜色 / `#轮次` / `L2` / `T2` 等），下面是提问与回答；
+  点击卡片 `jump` 到该轮。
+- 卡片默认紧凑：提问最多两行、回答一行；鼠标移到卡片上才展开全文；顶部「展开全部」可一次性展开。
+- 不按 `window.innerWidth` 猜全屏。停靠 / 全屏由宿主右侧栏控制，卡流始终是单列。
 
-| 面板宽度 | 布局 |
-|---|---|
-| 宽屏 | **左部**整棵树，**右部**焦点附近的摘要卡列表 |
-| 窄屏 | **上部**整棵树，**下部**摘要卡列表 |
+#### rail → 侧栏焦点联动（v1.1）
 
-判据用**面板实际宽度**，不是 `window.innerWidth`；分界值做成常量，不写死在渲染里。
-两侧各自滚动，树和摘要共享同一个焦点。
+这条链路只搬一个 key，不搬几何，也不触发网络请求：
 
-#### 树窗格
+1. `rail.js` 的节点 `onMouseEnter`（以及已有的 hover intent）调用
+   `publishPanelFocus(node.key)`；只有带 `node.entry` 的真实节点才发布。
+2. `panel-bridge.js` 保存 `focusKey` 并 fan-out；`publishPanelState` 的树快照和它分开，
+   避免每次重画树都把焦点重置回 `params.key`。
+3. `SidebarLocalView` 订阅 `subscribePanelFocus`，把 `focusKey` 传给 `LocalPanel`。
+4. `LocalPanel` 找到 `[data-local-card="<key>"]`：
+   - 目标前面至少三张卡时，把「目标前第三张」的顶部滚到容器顶部，目标自然成为**第四张**；
+   - 目标本来就在前三张时只能滚到顶部，不硬造空白；
+   - 选中卡展开；`2px solid #58a6ff` 外框（`outline-offset:-2px`）加 10% 蓝色底，
+     不改变布局、不使用阴影；
+   - 鼠标移开 rail 后**不清焦点**，方便移过去点击；指向下一个节点时替换。
+5. 卡片仍可单独悬停展开；选中卡与悬停卡可以同时存在，选中状态只影响该卡。
 
-- 显示**整个会话树**，不复用导轨的折叠集合；导轨收起的支线在这里要能看到。
-- 当前焦点节点用点亮 / 当前路径色标出，并在打开时滚到可见位置。
-- 树仍然只做索引：点节点更新焦点，不直接跳聊天；双击或摘要卡点击才 `jump`。
-- 话题分割成熟后，这里从"一棵会话树"扩展为**会话森林**：按 `ca-topics.js` 的话题边界
-  分成多棵树，当前话题树点亮，其他树收成标题 / 缩略。第一期仍是一棵树，接口先按森林留。
-- 全屏树不参与横向折叠；节点太多时用滚动 / 缩放，不静默隐藏。
+这条链路没有轮询、没有新的 host 路由、没有在 hover 时请求 `/detail`；开销是一次
+`mouseenter` 发布加一次侧栏滚动。
 
-#### 摘要窗格
+#### 摘要数据
 
-每张卡片对应焦点附近的一轮，建议默认 ±5 轮，带纵向滚动：
-
-- 用户输入：首段文本，允许比导轨的 64 字预览长；
-- agent 回答摘要：由 CA-slim 及其后续功能提供；
-- 状态：当前 / 未读 / 运行中 / 折叠 / 压缩 / 撤回 / 收藏；
-- 工具调用次数或工具名摘要（有就显示，没有不占位）；
-- 点击卡片：`jump` 到该轮；树窗格同步点亮。
-
-摘要来源优先用**会话日志里已有的 CA-slim L2 摘要**，不在浏览器半解析 CA 内部文件：
-
-- CA-slim 的 L2 轮摘要已经以 `user/message` 的 surface replace 落盘，
-  `outline.js` 的 `compressionKindOf` / `foldedTurnRangeOf` 能识别 `[轮摘要 turn a–b]`；
-- L2 的 `[轮摘要 turn a–b]` 是**批次处理容器**，里面通常还有逐轮的
-  `[轮摘要 turn N]` 段；卡片按逐轮段取文本，取不到再退回整段批次文本；
-- 新增按需路由（暂名 `/detail?session=<id>&turn=<n>&radius=<n>`）复用大纲缓存，
-  返回有长度上限的 `{prompt, reply, badges, tools}`；
-- 卡片先显示摘要全文；过长时字号从默认 13px 逐步缩到下限 11px，仍放不下就固定最大高度
-  并出滚动条，**不做静默截断**；
-- 后续 L3 是给话题块用的更简洁摘要，等它落地后作为卡片可选层级，不阻塞当前 L2 全文显示；
-- 没有 L2 摘要的轮次先用 `/outlines` 的 `prompt` 兜底，并明确显示"摘要未生成"；
-- 不复用 `/outlines` 全量下发摘要：那是每次轮询的负载，也会把正文带到所有目录的树请求里；
-- 如果以后要读 CA-slim 的 `turn_stream` 等内部 sidecar，必须由 host 半读，并核对它是否也用
-  原子 `rename` 写盘——是的话沿用"会话在跑就一个字节都不许读旁车"的闸；
-- 路由仍然走 `connection.requestRejection` 的鉴权围栏，失败 fail-closed；
-- 缓存按会话 `revision` + 焦点轮次，焦点移动时只补缺失的卡片。
-
-Claude 这类外部引擎会话，dsh 日志里的 `assistant/message` 正文是空的：卡片显示提问、
-状态和"正文由外部引擎托管"，不要伪造摘要。
-
-#### 侧栏接入
-
-0.2 宿主已经有完整的右侧栏：
-
-- 注册页类型：`ctx.sidebarRightTabs`；
-- 打开：`ctx.sidebarRight.openTab(kind, { params: { sessionId, turn, radius } })`；
-- 页内容注册到 `sidebar.right.pane.tab`，按类型 id 分发；
-- 全屏状态从面板的 `expanded / fullscreen` 读，不自己判断窗口。
-
-实现状态（v1）：
-
-- `apply.js` 用 `ctx.inject(['sidebarRight','sidebarRightTabs'])` 可选补接，注册
-  `dsh-session-forest-local` 页类型和 `sidebar.right.pane.tab` 正文；
-- 有服务：中键通过 `sidebarRight.openTab(kind, { params: { session, turn, key } })` 打开右侧栏页；
-- Rail 把当前树发布到 `panel-bridge.js`，右侧栏页按 `params.key` 找焦点，不重复建图；
-- 没有服务（0.1.5）或打开失败：退回 `shell.overlay` 里的 `LocalPanel` 浮层；
-- 服务晚到：`ctx.inject` 回调再登记，不在渲染里空等。
-- 全屏 / 停靠形态由宿主右侧栏自己的控件管，插件不自己判断窗口。
+- 局部卡数据来自按需路由 `/detail`；它复用大纲缓存，只取焦点前后几轮，不把正文塞进
+  每次轮询的 `/outlines`。
+- 摘要优先用会话日志里的 CA-slim L2 surface replace；`[轮摘要 turn a–b]` 是批次容器，
+  里面有逐轮 `[轮摘要 turn N]` 段时按逐轮取，取不到再退回整段。
+- 没有摘要的轮次显示提问预览和「摘要未生成」；不伪造回答。
+- Claude 这类外部引擎的 `assistant/message` 正文为空：显示提问、状态和「正文由外部引擎托管」。
+- 路由走 `connection.requestRejection` 的鉴权围栏，失败 fail-closed；会话在跑时仍不许读旁车。
 
 #### 同步与状态
 
-- 面板焦点是独立状态，不因为聊天滚动自动改变；
-- 点树节点只更新焦点和摘要，不跳聊天；
-- 点摘要卡、双击树节点、原有左键单击才跳聊天；
-- 切会话时关闭或重置面板，不把上一条会话的摘要挂在新会话上；
-- 面板打开 / 关闭不写 `shape.json`，也不改变导轨的折叠结果；
-- 树窗格和摘要窗格都不允许出现"点了没反应"的按钮：没有摘要就不画摘要动作，
-  需要加载就显示加载态。
+- 面板焦点是独立 UI 状态，不因为聊天滚动自动改变，也不写 `shape.json` / localStorage。
+- 点 rail 节点仍按左键 / 中键原有语义执行；hover 只做侧栏导航，不改 `activeTurn`。
+- 切会话时侧栏按宿主 tab 生命周期处理；不把上一条会话的卡片挂到新会话上。
+- 树窗格 / 摘要窗格都不允许出现「点了没反应」的按钮：没有摘要就不画动作，需要加载就显示加载态。
 
 #### 施工入口
 
 - 触发与命中：`src/client/rail.js`、`src/client/geometry.js`（`nodeAt`）；
-- 面板：新建 `src/client/local-panel.js`，登记 `build.mjs` 的 `PARTS` 和
-  `tools/lint.mjs` 的 `UI_PARTS`；
+- 焦点桥：`src/client/panel-bridge.js` 的 `publishPanelFocus` / `panelFocus` / `subscribePanelFocus`；
+- 侧栏卡片与滚动：`src/client/local-panel.js` 的 `SidebarLocalView` / `LocalPanel`；
 - 侧栏注入：`src/client/apply.js`、`package.json` 的 `dsh.client.inject`；
-- 摘要数据：`src/host/collect.js` / 新建 `src/host/detail.js` + `index.js` 路由；
-- 主题 / 形状：复用现有 `themeFrom` / `compressionStateOf`，不另造一套；
-- 测试：中键不改 `activeTurn`、宽窄布局切换、摘要缺失回退、侧栏不可用回退。
+- 摘要数据：`src/host/collect.js` / `src/host/detail.js` + `index.js` 路由；
+- 测试：`tests/test-local-panel.mjs` 的选卡 / 展开 / 蓝框，`tests/test-detail.mjs` 的摘要回退。
 
 ### 收藏：黄色五角星
 
@@ -2524,7 +2490,7 @@ node tests/test-elide.mjs        # 旧 elide 的距离、行号压实、缩放�
 node tests/test-window.mjs       # 固定行高、屏幕容量、焦点窗口、固定窗口索引滚动（indexView）
 node tests/test-fold-tree.mjs    # 折叠树：N 分支标识、省略段数字 / 小写 n、keyNode / 主干、焦点链压缩、显式 focusMode
 node tests/test-detail.mjs       # /detail 的焦点前后几轮、L2 摘要 / 回答预览
-node tests/test-local-panel.mjs  # 局部细节视图：整树 + 摘要卡、窄屏上下、点树只改焦点
+node tests/test-local-panel.mjs  # 局部细节视图：rail 选卡 / 滚到第四张 / 展开 / 蓝框、点卡跳转
 node tests/test-layout.mjs       # 列距、贴右缘、横线去重、被浮层盖住时收起
 node tests/test-pointer.mjs      # 触摸设备：点按代替悬停、输入法、焦点守卫
 node tests/test-card.mjs         # 详情卡：两档、改名锁、输入法、收藏、合并清单、删除的两下确认（组件级）
@@ -2571,8 +2537,8 @@ node tests/test-ca-fold.mjs      # CA-slim L2/L1、原生压缩、形状 / 线�
   上下文、带子收缩到实际树宽。
 - **P1b 折叠树（已完成第一版）**：分支关联度、省略段节点、分支横线 + 数字标识；标识点击先开轻量列表。
 - **P2 局部细节视图（v1 完成）**：中键打开右侧栏页（无 sidebarRight 时退回浮层）、
-  `/detail` 按需读逐轮 L2 摘要与回答预览、整树 + 摘要卡、宽屏左右 / 窄屏上下。
-  会话森林仍留给 P3。
+  `/detail` 按需读逐轮 L2 摘要与回答预览、按 rail 可见顺序的单列卡片流；
+  rail 悬停把对应卡滚到第四张并展开，选中卡带蓝框。会话森林仍留给 P3。
 - **搁置：发送即分叉**：焦点节点上普通发送直接 fork + 发送。当前不排期；等宿主提供
   beforeSubmit / forkAndPrompt 钩子后再评估，插件侧拦截不再作为默认方案。
 - **P3 会话森林**：CA-slim 话题分割成熟后，局部视图从一棵树扩成多棵话题树；当前话题点亮。
