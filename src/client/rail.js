@@ -880,31 +880,22 @@ export function Rail(props) {
 			onMouseDown: (event) => { if (event.button === 1) event.preventDefault() },
 			onAuxClick: (event) => { if (event.button === 1) { event.preventDefault(); event.stopPropagation(); openLocal(node) } },
 		}))
-		// 分支标识：分支节点同一行，右侧“○—数字”。圆代表被折的分支节点，横线和数字同色。
+		// 分支标识：贴着分叉节点右侧画横线 + 粗体数字，不额外画圆——圆就是节点本身。
 		const hiddenBranches = node.branchRoots || []
 		if (hiddenBranches.length > 0) {
-			const branchRoot = hiddenBranches[0]
-			const branchRow = rowOfNode(branchRoot)
-			const branchY = Number.isFinite(branchRow) ? yOf(branchRow) : y
-			const branchX = xOf(branchRoot.column)
 			const branchInk = lineInk(node.active === true)
 			const branchLine = Math.max(1, Math.round(markerPx * 1.25))
-			const radius = Math.max(3, Math.round(dotSize * 0.55))
 			const text = branchMarkText(hiddenBranches.length)
 			const textW = Math.max(7, Math.round(markerPx * (text === 'N' ? 0.9 : 0.62)))
 			const lineW = Math.max(6, Math.round(markerPx * 0.8))
-			const lineStart = branchX + radius + 2
-			parts.push(h('span', {
-				key: 'brdot' + node.key,
-				style: { position: 'absolute', left: (branchX - radius) + 'px', top: (branchY - radius) + 'px', width: (radius * 2) + 'px', height: (radius * 2) + 'px', boxSizing: 'border-box', border: '1px solid ' + branchInk, borderRadius: '50%', pointerEvents: 'none', zIndex: 1 },
-			}))
+			const lineStart = x + dotSize / 2 + 2
 			parts.push(h('span', {
 				key: 'brline' + node.key,
-				style: { position: 'absolute', left: lineStart + 'px', top: (branchY - 0.5) + 'px', width: lineW + 'px', height: '1px', background: branchInk, pointerEvents: 'none', zIndex: 1 },
+				style: { position: 'absolute', left: lineStart + 'px', top: (y - 0.5) + 'px', width: lineW + 'px', height: '1px', background: branchInk, pointerEvents: 'none', zIndex: 1 },
 			}))
 			parts.push(h('span', {
 				key: 'br' + node.key,
-				style: { position: 'absolute', left: (lineStart + lineW + 3) + 'px', top: (branchY - branchLine / 2) + 'px', color: branchInk, font: '700 ' + markerPx + 'px/' + branchLine + 'px -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
+				style: { position: 'absolute', left: (lineStart + lineW + 3) + 'px', top: (y - branchLine / 2) + 'px', color: branchInk, font: '700 ' + markerPx + 'px/' + branchLine + 'px -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
 				TAPPABLE,
 				title: '还有 ' + hiddenBranches.length + ' 条分支，点开',
 				onClick: (event) => {
