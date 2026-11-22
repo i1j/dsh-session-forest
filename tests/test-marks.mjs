@@ -13,7 +13,7 @@
 import { check, h, loadClient, mount, report, tick } from './test-kit.mjs'
 
 const { __pure: pure } = await loadClient()
-const { SHAPE_ROWS, SPECIAL_SHAPE_ROWS, shapeLayersOf, themeFrom, isCharValue, isImageValue, nextRecentChars, readRecentChars, RECENT_CHARS_MAX, topicBoundaryOn } = pure
+const { SHAPE_ROWS, SPECIAL_SHAPE_ROWS, shapeLayersOf, themeFrom, isCharValue, isImageValue, nextRecentChars, readRecentChars, RECENT_CHARS_MAX, branchMarkText, summaryFontOf, topicBoundaryOn } = pure
 const row = SHAPE_ROWS[0]
 const id = 'a'.repeat(32)
 const image = `img:${id}`
@@ -78,7 +78,18 @@ console.log('用例 3：合法值与最近 15 个')
 	console.log('  Unicode 非空、图片只认内容哈希、15 个上限')
 }
 
-console.log('用例 4：话题边界开关默认开，关掉是显式 false')
+console.log('用例 4：单字符图标钉在列心，多字标签才借位')
+{
+	const icon = pure.shapeSpec('char:◆')
+	const label = pure.shapeSpec('char:甲乙')
+	check(icon.icon === true && label.icon !== true, '前提：◆ 是图标，甲乙 是标签')
+	check(pure.glyphShift(icon, 20, 2, 30) === 0, '旁支把地盘挤成左 2 / 右 30 时，图标也不许挪，实际 ' + pure.glyphShift(icon, 20, 2, 30))
+	check(pure.glyphShift(label, 20, 2, 30) === pure.boxShift(20, 2, 30), '多字标签仍按 boxShift 借位')
+	check(pure.glyphShift(undefined, 20, 2, 30) === pure.boxShift(20, 2, 30), '没有形状时保持旧行为')
+	console.log('  图标按列心；标签按行内空位')
+}
+
+console.log('用例 5：话题边界开关默认开，关掉是显式 false')
 {
 	check(topicBoundaryOn({}) === true && topicBoundaryOn({ showTopicBoundary: true }) === true, '默认该显示话题边界')
 	check(topicBoundaryOn({ showTopicBoundary: false }) === false, '显式 false 该关掉话题边界')
@@ -86,7 +97,7 @@ console.log('用例 4：话题边界开关默认开，关掉是显式 false')
 	console.log('  默认显示；关闭只影响折痕和断边')
 }
 
-console.log('用例 5：设置卡把三个入口和话题开关分开写')
+console.log('用例 6：设置卡把三个入口和话题开关分开写')
 {
 	const values = {}
 	for (const spec of pure.FIELDS) values[spec.field] = spec.fallback
@@ -135,6 +146,15 @@ console.log('用例 5：设置卡把三个入口和话题开关分开写')
 	await tick()
 	check(writes.some((one) => one[1] === 'plainImage' && one[2] === ''), `移除图片该只清 plainImage，实际 ${JSON.stringify(writes)}`)
 	card.unmount()
+}
+
+console.log('用例 7：省略段 / 分支标识的字号跟随图标字号')
+{
+	check(summaryFontOf({ iconSize: 8 }) === 8, `图标字号 8 时标识该是 8px，实际 ${summaryFontOf({ iconSize: 8 })}`)
+	check(summaryFontOf({}) === 13, `未设置时标识该是默认 13px，实际 ${summaryFontOf({})}`)
+	check(summaryFontOf({ iconSize: 32 }) === 20, `超过标识地盘上限时该压到 20px，实际 ${summaryFontOf({ iconSize: 32 })}`)
+	check(summaryFontOf({ iconSize: 0 }) === 8, `非法小值该落到 8px，实际 ${summaryFontOf({ iconSize: 0 })}`)
+	check(branchMarkText(9) === '-9' && branchMarkText(10) === '-N', `分支 9 条写 -9、10 条写大写 -N，实际 ${branchMarkText(9)} / ${branchMarkText(10)}`)
 }
 
 report()

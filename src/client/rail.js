@@ -11,13 +11,13 @@ import { installDiagnostics } from './diagnose.js'
 import { anchorNode, fisheye } from './elide.js'
 import { rowCapacity, windowView } from './window.js'
 import { GLYPH_RADIUS, compressionShapeOf, dotInside, dotSizeOf, dotStyle, drawnWidth, fade, favShape, glyphSpanFor, inkFor, lineOf, shapeHeight, specialShapeOf, starSkin } from './shapes.js'
-import { bandWidth, boxShift, cardAnchor, edgeOrder, fitBand, hoverNext, nodeAt, railLayout, railRight, railRoom, reachFor, rowSlots, segments, shrinkToLane, trimRuns } from './geometry.js'
+import { bandWidth, cardAnchor, edgeOrder, fitBand, glyphShift, hoverNext, nodeAt, railLayout, railRight, railRoom, reachFor, rowSlots, segments, shrinkToLane, trimRuns } from './geometry.js'
 import { indexView } from './window.js'
 import { RAIL_MARK, STAR_ANIM_MS, hideNativeRail, installStarAnimation, nextReadBoundary, readAnimation, readPhase, starAnimation, unpinActiveTurn, useActiveTurn, useChatBox, useObservable, useOutlines } from './hooks.js'
 import { useColorScheme } from './theme.js'
 import { foldReport, useSidebarFold } from './sidebar.js'
 import { TAPPABLE, overRail, tapNext, useHover } from './pointer.js'
-import { dotPxOf, iconSizeOf, laneWidthOf, rowHeightOf, themeFrom, topicBoundaryOn, visibleRows } from './settings-model.js'
+import { branchMarkText, dotPxOf, iconSizeOf, laneWidthOf, rowHeightOf, summaryFontOf, themeFrom, topicBoundaryOn, visibleRows } from './settings-model.js'
 import { CARD_MARK, Detail } from './ui-detail.js'
 import { LocalPanel } from './local-panel.js'
 import { publishPanelState } from './panel-bridge.js'
@@ -40,6 +40,8 @@ export function Rail(props) {
 	const tuned = settings.values || {}
 	// 话题边界是纯展示层：关掉后折痕不画，断边也恢复，树读起来是一条连续链。
 	const showTopics = topicBoundaryOn(tuned)
+	// 省略段 / 分支标识的字号跟节点设置里的「图标字号」走，不再写死 10/11/12px。
+	const markerPx = summaryFontOf(tuned)
 	// 纵向：固定行高 + 窗口行数。兜底都在 settings-model 里，别在渲染里各写一套。
 	const rowHeight = rowHeightOf(tuned)
 	const wheelStep = Math.max(1, Math.min(20, Number.isFinite(tuned.wheelStep) ? tuned.wheelStep : 3))
@@ -528,6 +530,9 @@ export function Rail(props) {
 	const hitW = Math.max(z.hit, lane)
 
 	const parts = []
+	// 连线颜色只有一个来源：当前路径上的边偏蓝，其余走基础线色。
+	// 省略段 / 分支标识也读它，免得标识和它坐着的那条线两个颜色。
+	const lineInk = (active) => (active === true ? fade(theme.currentColor, 0.6) : C.line)
 
 	// 话题边界：一道折痕式分隔，默认不带文字。它不是节点 —— 不参与点击、fork、收藏。
 	// 话题编号只在悬浮卡里读；导轨上保持干净。
@@ -658,8 +663,10 @@ export function Rail(props) {
 		const slot = slotOf.get(node)
 		if (slot === undefined) return undefined
 		const size = sizeOf(node)
-		const width = drawnWidth(shapeAt(node, spanFor(node, size)), size) * fitOf(node, size)
-		return { width, shift: boxShift(width, slot.left, slot.right) }
+		const shape = shapeAt(node, spanFor(node, size))
+		const width = drawnWidth(shape, size) * fitOf(node, size)
+		// 单字符图标是点，钉在列心；只有多字标签才按行内空位借位（见 glyphShift）。
+		return { width, shift: glyphShift(shape, width, slot.left, slot.right) }
 	}
 	const reachOf = (node) => {
 		const eye = eyeOf(node)
@@ -673,18 +680,20 @@ export function Rail(props) {
 		if (!view.shown.has(node) || !view.shown.has(node.parent)) return
 		// 话题切开的两个节点之间不画连线。横向折痕仍标出切口，但树不再把两段接回去。
 		if (showTopics && breaksTopic(node)) return
-		// 省略段不画实线：两截线之间用三个竖点表示"这里跳过了 N 轮"。
-		if (node.synthetic === 'gap') {
+		// 省略段两侧都不画实线：用三个竖点表示"这里跳过了 N 轮"。
+		// 上侧是 父节点 → 数字，下侧是 数字 → 子节点；两侧都画，才是 …n… 的形状。
+		if (node.synthetic === 'gap' || (node.parent !== undefined && node.parent.synthetic === 'gap')) {
 			const x = xOf(node.column)
 			const yFrom = yOf(rowOfNode(node.parent))
 			const yTo = yOf(rowOfNode(node))
+			const dotInk = lineInk(node.active === true || node.parent.active === true || (node.children || []).some((child) => child.active === true))
 			for (let i = 1; i <= 3; i += 1) {
 				const top = yFrom + (yTo - yFrom) * i / 4 - 0.75
-				parts.push(h('span', { key: `gapdot${node.key}${i}`, style: { position: 'absolute', left: `${x - 1}px`, top: `${top}px`, width: '1.5px', height: '1.5px', borderRadius: '50%', background: C.muted, opacity: 0.65, pointerEvents: 'none' } }))
+				parts.push(h('span', { key: `gapdot${node.key}${i}`, style: { position: 'absolute', left: `${x - 1}px`, top: `${top}px`, width: '1.5px', height: '1.5px', borderRadius: '50%', background: dotInk, opacity: 0.65, pointerEvents: 'none' } }))
 			}
 			return
 		}
-		const color = node.active ? fade(theme.currentColor, 0.6) : C.line
+		const color = lineInk(node.active)
 		// 线按**淡的那一头**走：亮点连着淡点时，线跟着亮会显得那个淡点还没退场
 		const alpha = Math.min(eyeOf(node).alpha, eyeOf(node.parent).alpha)
 		const xFrom = xOf(node.parent.column)
@@ -709,13 +718,22 @@ export function Rail(props) {
 		if (node.synthetic !== undefined) {
 			const open = () => setFoldList({ node, x, y })
 			const gap = node.synthetic === 'gap'
+			// 标识坐在哪条线上，就用哪条线的颜色：父节点在路径上，或它下面还有路径上的孩子。
+			const syntheticInk = gap
+				? lineInk((node.parent !== undefined && node.parent.active === true) || (node.children || []).some((child) => child.active === true))
+				: lineInk(node.active)
+			const label = node.synthetic === 'branches' && Number(node.count) > 9 ? 'N' : node.label
+			const markLine = Math.max(1, Math.round(markerPx * 1.25))
+			const markTop = y - markLine / 2
 			parts.push(h('span', {
 				key: `sum${node.key}`,
-				style: { position: 'absolute', left: `${x - (gap ? 10 : 13)}px`, top: `${y - 7}px`, width: gap ? '20px' : undefined, minWidth: gap ? '0' : '26px', height: '14px', boxSizing: 'border-box', padding: gap ? '0' : '0 2px', borderRadius: gap ? '0' : '4px', border: gap ? '0' : `1px solid ${C.line}`, background: gap ? 'transparent' : C.card, color: C.muted, font: gap ? '11px/14px -apple-system,"Segoe UI","PingFang SC",sans-serif' : '10px/12px -apple-system,"Segoe UI","PingFang SC",sans-serif', textAlign: 'center', cursor: 'pointer', pointerEvents: 'auto' },
+				style: gap
+					? { position: 'absolute', left: `${x}px`, top: `${markTop}px`, transform: 'translateX(-50%)', minWidth: '10px', height: `${markLine}px`, boxSizing: 'border-box', padding: '0 1px', color: syntheticInk, font: `${markerPx}px/${markLine}px -apple-system,"Segoe UI","PingFang SC",sans-serif`, textAlign: 'center', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto' }
+					: { position: 'absolute', left: `${x - 13}px`, top: `${markTop}px`, minWidth: '26px', height: `${markLine}px`, boxSizing: 'border-box', padding: '0 2px', borderRadius: '4px', border: `1px solid ${syntheticInk}`, background: C.card, color: syntheticInk, font: `${markerPx}px/${markLine}px -apple-system,"Segoe UI","PingFang SC",sans-serif`, textAlign: 'center', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto' },
 				TAPPABLE,
 				onClick: open,
 				title: node.synthetic === 'branches' ? `还有 ${node.count} 条分支，点开列表` : `省略了 ${node.count} 轮，点开列表`,
-			}, node.label))
+			}, label))
 			parts.push(h('span', {
 				key: `hit${node.key}`,
 				style: { position: 'absolute', left: `${x - hitW / 2}px`, top: `${y - rowH / 2}px`, width: `${hitW}px`, height: `${rowH}px`, cursor: 'pointer' },
@@ -770,9 +788,11 @@ export function Rail(props) {
 		const compression = compressionStateOf(node)
 		const iconState = star === undefined ? compression : 'favorite'
 		const drawnShape = star === undefined ? shapeAt(node, spanFor(node, size)) : star.shape
-		// 字框在自己那块地盘里可能不居中（贴着导轨右缘、或者邻居那边挤）：挪多少交给 glyphBoxStyle
+		// 字框在自己那块地盘里可能不居中（贴着导轨右缘、或者邻居那边挤）：挪多少交给 glyphBoxStyle。
+		// 单字符图标例外：它是点，必须钉在列心，旁支行的地盘再窄也不借位。
 		const placed = boxOf(node)
-		const shape = placed === undefined || placed.shift === 0 ? drawnShape : Object.assign({}, drawnShape, { shift: placed.shift })
+		const shift = placed !== undefined && !(drawnShape.glyph !== undefined && drawnShape.icon === true) ? placed.shift : 0
+		const shape = shift === 0 ? drawnShape : Object.assign({}, drawnShape, { shift })
 		const skin = star === undefined ? inkFor(state, isFocused, theme) : star
 		const line = lineOf(state, theme)
 		const isHotspot = hotspot !== null && hotspot === node.key
@@ -807,16 +827,23 @@ export function Rail(props) {
 		// 分支标识放在父子节点之间的连接线上：用与线段同色的 `-`，右侧接分叉数。
 		const hiddenBranches = node.branchRoots || []
 		if (hiddenBranches.length > 0) {
+			// 标识和它下面那条竖线同色。父节点在路径上但下面接的是灰分支时，不能还用蓝。
+			const branchChild = (node.children || []).find((child) => view.shown.has(child) && child.column === node.column)
+			const branchInk = lineInk(branchChild === undefined ? node.active : branchChild.active === true)
+			const branchLine = Math.max(1, Math.round(markerPx * 1.25))
+			const branchTop = y + rowH / 2 - branchLine / 2
+			// 分支数量用大写 N；省略轮次用小写 n（见 graph.js 的 gap label）。
+			const branchText = branchMarkText(hiddenBranches.length)
 			parts.push(h('span', {
 				key: `br${node.key}`,
-				style: { position: 'absolute', left: `${x}px`, top: `${y + rowH / 2 - 7}px`, color: node.active ? fade(theme.currentColor, 0.6) : C.line, font: '12px/14px -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
+				style: { position: 'absolute', left: `${x}px`, top: `${branchTop}px`, color: branchInk, font: `${markerPx}px/${branchLine}px -apple-system,"Segoe UI","PingFang SC",sans-serif`, whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
 				TAPPABLE,
 				title: `还有 ${hiddenBranches.length} 条分支，点开`,
 				onClick: (event) => {
 					event.stopPropagation()
 					setExpandedBranches((now) => { const expand = new Set(now); for (const one of hiddenBranches) expand.add(one.key); return expand })
 				},
-			}, '-' + hiddenBranches.length))
+			}, branchText))
 		}
 		// 导航关键节点：淡绿实心方 = 最后一次提问；细蓝框 = 本次足迹；粗蓝框 = 最后点开。
 		// 三类都用绕节点一圈的方块表达，不再在节点旁边加 A / 圆圈。

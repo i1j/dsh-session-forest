@@ -158,6 +158,30 @@ export const isImageValue = (value) => typeof value === 'string' && (value === '
 export const topicBoundaryOn = (values) => (values || {}).showTopicBoundary !== false
 
 /**
+ * 省略段 / 分支标识的字号。它们不是真实轮次，没有状态覆盖，跟全局图标字号走。
+ *
+ * 以前写死 10/11/12px —— 用户把图标字号调到 8 之后，数字仍比节点大一截。
+ * 20px 是上限：合成标识的横向地盘只有 20–26px，再大就会压到隔壁列。
+ * @param values - 设置值
+ * @returns 8..20 的像素值
+ */
+export function summaryFontOf(values) {
+	const raw = iconSizeOf(values)
+	return Math.max(8, Math.min(20, Number.isFinite(raw) ? raw : 13))
+}
+
+/**
+ * 分支标识的文字：数字是分支条数；超过 9 条写大写 `-N`。
+ * 省略段的 `n` 是小写，两者用大小写区分"轮次"和"分支"。
+ * @param count - 被折掉的分支条数
+ * @returns 例如 `-1`、`-9`、`-N`
+ */
+export function branchMarkText(count) {
+	const n = Number.isFinite(count) ? Math.trunc(count) : 0
+	return n > 9 ? '-N' : '-' + n
+}
+
+/**
  * 一行形状的三个层：底座 CSS 形状、Unicode 覆盖、图片覆盖，以及最终生效值。
  *
  * 优先级固定 `图片 > Unicode > CSS`。旧版本把 `char:` / `img:` 直接存在

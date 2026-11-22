@@ -124,12 +124,12 @@ console.log('用例 6：折叠后 parent / depth / children 仍然自洽')
 	}
 }
 
-console.log('用例 7：省略超过 9 轮时标签只写 N，避免超出节点宽度')
+console.log('用例 7：省略超过 9 轮时标签只写小写 n，避免超出节点宽度')
 {
 	const sessions = tree([{ id: 'LONG', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('LONG', 16, 3) }])
 	const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:9', opts({ expanded: new Set(['LONG:3']) }))
 	const gap = graph.nodes.find((node) => node.synthetic === 'gap')
-	check(gap !== undefined && gap.count > 9 && gap.label === 'N', `超过 9 轮该写 N，实际 ${gap && gap.label}`)
+	check(gap !== undefined && gap.count > 9 && gap.label === 'n', `超过 9 轮该写小写 n，实际 ${gap && gap.label}`)
 }
 
 console.log('用例 8：点击 -N 后，手动展开的分支不再被折掉')
@@ -138,6 +138,29 @@ console.log('用例 8：点击 -N 后，手动展开的分支不再被折掉')
 	const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ branchWindow: 1, expanded: new Set(['OLD:3']) }))
 	check(keys(graph).includes('OLD:3'), '手动展开后该出现第一个节点')
 	check(keys(graph).includes('OLD:4') === false, '后续仍折成数字')
+}
+
+console.log('用例 9：切到侧分支节点时，中间轮次折成数字省略段')
+{
+const sessions = tree([{ id: 'LONG', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('LONG', 10, 3) }])
+const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'LONG:8', opts({ keyNodes: new Set(['LONG:8']) }))
+const all = keys(graph)
+check(all.includes('LONG:3') && all.includes('LONG:8') && all.includes('LONG:12'), '分支首节点、焦点、分支尾节点要保留')
+check(!all.includes('LONG:4') && !all.includes('LONG:7'), '焦点之前的中间轮次不该全部展开')
+check(!all.includes('LONG:9') && !all.includes('LONG:11'), '焦点之后的中间轮次不该全部展开')
+const before = graph.nodes.find((node) => node.synthetic === 'gap' && node.parent.key === 'LONG:3')
+const after = graph.nodes.find((node) => node.synthetic === 'gap' && node.parent.key === 'LONG:8')
+check(before !== undefined && before.count === 4 && before.children[0].key === 'LONG:8', '焦点前折成数字，接到焦点')
+check(after !== undefined && after.count === 3 && after.children[0].key === 'LONG:12', '焦点后折成数字，接到分支尾')
+}
+
+console.log('用例 10：当前链上的焦点不做中间压缩')
+{
+const sessions = tree([{ id: 'LONG', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('LONG', 2, 3) }])
+const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:4', opts({ keyNodes: new Set(['S0:4']) }))
+const all = keys(graph)
+check(all.includes('S0:1') && all.includes('S0:4') && all.includes('S0:6'), '当前链保持完整展开')
+check(graph.nodes.every((node) => node.synthetic !== 'gap'), '当前链不凭空出现省略段')
 }
 
 console.log('用例 3c：关键节点统一记在节点的 keyNode 字段上')

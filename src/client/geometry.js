@@ -205,6 +205,23 @@ export function boxShift(width, left, right) {
 }
 
 /**
+ * 单字符 Unicode / emoji 是**点**，不是字框：它必须钉在列心，旁支把一行的
+ * 地盘分窄了也不许借位。以前这里和普通字框共用 `boxShift`，结果有旁支的行
+ * 字符被往右/往左挪 1–2px，看着就是"字符标记没在中心"（2026-11-22 报告）。
+ *
+ * 多字标签才需要按行内空位借位，避免压到隔壁列。
+ * @param shape - 已解析的形状
+ * @param width - 画出来的宽
+ * @param left - 地盘往左多远
+ * @param right - 地盘往右多远
+ * @returns 相对圆心的横向偏移
+ */
+export function glyphShift(shape, width, left, right) {
+	if (shape !== undefined && shape !== null && shape.glyph !== undefined && shape.icon === true) return 0
+	return boxShift(width, left, right)
+}
+
+/**
  * 给树留的带子实际多宽：设置里要多少就多少，但不许超过聊天区的一半，也不许是负的 / 认不得的值。
  *
  * 小例子：设置 240、聊天区 1200 宽 → 240；设置 600、聊天区 900 宽 → 450；设置 'x' → 默认 BAND.fallback。

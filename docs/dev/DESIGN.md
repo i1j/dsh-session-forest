@@ -796,6 +796,8 @@ start     = clamp(focusDepth - floor(requested / 2), 0, totalRows - requested)
 `-N` 只是挂在真实分叉节点上的**标识**，不是节点：不占一行、不参与 fork / 收藏 / 改名 /
 删除，也不写 `shape.json`。点击它把被折的分支加进展开集合，下一帧重新建图。
 
+**切到侧分支节点时**：焦点链本身也收敛，不只折侧枝（`graph.js` 的 `foldFocusChain`）。只保留分支首节点、焦点节点、分支尾节点，以及关键节点 / 有侧枝的结构点；中间连续轮次折成数字省略段。当前链（当前会话尾部的祖先链）和主干不参与这段压缩，避免导航时定位骨架被拆碎。
+
 **撤回的废弃支线**：默认按低优先级处理，只留 `-N`；如果它本身是焦点、被收藏、
 有未读，或者用户手动展开，则按普通分支呈现，并保留"撤回"标记。理由：撤回的轮次已经
 不在当前对话里，不是"可以往哪里去"的正常路径；但它仍是历史，不能静默丢掉。
@@ -813,9 +815,23 @@ start     = clamp(focusDepth - floor(requested / 2), 0, totalRows - requested)
 
 连接规则：
 
-- 省略段节点和真实节点之间**不画实线**，画三个纵向圆点（省略记号），数字本身不带 `…`；
+- 省略段节点和真实节点之间**不画实线**，两侧都画三个纵向圆点（省略记号），数字本身不带 `…`，整体读作 `…n…`；
 - `-N` 是格式统称：实际显示 `-3`，超过 9 条写 `-N`；数字表示被折的分支条数，不是轮次。
-- 两类标识的字号跟「图标字号」走（`summaryFontOf`，8–20px），不写死 10/11/12px；标识颜色取它所在那条连线的颜色。
+
+**标识的排版与颜色**（改这里之前先看 `rail.js` 的 `lineInk` 和 `summaryFontOf`）：
+
+- **轮次用小写 `n`，分支用大写 `N`**。省略段超过 9 轮由 `graph.js` 直接写成 `n`；分支超过 9 条由
+  `settings-model.js` 的 `branchMarkText(count)` 写成 `-N`，1–9 条仍是 `-3` / `-9`。不要在两处各写一套判断。
+- **字号只认一个出口**：`summaryFontOf(tuned)` 取设置里的 `iconSize`，夹到 8–20px。省略段和分支标识
+  都用它；行高取 `round(markerPx * 1.25)`，文字垂直居中，不再写死 10/11/12px。上限 20px 是因为标识的
+  行内宽度只有 20–26px，再大就会压到相邻列。合成节点没有 `plain*` / `l2*` 等状态覆盖，只读全局值。
+- **颜色只认 `lineInk(active)`**：当前路径上的连线走 `fade(theme.currentColor, 0.6)`，其余走 `C.line`。
+  省略段的三个点、数字和分支标识都读同一个函数；省略段看父节点或下方孩子在不在路径上，分支标识看
+  同列可见孩子的 `active`（没有孩子才退回父节点）。标识和它坐着的那条线不许出现两个颜色。
+- **几何**：省略段文字以列心居中（`left: x` + `translateX(-50%)`），不占额外列；分支标识贴在父节点
+  向下连线的右侧（`left: x`，`top: y + rowH / 2 - lineHeight / 2`），和左侧展开的关键分支避让。
+  两者都保留原来的命中区（`hitW × rowH`），点击仍打开同一个折叠列表；不参与 fork / 收藏 / 改名 / 删除。
+- **不改数据**：`n` / `-N` 只是渲染派生，`/outlines`、`shape.json`、旁车都不写。
 
 哪些节点算"关键节点"、值得从省略段里露出来：
 
@@ -921,9 +937,12 @@ lane      = max(Z.lane, 最宽形状 + Z.laneGap)
 - 窗口：`src/client/window.js`（容量 / 焦点窗口 / 窗口内滚动）、`src/client/elide.js`、
   `src/client/geometry.js`、`src/client/rail.js`；
 - 折叠：`src/client/tree.js`（展开集合、关联度、省略段 / 分支标识模型）、`src/client/graph.js`
-  （接受合成节点；不能只靠过滤 sessions）；
-- 渲染：`src/client/rail.js`、`src/client/geometry.js`（`-N` 标识的占位、省略记号、连线规则）；
-- 测试：新增窗口 / 折叠纯函数用例，更新 `test-elide`、`test-contract`、`test-ui-settings`；
+  （接受合成节点；不能只靠过滤 sessions；`gap.label` 在这里定 `n`）；
+- 标识文案 / 字号：`src/client/settings-model.js` 的 `branchMarkText` / `summaryFontOf`；
+- 渲染：`src/client/rail.js`（`lineInk`、省略段 / 分支标识、省略点）、`src/client/geometry.js`
+  （标识占位、省略记号、连线规则）；
+- 测试：折叠模型看 `test-fold-tree.mjs`；标识大小写、字号和既有图例行为看 `test-marks.mjs`；
+  窗口 / 行索引看 `test-window.mjs`；
 - 现有 `/outlines` 和 `shape.json` 不动；只新增按需的 `/detail` 路由。
 
 ### 鱼眼淡出（`FADE` / `fisheye`）
@@ -2459,22 +2478,39 @@ treeitem 的孩子，就到了 —— 不认 HoverCard 的类名，宿主哪天�
 
 ## 6. 测试
 
-十八个离线脚本，都不用开浏览器（`npm test` 会先构建再一起跑）。
+二十九个离线脚本，都不用开浏览器（`npm test` 会先构建再一起跑）。
 **每个断言都验证过"能抓住对应的 bug"**（把修复退回去会当场炸）。
 
 ```bash
-node test.mjs                 # 拿真实会话日志跑整条渲染管线，--print 打印 ASCII 树
-node test-highlight.mjs       # 手捏的小树，钉死高亮的边界情形 + 样式 key 集合
-node test-elide.mjs           # 省略的距离、行号压实、缩放档位
-node test-icon.mjs            # 自定义节点图片：只收 PNG、内容哈希、清理不误伤
-node test-rewind.mjs          # 撤回：done 的口径、区间比对、成图、旁车读写
-node test-merge.mjs           # 合并 / 接回去：分组可传递、挑单子列树不列节点、在跑就拦
-node test-shape.mjs           # 拿**真实会话**跑合并 / 分离：分离再接回逐节点复原
-node test-http.mjs             # 路由外壳：方法分发、出错码、图片不许被 JSON 编码
-node test-lifecycle.mjs       # 启用 / 停用 / 再启用：两半都不许留东西
-node test-pointer.mjs         # 跨设备：悬停判据、手指语义、WebKit 必补的样式、卡片按住、「字」框的输入法规矩
-node test-layout.mjs          # 版式：列距跟着最宽形状、空当里居中、横段去重、被别的插件盖住就收起
-DSH_HOME_REAL='...' node test-branch.mjs   # 把真实分支倒带到"刚出生"那一刻，重放接管逻辑
+node tests/test.mjs              # 真实会话日志跑整条渲染管线，--print 打印 ASCII 树
+node tests/test-highlight.mjs    # 高亮、hover intent、连线遮挡
+node tests/test-elide.mjs        # 旧 elide 的距离、行号压实、缩放（v1 的 rail 已改用 window.js）
+node tests/test-window.mjs       # 固定行高、屏幕容量、焦点窗口、固定窗口索引滚动（indexView）
+node tests/test-fold-tree.mjs    # 折叠树：-N 分支标识、省略段数字 / 小写 n、keyNode / 主干、强信号
+node tests/test-detail.mjs       # /detail 的焦点前后几轮、L2 摘要 / 回答预览
+node tests/test-local-panel.mjs  # 局部细节视图：整树 + 摘要卡、窄屏上下、点树只改焦点
+node tests/test-layout.mjs       # 列距、贴右缘、横线去重、被浮层盖住时收起
+node tests/test-pointer.mjs      # 触摸设备：点按代替悬停、输入法、焦点守卫
+node tests/test-card.mjs         # 详情卡：两档、改名锁、输入法、收藏、合并清单、删除的两下确认（组件级）
+node tests/test-delete.mjs       # 删除 = 归档整条支线：删哪些、为什么删不了、先切到哪
+node tests/test-ui-settings.mjs  # 设置卡：每项都在、滑杆 / 开关 / 色值写对字段（组件级）
+node tests/test-marks.mjs        # 图例三层、旧值兼容、最近 15 个字符、话题开关、标识字号 / 分支大写 -N
+node tests/test-contract.mjs     # 两半契约：设置字段与默认值、路由、SETTINGS_NS、__pure 无 undefined
+node tests/test-icon.mjs         # 自定义节点图片：只收 PNG、内容哈希、清理不误伤
+node tests/test-rewind.mjs       # 撤回：哪些轮该消失、哪些该成废弃支线
+node tests/test-merge.mjs        # 合并 / 接回去
+node tests/test-shape.mjs        # 拿真实会话跑合并 / 分离的端到端
+node tests/test-branch.mjs       # 把真实分支倒带到"刚出生"，重放接管逻辑
+node tests/test-http.mjs         # 路由外壳：信任围栏、方法分发、出错码、body 上限
+node tests/test-net.mjs          # 浏览器半：直连被拒时改走 /remote 通道
+node tests/test-lifecycle.mjs    # 启用 / 停用 / 再启用：两半都不许留东西
+node tests/test-tidy.mjs         # 分列算法（紧凑树）：具体那张图 + 3000 棵随机树扫不变式
+node tests/test-cut.mjs          # 开岔路的切点（0.2 宿主按精确切点抄）、空壳轮、重拉指纹
+node tests/test-fold.mjs         # 左侧会话列表按树折叠：座位、记号、认不出来就不动
+node tests/test-labels.mjs       # 标注落盘：host 的 labels.json、老目录搬家
+node tests/test-split.mjs        # 拆共用的 Claude 记录文件
+node tests/test-active.mjs       # 现在看到的是第几轮、钉住、未读三段式
+node tests/test-ca-fold.mjs      # CA-slim L2/L1、原生压缩、形状 / 线型 / 话题断边
 ```
 
 全都从 `client.js` 的 `__pure` 出口或 `index.js` 的 `__test` 出口取函数 ——

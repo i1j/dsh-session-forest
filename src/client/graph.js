@@ -43,7 +43,8 @@ function foldBranches(nodes, root, options) {
 	// 当前链 = 焦点祖先 + 当前会话尾部祖先 + 焦点向下的自有延续。
 	const path = new Set()
 	addPath(anchor, path)
-	if (tail !== undefined) addPath(tail, path)
+	const currentPath = new Set()
+	if (tail !== undefined) { addPath(tail, path); addPath(tail, currentPath) }
 	for (let node = anchor; node !== undefined;) {
 		const next = node.children.find((kid) => kid.session.id === node.session.id && kid.rewound !== true)
 		if (next === undefined || path.has(next)) break
@@ -80,7 +81,54 @@ function foldBranches(nodes, root, options) {
 			branches.push({ root: kid, parent: node, distance, strong: strong(kid), nav: navSessions.has(kid.session.id), time: kid.entry === undefined ? 0 : (kid.entry.time || 0) })
 		}
 	}
-	if (branches.length === 0) return
+	const foldFocusChain = () => {
+		if (focus === undefined || currentPath.has(anchor) || (anchor.keyReasons || []).includes('mainline')) return
+		const liveKids = (node) => (node.children || []).filter((kid) => !removed.has(kid) && kid.synthetic === undefined)
+		const chain = [anchor]
+		for (let at = anchor.parent; at !== undefined && at.session.id === anchor.session.id; at = at.parent) chain.unshift(at)
+		let down = liveKids(anchor).find((kid) => kid.session.id === anchor.session.id)
+		while (down !== undefined) {
+			chain.push(down)
+			down = liveKids(down).find((kid) => kid.session.id === anchor.session.id)
+		}
+		if (chain.length <= 2) return
+		const chainSet = new Set(chain)
+		const keep = new Set([chain[0], anchor, chain[chain.length - 1]])
+		const strongReasons = new Set(['mainline', 'navigation', 'favorite', 'marked', 'unread', 'running'])
+		for (const node of chain) {
+			if (node.keyNode === true && (node.keyReasons || []).some((reason) => strongReasons.has(reason))) keep.add(node)
+			const live = (node.children || []).filter((kid) => !removed.has(kid))
+			// 有侧枝 / 已有省略段 / 分支标识的节点必须留下，否则这些结构信息会丢。
+			if (live.some((kid) => !chainSet.has(kid) || kid.synthetic !== undefined) || (node.branchRoots || []).length > 0) keep.add(node)
+		}
+		const gapFocus = (parent, hidden, next) => {
+			const count = hidden.filter((node) => node.entry !== undefined).length
+			if (count === 0) return
+			const gap = {
+				key: 'fold:' + parent.key + ':focus:' + hidden[0].key, kind: 'summary', synthetic: 'gap', label: count > 9 ? 'n' : String(count),
+				session: parent.session, entry: undefined, parent, children: next === undefined ? [] : [next], depth: parent.depth + 1,
+				hiddenNodes: hidden.filter((node) => node.entry !== undefined), count, tree: parent.tree,
+			}
+			if (next !== undefined) next.parent = gap
+			parent.children = parent.children.filter((kid) => kid !== hidden[0])
+			for (const one of hidden) removed.add(one)
+			parent.children.push(gap)
+			nodes.push(gap)
+		}
+		let previous = chain[0]
+		let run = []
+		for (let i = 1; i < chain.length; i += 1) {
+			const node = chain[i]
+			if (!keep.has(node)) { run.push(node); continue }
+			if (run.length > 0) gapFocus(previous, run, node)
+			previous = node
+			run = []
+		}
+		if (run.length > 0) gapFocus(previous, run, undefined)
+	}
+
+	const removed = new Set()
+
 
 	const window = Number.isFinite(options.branchWindow) ? options.branchWindow : 20
 	const limit = Number.isFinite(options.maxBranches) && options.maxBranches >= 0
@@ -112,7 +160,6 @@ function foldBranches(nodes, root, options) {
 		branch.parent.branchRoots = list
 	}
 
-	const removed = new Set()
 	const collect = (start, out) => {
 		const stack = [start]
 		while (stack.length > 0) {
@@ -127,7 +174,7 @@ function foldBranches(nodes, root, options) {
 		const count = hidden.filter((node) => node.entry !== undefined).length
 		if (count === 0 && (next === undefined || next.length === 0)) return
 		const gap = {
-			key: 'fold:' + parent.key + ':gap:' + (hidden[0] === undefined ? 'tail' : hidden[0].key), kind: 'summary', synthetic: 'gap', label: count > 9 ? 'N' : String(count),
+			key: 'fold:' + parent.key + ':gap:' + (hidden[0] === undefined ? 'tail' : hidden[0].key), kind: 'summary', synthetic: 'gap', label: count > 9 ? 'n' : String(count),
 			session: parent.session, entry: undefined, parent, children: next || [], depth: parent.depth + 1,
 			hiddenNodes: hidden.filter((node) => node.entry !== undefined), count, tree: parent.tree,
 		}
@@ -176,7 +223,9 @@ function foldBranches(nodes, root, options) {
 		visit(branch.root)
 	}
 
-	// 把折掉的子树从 children 里摘掉。
+	foldFocusChain()
+
+// 把折掉的子树从 children 里摘掉。
 	for (const node of nodes) node.children = node.children.filter((kid) => !removed.has(kid))
 	for (let i = nodes.length - 1; i >= 0; i -= 1) if (removed.has(nodes[i])) nodes.splice(i, 1)
 	// 折叠会改变行数：重新按父子关系压一遍 depth。

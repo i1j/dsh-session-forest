@@ -1680,7 +1680,8 @@ window.__ModuleLoader__.load({
 			// 当前链 = 焦点祖先 + 当前会话尾部祖先 + 焦点向下的自有延续。
 			const path = new Set()
 			addPath(anchor, path)
-			if (tail !== undefined) addPath(tail, path)
+			const currentPath = new Set()
+			if (tail !== undefined) { addPath(tail, path); addPath(tail, currentPath) }
 			for (let node = anchor; node !== undefined;) {
 				const next = node.children.find((kid) => kid.session.id === node.session.id && kid.rewound !== true)
 				if (next === undefined || path.has(next)) break
@@ -1717,7 +1718,54 @@ window.__ModuleLoader__.load({
 					branches.push({ root: kid, parent: node, distance, strong: strong(kid), nav: navSessions.has(kid.session.id), time: kid.entry === undefined ? 0 : (kid.entry.time || 0) })
 				}
 			}
-			if (branches.length === 0) return
+			const foldFocusChain = () => {
+				if (focus === undefined || currentPath.has(anchor) || (anchor.keyReasons || []).includes('mainline')) return
+				const liveKids = (node) => (node.children || []).filter((kid) => !removed.has(kid) && kid.synthetic === undefined)
+				const chain = [anchor]
+				for (let at = anchor.parent; at !== undefined && at.session.id === anchor.session.id; at = at.parent) chain.unshift(at)
+				let down = liveKids(anchor).find((kid) => kid.session.id === anchor.session.id)
+				while (down !== undefined) {
+					chain.push(down)
+					down = liveKids(down).find((kid) => kid.session.id === anchor.session.id)
+				}
+				if (chain.length <= 2) return
+				const chainSet = new Set(chain)
+				const keep = new Set([chain[0], anchor, chain[chain.length - 1]])
+				const strongReasons = new Set(['mainline', 'navigation', 'favorite', 'marked', 'unread', 'running'])
+				for (const node of chain) {
+					if (node.keyNode === true && (node.keyReasons || []).some((reason) => strongReasons.has(reason))) keep.add(node)
+					const live = (node.children || []).filter((kid) => !removed.has(kid))
+					// 有侧枝 / 已有省略段 / 分支标识的节点必须留下，否则这些结构信息会丢。
+					if (live.some((kid) => !chainSet.has(kid) || kid.synthetic !== undefined) || (node.branchRoots || []).length > 0) keep.add(node)
+				}
+				const gapFocus = (parent, hidden, next) => {
+					const count = hidden.filter((node) => node.entry !== undefined).length
+					if (count === 0) return
+					const gap = {
+						key: 'fold:' + parent.key + ':focus:' + hidden[0].key, kind: 'summary', synthetic: 'gap', label: count > 9 ? 'n' : String(count),
+						session: parent.session, entry: undefined, parent, children: next === undefined ? [] : [next], depth: parent.depth + 1,
+						hiddenNodes: hidden.filter((node) => node.entry !== undefined), count, tree: parent.tree,
+					}
+					if (next !== undefined) next.parent = gap
+					parent.children = parent.children.filter((kid) => kid !== hidden[0])
+					for (const one of hidden) removed.add(one)
+					parent.children.push(gap)
+					nodes.push(gap)
+				}
+				let previous = chain[0]
+				let run = []
+				for (let i = 1; i < chain.length; i += 1) {
+					const node = chain[i]
+					if (!keep.has(node)) { run.push(node); continue }
+					if (run.length > 0) gapFocus(previous, run, node)
+					previous = node
+					run = []
+				}
+				if (run.length > 0) gapFocus(previous, run, undefined)
+			}
+
+			const removed = new Set()
+
 
 			const window = Number.isFinite(options.branchWindow) ? options.branchWindow : 20
 			const limit = Number.isFinite(options.maxBranches) && options.maxBranches >= 0
@@ -1749,7 +1797,6 @@ window.__ModuleLoader__.load({
 				branch.parent.branchRoots = list
 			}
 
-			const removed = new Set()
 			const collect = (start, out) => {
 				const stack = [start]
 				while (stack.length > 0) {
@@ -1764,7 +1811,7 @@ window.__ModuleLoader__.load({
 				const count = hidden.filter((node) => node.entry !== undefined).length
 				if (count === 0 && (next === undefined || next.length === 0)) return
 				const gap = {
-					key: 'fold:' + parent.key + ':gap:' + (hidden[0] === undefined ? 'tail' : hidden[0].key), kind: 'summary', synthetic: 'gap', label: count > 9 ? 'N' : String(count),
+					key: 'fold:' + parent.key + ':gap:' + (hidden[0] === undefined ? 'tail' : hidden[0].key), kind: 'summary', synthetic: 'gap', label: count > 9 ? 'n' : String(count),
 					session: parent.session, entry: undefined, parent, children: next || [], depth: parent.depth + 1,
 					hiddenNodes: hidden.filter((node) => node.entry !== undefined), count, tree: parent.tree,
 				}
@@ -1813,7 +1860,9 @@ window.__ModuleLoader__.load({
 				visit(branch.root)
 			}
 
-			// 把折掉的子树从 children 里摘掉。
+			foldFocusChain()
+
+		// 把折掉的子树从 children 里摘掉。
 			for (const node of nodes) node.children = node.children.filter((kid) => !removed.has(kid))
 			for (let i = nodes.length - 1; i >= 0; i -= 1) if (removed.has(nodes[i])) nodes.splice(i, 1)
 			// 折叠会改变行数：重新按父子关系压一遍 depth。
@@ -4094,6 +4143,23 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
+		 * 单字符 Unicode / emoji 是**点**，不是字框：它必须钉在列心，旁支把一行的
+		 * 地盘分窄了也不许借位。以前这里和普通字框共用 `boxShift`，结果有旁支的行
+		 * 字符被往右/往左挪 1–2px，看着就是"字符标记没在中心"（2026-11-22 报告）。
+		 *
+		 * 多字标签才需要按行内空位借位，避免压到隔壁列。
+		 * @param shape - 已解析的形状
+		 * @param width - 画出来的宽
+		 * @param left - 地盘往左多远
+		 * @param right - 地盘往右多远
+		 * @returns 相对圆心的横向偏移
+		 */
+		function glyphShift(shape, width, left, right) {
+			if (shape !== undefined && shape !== null && shape.glyph !== undefined && shape.icon === true) return 0
+			return boxShift(width, left, right)
+		}
+
+		/**
 		 * 给树留的带子实际多宽：设置里要多少就多少，但不许超过聊天区的一半，也不许是负的 / 认不得的值。
 		 *
 		 * 小例子：设置 240、聊天区 1200 宽 → 240；设置 600、聊天区 900 宽 → 450；设置 'x' → 默认 BAND.fallback。
@@ -5933,6 +5999,30 @@ window.__ModuleLoader__.load({
 
 		/** 话题边界默认显示；只有用户明确关掉才不画。 */
 		const topicBoundaryOn = (values) => (values || {}).showTopicBoundary !== false
+
+		/**
+		 * 省略段 / 分支标识的字号。它们不是真实轮次，没有状态覆盖，跟全局图标字号走。
+		 *
+		 * 以前写死 10/11/12px —— 用户把图标字号调到 8 之后，数字仍比节点大一截。
+		 * 20px 是上限：合成标识的横向地盘只有 20–26px，再大就会压到隔壁列。
+		 * @param values - 设置值
+		 * @returns 8..20 的像素值
+		 */
+		function summaryFontOf(values) {
+			const raw = iconSizeOf(values)
+			return Math.max(8, Math.min(20, Number.isFinite(raw) ? raw : 13))
+		}
+
+		/**
+		 * 分支标识的文字：数字是分支条数；超过 9 条写大写 `-N`。
+		 * 省略段的 `n` 是小写，两者用大小写区分"轮次"和"分支"。
+		 * @param count - 被折掉的分支条数
+		 * @returns 例如 `-1`、`-9`、`-N`
+		 */
+		function branchMarkText(count) {
+			const n = Number.isFinite(count) ? Math.trunc(count) : 0
+			return n > 9 ? '-N' : '-' + n
+		}
 
 		/**
 		 * 一行形状的三个层：底座 CSS 形状、Unicode 覆盖、图片覆盖，以及最终生效值。
@@ -7925,6 +8015,8 @@ window.__ModuleLoader__.load({
 			const tuned = settings.values || {}
 			// 话题边界是纯展示层：关掉后折痕不画，断边也恢复，树读起来是一条连续链。
 			const showTopics = topicBoundaryOn(tuned)
+			// 省略段 / 分支标识的字号跟节点设置里的「图标字号」走，不再写死 10/11/12px。
+			const markerPx = summaryFontOf(tuned)
 			// 纵向：固定行高 + 窗口行数。兜底都在 settings-model 里，别在渲染里各写一套。
 			const rowHeight = rowHeightOf(tuned)
 			const wheelStep = Math.max(1, Math.min(20, Number.isFinite(tuned.wheelStep) ? tuned.wheelStep : 3))
@@ -8413,6 +8505,9 @@ window.__ModuleLoader__.load({
 			const hitW = Math.max(z.hit, lane)
 
 			const parts = []
+			// 连线颜色只有一个来源：当前路径上的边偏蓝，其余走基础线色。
+			// 省略段 / 分支标识也读它，免得标识和它坐着的那条线两个颜色。
+			const lineInk = (active) => (active === true ? fade(theme.currentColor, 0.6) : C.line)
 
 			// 话题边界：一道折痕式分隔，默认不带文字。它不是节点 —— 不参与点击、fork、收藏。
 			// 话题编号只在悬浮卡里读；导轨上保持干净。
@@ -8543,8 +8638,10 @@ window.__ModuleLoader__.load({
 				const slot = slotOf.get(node)
 				if (slot === undefined) return undefined
 				const size = sizeOf(node)
-				const width = drawnWidth(shapeAt(node, spanFor(node, size)), size) * fitOf(node, size)
-				return { width, shift: boxShift(width, slot.left, slot.right) }
+				const shape = shapeAt(node, spanFor(node, size))
+				const width = drawnWidth(shape, size) * fitOf(node, size)
+				// 单字符图标是点，钉在列心；只有多字标签才按行内空位借位（见 glyphShift）。
+				return { width, shift: glyphShift(shape, width, slot.left, slot.right) }
 			}
 			const reachOf = (node) => {
 				const eye = eyeOf(node)
@@ -8558,18 +8655,20 @@ window.__ModuleLoader__.load({
 				if (!view.shown.has(node) || !view.shown.has(node.parent)) return
 				// 话题切开的两个节点之间不画连线。横向折痕仍标出切口，但树不再把两段接回去。
 				if (showTopics && breaksTopic(node)) return
-				// 省略段不画实线：两截线之间用三个竖点表示"这里跳过了 N 轮"。
-				if (node.synthetic === 'gap') {
+				// 省略段两侧都不画实线：用三个竖点表示"这里跳过了 N 轮"。
+				// 上侧是 父节点 → 数字，下侧是 数字 → 子节点；两侧都画，才是 …n… 的形状。
+				if (node.synthetic === 'gap' || (node.parent !== undefined && node.parent.synthetic === 'gap')) {
 					const x = xOf(node.column)
 					const yFrom = yOf(rowOfNode(node.parent))
 					const yTo = yOf(rowOfNode(node))
+					const dotInk = lineInk(node.active === true || node.parent.active === true || (node.children || []).some((child) => child.active === true))
 					for (let i = 1; i <= 3; i += 1) {
 						const top = yFrom + (yTo - yFrom) * i / 4 - 0.75
-						parts.push(h('span', { key: `gapdot${node.key}${i}`, style: { position: 'absolute', left: `${x - 1}px`, top: `${top}px`, width: '1.5px', height: '1.5px', borderRadius: '50%', background: C.muted, opacity: 0.65, pointerEvents: 'none' } }))
+						parts.push(h('span', { key: `gapdot${node.key}${i}`, style: { position: 'absolute', left: `${x - 1}px`, top: `${top}px`, width: '1.5px', height: '1.5px', borderRadius: '50%', background: dotInk, opacity: 0.65, pointerEvents: 'none' } }))
 					}
 					return
 				}
-				const color = node.active ? fade(theme.currentColor, 0.6) : C.line
+				const color = lineInk(node.active)
 				// 线按**淡的那一头**走：亮点连着淡点时，线跟着亮会显得那个淡点还没退场
 				const alpha = Math.min(eyeOf(node).alpha, eyeOf(node.parent).alpha)
 				const xFrom = xOf(node.parent.column)
@@ -8594,13 +8693,22 @@ window.__ModuleLoader__.load({
 				if (node.synthetic !== undefined) {
 					const open = () => setFoldList({ node, x, y })
 					const gap = node.synthetic === 'gap'
+					// 标识坐在哪条线上，就用哪条线的颜色：父节点在路径上，或它下面还有路径上的孩子。
+					const syntheticInk = gap
+						? lineInk((node.parent !== undefined && node.parent.active === true) || (node.children || []).some((child) => child.active === true))
+						: lineInk(node.active)
+					const label = node.synthetic === 'branches' && Number(node.count) > 9 ? 'N' : node.label
+					const markLine = Math.max(1, Math.round(markerPx * 1.25))
+					const markTop = y - markLine / 2
 					parts.push(h('span', {
 						key: `sum${node.key}`,
-						style: { position: 'absolute', left: `${x - (gap ? 10 : 13)}px`, top: `${y - 7}px`, width: gap ? '20px' : undefined, minWidth: gap ? '0' : '26px', height: '14px', boxSizing: 'border-box', padding: gap ? '0' : '0 2px', borderRadius: gap ? '0' : '4px', border: gap ? '0' : `1px solid ${C.line}`, background: gap ? 'transparent' : C.card, color: C.muted, font: gap ? '11px/14px -apple-system,"Segoe UI","PingFang SC",sans-serif' : '10px/12px -apple-system,"Segoe UI","PingFang SC",sans-serif', textAlign: 'center', cursor: 'pointer', pointerEvents: 'auto' },
+						style: gap
+							? { position: 'absolute', left: `${x}px`, top: `${markTop}px`, transform: 'translateX(-50%)', minWidth: '10px', height: `${markLine}px`, boxSizing: 'border-box', padding: '0 1px', color: syntheticInk, font: `${markerPx}px/${markLine}px -apple-system,"Segoe UI","PingFang SC",sans-serif`, textAlign: 'center', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto' }
+							: { position: 'absolute', left: `${x - 13}px`, top: `${markTop}px`, minWidth: '26px', height: `${markLine}px`, boxSizing: 'border-box', padding: '0 2px', borderRadius: '4px', border: `1px solid ${syntheticInk}`, background: C.card, color: syntheticInk, font: `${markerPx}px/${markLine}px -apple-system,"Segoe UI","PingFang SC",sans-serif`, textAlign: 'center', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto' },
 						TAPPABLE,
 						onClick: open,
 						title: node.synthetic === 'branches' ? `还有 ${node.count} 条分支，点开列表` : `省略了 ${node.count} 轮，点开列表`,
-					}, node.label))
+					}, label))
 					parts.push(h('span', {
 						key: `hit${node.key}`,
 						style: { position: 'absolute', left: `${x - hitW / 2}px`, top: `${y - rowH / 2}px`, width: `${hitW}px`, height: `${rowH}px`, cursor: 'pointer' },
@@ -8655,9 +8763,11 @@ window.__ModuleLoader__.load({
 				const compression = compressionStateOf(node)
 				const iconState = star === undefined ? compression : 'favorite'
 				const drawnShape = star === undefined ? shapeAt(node, spanFor(node, size)) : star.shape
-				// 字框在自己那块地盘里可能不居中（贴着导轨右缘、或者邻居那边挤）：挪多少交给 glyphBoxStyle
+				// 字框在自己那块地盘里可能不居中（贴着导轨右缘、或者邻居那边挤）：挪多少交给 glyphBoxStyle。
+				// 单字符图标例外：它是点，必须钉在列心，旁支行的地盘再窄也不借位。
 				const placed = boxOf(node)
-				const shape = placed === undefined || placed.shift === 0 ? drawnShape : Object.assign({}, drawnShape, { shift: placed.shift })
+				const shift = placed !== undefined && !(drawnShape.glyph !== undefined && drawnShape.icon === true) ? placed.shift : 0
+				const shape = shift === 0 ? drawnShape : Object.assign({}, drawnShape, { shift })
 				const skin = star === undefined ? inkFor(state, isFocused, theme) : star
 				const line = lineOf(state, theme)
 				const isHotspot = hotspot !== null && hotspot === node.key
@@ -8692,16 +8802,23 @@ window.__ModuleLoader__.load({
 				// 分支标识放在父子节点之间的连接线上：用与线段同色的 `-`，右侧接分叉数。
 				const hiddenBranches = node.branchRoots || []
 				if (hiddenBranches.length > 0) {
+					// 标识和它下面那条竖线同色。父节点在路径上但下面接的是灰分支时，不能还用蓝。
+					const branchChild = (node.children || []).find((child) => view.shown.has(child) && child.column === node.column)
+					const branchInk = lineInk(branchChild === undefined ? node.active : branchChild.active === true)
+					const branchLine = Math.max(1, Math.round(markerPx * 1.25))
+					const branchTop = y + rowH / 2 - branchLine / 2
+					// 分支数量用大写 N；省略轮次用小写 n（见 graph.js 的 gap label）。
+					const branchText = branchMarkText(hiddenBranches.length)
 					parts.push(h('span', {
 						key: `br${node.key}`,
-						style: { position: 'absolute', left: `${x}px`, top: `${y + rowH / 2 - 7}px`, color: node.active ? fade(theme.currentColor, 0.6) : C.line, font: '12px/14px -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
+						style: { position: 'absolute', left: `${x}px`, top: `${branchTop}px`, color: branchInk, font: `${markerPx}px/${branchLine}px -apple-system,"Segoe UI","PingFang SC",sans-serif`, whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
 						TAPPABLE,
 						title: `还有 ${hiddenBranches.length} 条分支，点开`,
 						onClick: (event) => {
 							event.stopPropagation()
 							setExpandedBranches((now) => { const expand = new Set(now); for (const one of hiddenBranches) expand.add(one.key); return expand })
 						},
-					}, '-' + hiddenBranches.length))
+					}, branchText))
 				}
 				// 导航关键节点：淡绿实心方 = 最后一次提问；细蓝框 = 本次足迹；粗蓝框 = 最后点开。
 				// 三类都用绕节点一圈的方块表达，不再在节点旁边加 A / 圆圈。
@@ -9023,7 +9140,7 @@ window.__ModuleLoader__.load({
 			// 配色与明暗
 			PALETTE, paletteOf, themeFrom, isDark, isHex, hexOf,
 			// 几何
-			reachFor, segments, edgeOrder, nodeAt, hoverNext, railLayout, railRight, railRoom, fitBand, shrinkToLane, trimRuns, MIN_RUN, cardAnchor, CARD_GAP, rowSlots, boxShift,
+			reachFor, segments, edgeOrder, nodeAt, hoverNext, railLayout, railRight, railRoom, fitBand, shrinkToLane, trimRuns, MIN_RUN, cardAnchor, CARD_GAP, rowSlots, boxShift, glyphShift,
 			// 版式上的共处：正文栏右缘在哪、聊天是不是被别的插件盖住了、容器里挂的是不是别的页签
 			contentRightOf, isCovered, otherViewShown, RAIL_MARK,
 			// 指针：能不能悬停、手指戳一下算什么、WebKit 上必须补的那几条样式
@@ -9035,7 +9152,7 @@ window.__ModuleLoader__.load({
 			// 未读节点读过之后的三段式节奏
 			readPhase, readAnimation, nextReadBoundary, READ_ANIM, READ_HOLD_MS, READ_FADE_MS, READ_MELT_MS,
 			// 设置（SETTINGS_NS 同时是 0.2 宿主眼里的 entry id，测试要核它）
-			SETTINGS_NS, settingsStore, scaleZ, DOT_STEPS, LANE_STEPS, ICON_STEPS, ICON_OVERRIDES, dotPxOf, laneWidthOf, iconSizeOf, iconSizeText, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, INK_ROWS, shapeLayersOf, isCharValue, isImageValue, topicBoundaryOn, Z, C,
+			SETTINGS_NS, settingsStore, scaleZ, DOT_STEPS, LANE_STEPS, ICON_STEPS, ICON_OVERRIDES, dotPxOf, laneWidthOf, iconSizeOf, iconSizeText, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, INK_ROWS, shapeLayersOf, isCharValue, isImageValue, branchMarkText, summaryFontOf, topicBoundaryOn, Z, C,
 			ROW, ROWS, DOT, LANE, ICON, BRANCH, BRANCH_STEPS, BRANCH_COLUMNS, WHEEL, WHEEL_STEPS, ROW_STEPS, ROW_COUNTS, rowText, rowsText, rowHeightOf, visibleRows,
 			// 给树留的带子：档位、读数、实际宽度的夹法、往宿主 DOM 上垫 padding 的那段样式
 			BAND, BANDS, bandText, bandWidth, installBand,

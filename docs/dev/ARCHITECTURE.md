@@ -77,12 +77,12 @@ npm test          # 先构建再跑全部测试脚本
 | `diagnose.js` | `window.__dshTree()` 自诊断 |
 | `hooks.js` | 量聊天区、跟踪当前轮次、订阅宿主快照、拉大纲 |
 | `sidebar.js` | 往宿主的会话行上贴折叠记号（全插件唯一碰 React fiber 的地方，认不出来就不折） |
-| `settings-model.js` | 设置项总表 + store |
+| `settings-model.js` | 设置项总表 + store；折叠标识的文案 / 字号（`branchMarkText` / `summaryFontOf`）也在这里 |
 | `ui-detail.js` | 悬停详情卡（收起／展开两档）、改名框、收藏图标选择器、合并清单 |
 | `panel-bridge.js` | Rail → 右侧栏局部页的当前树快照（只传引用，不读盘） |
 | `local-panel.js` | 局部细节视图：整棵树 + `/detail` 摘要卡 |
 | `ui-settings.js` | 设置卡片 |
-| `rail.js` | 树本体 |
+| `rail.js` | 树本体；连线颜色 `lineInk`、省略段 `n` / 分支 `-N` 标识和省略点都从这里画 |
 | `pure.js` | 离线测试出口 `__pure` |
 | `apply.js` | 宿主 API 转调层 + 挂 slot |
 
@@ -101,6 +101,8 @@ npm test          # 先构建再跑全部测试脚本
 | 加一个纯函数并想测它 | 写完往 `src/client/pure.js` 的 `__pure` 里加一行 |
 | 改导轨滚动 / 行窗口 | `src/client/window.js` 的 `windowView` / `indexView` + `src/client/rail.js` 的滚轮状态 + `tests/test-window.mjs` |
 | 改分支折叠 / 关键节点 | `src/client/graph.js` 的 `keyNode` 计算与 `foldBranches` + `tests/test-fold-tree.mjs` |
+| 改侧分支焦点链压缩 | `src/client/graph.js` 的 `foldFocusChain` + `tests/test-fold-tree.mjs` 用例 9/10 |
+| 改折叠标识的文案 / 字号 / 颜色 | 文案：`settings-model.js` 的 `branchMarkText`、`graph.js` 的 gap label；字号：`summaryFontOf`；颜色 / 几何：`rail.js` 的 `lineInk` 和 synthetic 分支；测试：`test-fold-tree.mjs`、`test-marks.mjs` |
 | 加一个画界面的模块 | 同上建 part；还要登记进 `tools/lint.mjs` 的 `UI_PARTS`（不登记 lint 报错：纯函数文件不许 import react）；组件也挂进 `__pure` 好用 react-lite 测 |
 | 加一个测试文件 | `tests/test-<名字>.mjs`，`tests/run.mjs` 按文件名自动发现，不用登记；以 `report()` 收尾（lint 盯着） |
 
@@ -191,6 +193,7 @@ node tests/test-card.mjs        # 单跑一个文件（之前记得 npm run buil
 | 两半契约 | `tests/test-contract.mjs` | 设置字段 / 默认值 / 上下限两边一致、路由两边一致、SETTINGS_NS = entry id = 包名、`__pure` 没有 undefined |
 | 纯函数 | 其余 `tests/test-*.mjs` | 建图、省略、几何、折叠、撤回、合并、HTTP 外壳、生命周期…… |
 | 组件交互 | `tests/test-card.mjs`、`tests/test-ui-settings.mjs`、`tests/test-marks.mjs` | 组件用 `tests/kit/react-lite.mjs`（极简 react）+ `tests/kit/dom-lite.mjs`（假 DOM）真的挂起来，派事件看回调；三层图例与话题开关在 `test-marks.mjs` |
+| 折叠标识 | `tests/test-fold-tree.mjs`、`tests/test-marks.mjs` | gap label 的 `n`、`branchMarkText` 的 `-N`、字号 8–20 的边界；模型与渲染文案各钉一头 |
 
 共用的东西都在 `tests/test-kit.mjs`：
 

@@ -135,8 +135,11 @@ fisheye fade, without a text hint. `railBand` is an upper bound and shrinks to t
 tree's actual width.
 
 Branches without key nodes draw no nodes: the fork point keeps a `-N` mark on
-the connecting line, and clicking it expands the branch's first node. The
-mainline from the root to the latest question always stays expanded.
+the connecting line (`-3` for three branches, uppercase `-N` beyond nine), and
+clicking it expands the branch's first node. A folded run of turns shows its
+count (`7`) or lowercase `n` beyond nine. Both marks follow the **icon size**
+setting (clamped to 8–20px) and take the color of the line they sit on. The
+mainline from the root to the latest question always stays expanded. When focus moves to a side-branch node, the runs before and after it collapse to counts; only the branch root, focus and branch tail stay open.
 
 When a shape row uses a one-character icon, an **icon size** dropdown appears
 right below it; 0 follows the global value. Normal / L2 / L1 / compact / empty /
