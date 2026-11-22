@@ -45,12 +45,35 @@ function foldBranches(nodes, root, options) {
 	const question = nodes.find((node) => Array.isArray(node.keyReasons) && node.keyReasons.includes('question'))
 	if (question !== undefined) addPath(question, path)
 	for (let node = anchor; node !== undefined;) {
-		const next = node.children.find((kid) => kid.session.id === node.session.id && kid.rewound !== true)
+		// 同一会话的延续优先；没有同会话延续但只有一个真实孩子时，跨会话继续追。
+		// 分支节点被点中时，下面的几个节点常常已经在 fork 出来的子会话里；
+		// 不跨过去，焦点窗口就只剩焦点本身。
+		let next = node.children.find((kid) => kid.session.id === node.session.id && kid.rewound !== true)
+		if (next === undefined) {
+			const real = node.children.filter((kid) => kid.synthetic === undefined && kid.rewound !== true)
+			if (real.length === 1) next = real[0]
+		}
 		if (next === undefined || path.has(next)) break
 		path.add(next)
 		node = next
 	}
 
+	// 显式点中一个分叉节点时，除了同会话的延续，也把它直接分出的几条分支各向下带 3 个节点。
+	// 这些节点本来会被当成侧分支折成 -N；但用户已经点中了这个分叉，说明他在看这里。
+	if (options.focusMode === true && anchor !== undefined) {
+		const realKids = anchor.children.filter((kid) => kid.synthetic === undefined && kid.rewound !== true)
+		if (realKids.length > 1) {
+			for (const kid of realKids) {
+				let node = kid
+				for (let step = 0; step < 3 && node !== undefined; step += 1) {
+					path.add(node)
+					const real = node.children.filter((one) => one.synthetic === undefined && one.rewound !== true)
+					const same = real.find((one) => one.session.id === node.session.id)
+					node = same !== undefined ? same : (real.length === 1 ? real[0] : undefined)
+				}
+			}
+		}
+	}
 	const keyNodes = options.keyNodes instanceof Set ? options.keyNodes : new Set()
 	const expanded = options.expanded instanceof Set ? options.expanded : new Set()
 	const collapsed = options.collapsed instanceof Set ? options.collapsed : new Set()
@@ -219,6 +242,19 @@ function foldBranches(nodes, root, options) {
 		const chain = focusChainOf(anchor)
 		const at = chain.indexOf(anchor)
 		for (let i = Math.max(0, at - 3); i <= Math.min(chain.length - 1, at + 3); i += 1) pathKeep.add(chain[i])
+		// 分叉节点显式展开：每条直接分支各带 3 个节点（path 里已经一并加过）。
+		const realKids = anchor.children.filter((kid) => kid.synthetic === undefined && kid.rewound !== true)
+		if (realKids.length > 1) {
+			for (const kid of realKids) {
+				let node = kid
+				for (let step = 0; step < 3 && node !== undefined; step += 1) {
+					pathKeep.add(node)
+					const real = node.children.filter((one) => one.synthetic === undefined && one.rewound !== true)
+					const same = real.find((one) => one.session.id === node.session.id)
+					node = same !== undefined ? same : (real.length === 1 ? real[0] : undefined)
+				}
+			}
+		}
 		// 旁支首节点保留，这样从当前会话还能看出它接在哪条历史分叉上。
 		let branchRoot = anchor
 		for (let node = anchor.parent; node !== undefined && node.session.id === anchor.session.id; node = node.parent) branchRoot = node
@@ -327,6 +363,7 @@ export function buildGraph(sessions, currentId, cuts, adopted, tree, focusKey, f
 	let nodes = [root]
 	const nodeOf = new Map()
 	const attachOf = new Map() // 会话 → 它挂在哪个节点下
+	const liveKeyOf = new Map() // 会话 → 最后一个还在对话里的节点 key
 
 	// ① 连节点 + ② 算 depth
 	for (const session of ordered) {
@@ -363,7 +400,7 @@ export function buildGraph(sessions, currentId, cuts, adopted, tree, focusKey, f
 			nodes.push(node)
 			nodeOf.set(node.key, node)
 			previous = node
-			if (!rewound) live = node
+			if (!rewound) { live = node; liveKeyOf.set(session.id, node.key) }
 		}
 		// 【未读】这条会话跑完了、而你当时没在看它（宿主会话列表里的 `completed`）：
 		// 它最后一轮标成未读，树上是个绿点。打开这条会话宿主就清掉 completed，
@@ -477,7 +514,9 @@ export function buildGraph(sessions, currentId, cuts, adopted, tree, focusKey, f
 				if (keyFavorites.has(node.key)) reasons.push('favorite')
 				if (marked.has(node.key)) reasons.push('marked')
 				if (node.kind === 'unread') reasons.push('unread')
-				if (node.session.running === true) reasons.push('running')
+				// running 只标这条会话最后还活着的节点；整条会话的每一轮都标，会让
+				// 一个正在跑的长分支全部变成关键节点，折叠直接失效。
+				if (node.session.running === true && liveKeyOf.get(node.session.id) === node.key) reasons.push('running')
 			}
 			node.keyReasons = reasons
 			node.keyNode = reasons.length > 0

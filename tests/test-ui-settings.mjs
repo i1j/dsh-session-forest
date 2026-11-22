@@ -163,7 +163,24 @@ console.log('用例 4：改过的项有「已修改」和「重置」，重置�
 	card.unmount()
 }
 
+// ===== 用例 4b：树根 Unicode 只写自己的字段 =====
+console.log('用例 4b：树根 Unicode 只写 treeRootChar，不串到其它节点')
+{
+	const store = fakeStore()
+	const card = open(store)
+	const chars = card.findAll((el) => el.tag === 'input' && el.props.placeholder === 'Unicode / 填字')
+	check(chars.length === SHAPE_ROWS.length + SPECIAL_SHAPE_ROWS.length, `每个形状行一个字符框，实际 ${chars.length}`)
+	const rootInput = chars[SHAPE_ROWS.length + SPECIAL_SHAPE_ROWS.findIndex((row) => row.key === 'treeRoot')]
+	rootInput.value = 'X'
+	card.fire(rootInput, 'onChange', { target: rootInput })
+	await tick()
+	check(store.writes.length === 1 && store.writes[0][1] === 'treeRootChar' && store.writes[0][2] === 'X', `树根 Unicode 只该写 treeRootChar，实际 ${JSON.stringify(store.writes)}`)
+	check(chars.every((el, index) => index === SHAPE_ROWS.length + SPECIAL_SHAPE_ROWS.findIndex((row) => row.key === 'treeRoot') || el.props.value === ''), '树根 Unicode 不能回显到其它形状行')
+	card.unmount()
+}
+
 // ===== 第 6 步：用例 5 =====
+
 console.log('用例 5：颜色 / 线型 / 形状分属两组，各写各的字段')
 {
 	const store = fakeStore()

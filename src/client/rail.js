@@ -5,7 +5,7 @@ import { h, portal, react } from './runtime.js'
 import { BAND, C, Z } from './const.js'
 import { warn } from './net.js'
 import { readFavColors, readFavIcons, readFavorites, readLabels, writeFavColor, writeFavIcon, writeFavorite, writeLabel } from './labels.js'
-import { branchAction, breaksTopic, compressionStateOf, conversationOf, currentOf, cutPointOf, cutSet, escapeFrom, forkBlockedWhy, forkCutSeq, isFocusedNode, isRootKey, jumpTarget, keyOf, mergeTargets, shapeOps, treeOfSession, visibleTree, withStatus, workspaceOf } from './tree.js'
+import { branchAction, breaksTopic, compressionStateOf, conversationOf, currentOf, cutPointOf, cutSet, escapeFrom, forkBlockedWhy, forkCutSeq, indexOf, isFocusedNode, isRootKey, jumpTarget, keyOf, mergeTargets, shapeOps, treeOf, treeOfSession, visibleTree, withStatus, workspaceOf } from './tree.js'
 import { branchSpanOf, buildGraph } from './graph.js'
 import { installDiagnostics } from './diagnose.js'
 import { anchorNode, fisheye } from './elide.js'
@@ -88,7 +88,7 @@ export function Rail(props) {
 	const foldTimer = react.useRef(null)
 	const keepFold = () => { if (foldTimer.current !== null) { clearTimeout(foldTimer.current); foldTimer.current = null } }
 	const closeFoldSoon = () => { keepFold(); foldTimer.current = setTimeout(() => { foldTimer.current = null; setFoldList(null) }, 180) }
-	const openFold = (node, x, y) => { keepFold(); setFoldList({ node, x, y }) }
+	const openFold = (node, x, y) => { keepFold(); dismiss(); setFoldList({ node, x, y }) }
 	react.useEffect(() => () => { if (foldTimer.current !== null) clearTimeout(foldTimer.current) }, [])
 	// 局部细节视图：中键节点后打开。focus 是图节点，不是聊天轮次 —— 面板有自己的焦点。
 	const [local, setLocal] = react.useState(null)
@@ -349,11 +349,13 @@ export function Rail(props) {
 	const resetStamp = (() => {
 		if (outlines === undefined || !Array.isArray(outlines.sessions)) return ''
 		const treeShape = echo || (outlines && outlines.shape) || {}
-		const tree = treeOfSession(outlines.sessions, treeShape.groupOf, current)
+		// 先建一次索引：以前下面每遇到一个会话就重建一次 Map，会话一多就是 O(n²)。
+		const byId = indexOf(outlines.sessions)
+		const tree = treeOf(byId, treeShape.groupOf, current)
 		let latest = -1
 		for (const item of outlines.sessions) {
 			// 足迹按**整棵树**记：点旁支会切到别的会话，但同一棵树的足迹要一起保留 / 清零。
-			if (tree !== undefined && treeOfSession(outlines.sessions, treeShape.groupOf, item.id) !== tree) continue
+			if (tree !== undefined && treeOf(byId, treeShape.groupOf, item.id) !== tree) continue
 			for (const entry of item.turns || []) {
 				if (entry.inherited === true || entry.rewound === true) continue
 				latest = Math.max(latest, Number.isFinite(entry.seq) ? entry.seq : (entry.time || 0))
@@ -801,6 +803,7 @@ export function Rail(props) {
 		// 第二下戳同一个点才真的跳过去 —— 规矩见 pointer.js 的 tapNext。
 		const enterBrowse = () => {
 			if (node.entry === undefined) {
+				setFoldList(null)
 				setBrowse(false)
 				setClickFocus(false)
 				setBrowseKey(null)
@@ -816,6 +819,7 @@ export function Rail(props) {
 			setScrollRow(0)
 		}
 		const go = () => {
+			setFoldList(null)
 			markVisited(node.key)
 			if (canHover || tapNext(hover === null ? null : hover.node, node) === 'go') {
 				enterBrowse()
@@ -980,10 +984,12 @@ export function Rail(props) {
 				title: text,
 			}, text)
 		}
-		const popTop = Math.max(0, Math.min(height - 190, foldList.y + 10))
-		const maxHeight = Math.max(120, Math.min(420, height - popTop - 8))
+		// fixed 坐标：列表锚在标记旁边，而不是跟着 shell 的局部原点跑到左上角。
+		const anchorTop = (Number.isFinite(box.top) ? box.top : 0) + treeTop + foldList.y + 10
+		const popTop = Math.max(8, Math.min(window.innerHeight - 190, anchorTop))
+		const maxHeight = Math.max(120, Math.min(420, window.innerHeight - popTop - 8))
 		return h('div', {
-			style: { position: 'absolute', left: 'auto', right: (railWidth + 8) + 'px', top: popTop + 'px', width: '236px', maxHeight: maxHeight + 'px', overflowY: 'auto', zIndex: 3, pointerEvents: 'auto', border: '1px solid ' + C.line, borderRadius: '7px', background: C.card, boxShadow: '0 4px 16px rgba(0,0,0,.25)' },
+			style: { position: 'fixed', left: 'auto', right: (right + railWidth + 8) + 'px', top: popTop + 'px', width: '236px', maxHeight: maxHeight + 'px', overflowY: 'auto', zIndex: 3, pointerEvents: 'auto', border: '1px solid ' + C.line, borderRadius: '7px', background: C.card, boxShadow: '0 4px 16px rgba(0,0,0,.25)' },
 			onClick: (event) => event.stopPropagation(),
 			onMouseEnter: keepFold,
 			onMouseLeave: closeFoldSoon,
@@ -1044,6 +1050,8 @@ export function Rail(props) {
 					if (locked.current) return hold()
 					const rect = event.currentTarget.getBoundingClientRect()
 					const at = nodeAt(seats, event.clientX - rect.left, event.clientY - rect.top, hitW, rowH)
+					// 同一个时刻只留一个提示：指到真实节点就收起省略段列表。
+					if (foldList !== null && at !== undefined) setFoldList(null)
 					hold()   // 连"换目标"的表一起撤（见上面 hold 的注释）
 					const want = hoverNext(hover === null ? null : hover.node, at)
 					if (want === 'keep') return

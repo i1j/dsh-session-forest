@@ -1682,12 +1682,35 @@ window.__ModuleLoader__.load({
 			const question = nodes.find((node) => Array.isArray(node.keyReasons) && node.keyReasons.includes('question'))
 			if (question !== undefined) addPath(question, path)
 			for (let node = anchor; node !== undefined;) {
-				const next = node.children.find((kid) => kid.session.id === node.session.id && kid.rewound !== true)
+				// 同一会话的延续优先；没有同会话延续但只有一个真实孩子时，跨会话继续追。
+				// 分支节点被点中时，下面的几个节点常常已经在 fork 出来的子会话里；
+				// 不跨过去，焦点窗口就只剩焦点本身。
+				let next = node.children.find((kid) => kid.session.id === node.session.id && kid.rewound !== true)
+				if (next === undefined) {
+					const real = node.children.filter((kid) => kid.synthetic === undefined && kid.rewound !== true)
+					if (real.length === 1) next = real[0]
+				}
 				if (next === undefined || path.has(next)) break
 				path.add(next)
 				node = next
 			}
 
+			// 显式点中一个分叉节点时，除了同会话的延续，也把它直接分出的几条分支各向下带 3 个节点。
+			// 这些节点本来会被当成侧分支折成 -N；但用户已经点中了这个分叉，说明他在看这里。
+			if (options.focusMode === true && anchor !== undefined) {
+				const realKids = anchor.children.filter((kid) => kid.synthetic === undefined && kid.rewound !== true)
+				if (realKids.length > 1) {
+					for (const kid of realKids) {
+						let node = kid
+						for (let step = 0; step < 3 && node !== undefined; step += 1) {
+							path.add(node)
+							const real = node.children.filter((one) => one.synthetic === undefined && one.rewound !== true)
+							const same = real.find((one) => one.session.id === node.session.id)
+							node = same !== undefined ? same : (real.length === 1 ? real[0] : undefined)
+						}
+					}
+				}
+			}
 			const keyNodes = options.keyNodes instanceof Set ? options.keyNodes : new Set()
 			const expanded = options.expanded instanceof Set ? options.expanded : new Set()
 			const collapsed = options.collapsed instanceof Set ? options.collapsed : new Set()
@@ -1856,6 +1879,19 @@ window.__ModuleLoader__.load({
 				const chain = focusChainOf(anchor)
 				const at = chain.indexOf(anchor)
 				for (let i = Math.max(0, at - 3); i <= Math.min(chain.length - 1, at + 3); i += 1) pathKeep.add(chain[i])
+				// 分叉节点显式展开：每条直接分支各带 3 个节点（path 里已经一并加过）。
+				const realKids = anchor.children.filter((kid) => kid.synthetic === undefined && kid.rewound !== true)
+				if (realKids.length > 1) {
+					for (const kid of realKids) {
+						let node = kid
+						for (let step = 0; step < 3 && node !== undefined; step += 1) {
+							pathKeep.add(node)
+							const real = node.children.filter((one) => one.synthetic === undefined && one.rewound !== true)
+							const same = real.find((one) => one.session.id === node.session.id)
+							node = same !== undefined ? same : (real.length === 1 ? real[0] : undefined)
+						}
+					}
+				}
 				// 旁支首节点保留，这样从当前会话还能看出它接在哪条历史分叉上。
 				let branchRoot = anchor
 				for (let node = anchor.parent; node !== undefined && node.session.id === anchor.session.id; node = node.parent) branchRoot = node
@@ -1964,6 +2000,7 @@ window.__ModuleLoader__.load({
 			let nodes = [root]
 			const nodeOf = new Map()
 			const attachOf = new Map() // 会话 → 它挂在哪个节点下
+			const liveKeyOf = new Map() // 会话 → 最后一个还在对话里的节点 key
 
 			// ① 连节点 + ② 算 depth
 			for (const session of ordered) {
@@ -2000,7 +2037,7 @@ window.__ModuleLoader__.load({
 					nodes.push(node)
 					nodeOf.set(node.key, node)
 					previous = node
-					if (!rewound) live = node
+					if (!rewound) { live = node; liveKeyOf.set(session.id, node.key) }
 				}
 				// 【未读】这条会话跑完了、而你当时没在看它（宿主会话列表里的 `completed`）：
 				// 它最后一轮标成未读，树上是个绿点。打开这条会话宿主就清掉 completed，
@@ -2114,7 +2151,9 @@ window.__ModuleLoader__.load({
 						if (keyFavorites.has(node.key)) reasons.push('favorite')
 						if (marked.has(node.key)) reasons.push('marked')
 						if (node.kind === 'unread') reasons.push('unread')
-						if (node.session.running === true) reasons.push('running')
+						// running 只标这条会话最后还活着的节点；整条会话的每一轮都标，会让
+						// 一个正在跑的长分支全部变成关键节点，折叠直接失效。
+						if (node.session.running === true && liveKeyOf.get(node.session.id) === node.key) reasons.push('running')
 					}
 					node.keyReasons = reasons
 					node.keyNode = reasons.length > 0
@@ -8147,7 +8186,7 @@ window.__ModuleLoader__.load({
 			const foldTimer = react.useRef(null)
 			const keepFold = () => { if (foldTimer.current !== null) { clearTimeout(foldTimer.current); foldTimer.current = null } }
 			const closeFoldSoon = () => { keepFold(); foldTimer.current = setTimeout(() => { foldTimer.current = null; setFoldList(null) }, 180) }
-			const openFold = (node, x, y) => { keepFold(); setFoldList({ node, x, y }) }
+			const openFold = (node, x, y) => { keepFold(); dismiss(); setFoldList({ node, x, y }) }
 			react.useEffect(() => () => { if (foldTimer.current !== null) clearTimeout(foldTimer.current) }, [])
 			// 局部细节视图：中键节点后打开。focus 是图节点，不是聊天轮次 —— 面板有自己的焦点。
 			const [local, setLocal] = react.useState(null)
@@ -8408,11 +8447,13 @@ window.__ModuleLoader__.load({
 			const resetStamp = (() => {
 				if (outlines === undefined || !Array.isArray(outlines.sessions)) return ''
 				const treeShape = echo || (outlines && outlines.shape) || {}
-				const tree = treeOfSession(outlines.sessions, treeShape.groupOf, current)
+				// 先建一次索引：以前下面每遇到一个会话就重建一次 Map，会话一多就是 O(n²)。
+				const byId = indexOf(outlines.sessions)
+				const tree = treeOf(byId, treeShape.groupOf, current)
 				let latest = -1
 				for (const item of outlines.sessions) {
 					// 足迹按**整棵树**记：点旁支会切到别的会话，但同一棵树的足迹要一起保留 / 清零。
-					if (tree !== undefined && treeOfSession(outlines.sessions, treeShape.groupOf, item.id) !== tree) continue
+					if (tree !== undefined && treeOf(byId, treeShape.groupOf, item.id) !== tree) continue
 					for (const entry of item.turns || []) {
 						if (entry.inherited === true || entry.rewound === true) continue
 						latest = Math.max(latest, Number.isFinite(entry.seq) ? entry.seq : (entry.time || 0))
@@ -8860,6 +8901,7 @@ window.__ModuleLoader__.load({
 				// 第二下戳同一个点才真的跳过去 —— 规矩见 pointer.js 的 tapNext。
 				const enterBrowse = () => {
 					if (node.entry === undefined) {
+						setFoldList(null)
 						setBrowse(false)
 						setClickFocus(false)
 						setBrowseKey(null)
@@ -8875,6 +8917,7 @@ window.__ModuleLoader__.load({
 					setScrollRow(0)
 				}
 				const go = () => {
+					setFoldList(null)
 					markVisited(node.key)
 					if (canHover || tapNext(hover === null ? null : hover.node, node) === 'go') {
 						enterBrowse()
@@ -9039,10 +9082,12 @@ window.__ModuleLoader__.load({
 						title: text,
 					}, text)
 				}
-				const popTop = Math.max(0, Math.min(height - 190, foldList.y + 10))
-				const maxHeight = Math.max(120, Math.min(420, height - popTop - 8))
+				// fixed 坐标：列表锚在标记旁边，而不是跟着 shell 的局部原点跑到左上角。
+				const anchorTop = (Number.isFinite(box.top) ? box.top : 0) + treeTop + foldList.y + 10
+				const popTop = Math.max(8, Math.min(window.innerHeight - 190, anchorTop))
+				const maxHeight = Math.max(120, Math.min(420, window.innerHeight - popTop - 8))
 				return h('div', {
-					style: { position: 'absolute', left: 'auto', right: (railWidth + 8) + 'px', top: popTop + 'px', width: '236px', maxHeight: maxHeight + 'px', overflowY: 'auto', zIndex: 3, pointerEvents: 'auto', border: '1px solid ' + C.line, borderRadius: '7px', background: C.card, boxShadow: '0 4px 16px rgba(0,0,0,.25)' },
+					style: { position: 'fixed', left: 'auto', right: (right + railWidth + 8) + 'px', top: popTop + 'px', width: '236px', maxHeight: maxHeight + 'px', overflowY: 'auto', zIndex: 3, pointerEvents: 'auto', border: '1px solid ' + C.line, borderRadius: '7px', background: C.card, boxShadow: '0 4px 16px rgba(0,0,0,.25)' },
 					onClick: (event) => event.stopPropagation(),
 					onMouseEnter: keepFold,
 					onMouseLeave: closeFoldSoon,
@@ -9103,6 +9148,8 @@ window.__ModuleLoader__.load({
 							if (locked.current) return hold()
 							const rect = event.currentTarget.getBoundingClientRect()
 							const at = nodeAt(seats, event.clientX - rect.left, event.clientY - rect.top, hitW, rowH)
+							// 同一个时刻只留一个提示：指到真实节点就收起省略段列表。
+							if (foldList !== null && at !== undefined) setFoldList(null)
 							hold()   // 连"换目标"的表一起撤（见上面 hold 的注释）
 							const want = hoverNext(hover === null ? null : hover.node, at)
 							if (want === 'keep') return

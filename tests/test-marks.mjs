@@ -54,6 +54,12 @@ console.log('用例 2：旧值兼容与 Rail 的最终形状')
 	const theme = themeFrom({ plainChar: '◇' }, { plainChar: true })
 	check(theme.plainShape === 'char:◇', `themeFrom 该把 Unicode 合成为最终形状，实际 ${theme.plainShape}`)
 	check(pure.compressionShapeOf('normal', theme).glyph === '◇', 'Rail 的压缩形状查询该拿到 Unicode 覆盖')
+	const rootOnly = themeFrom({ treeRootChar: 'X' }, { treeRootChar: true })
+	check(rootOnly.treeRootShape === 'char:X', `树根 Unicode 只该改 treeRootShape，实际 ${rootOnly.treeRootShape}`)
+	const untouched = themeFrom({}, {})
+	for (const field of ['plainShape', 'l2Shape', 'l1Shape', 'nativeShape', 'emptyShape', 'favoriteShape']) {
+		check(rootOnly[field] === untouched[field], `树根 Unicode 不能污染 ${field}，实际 ${rootOnly[field]}`)
+	}
 	const pictured = themeFrom({ plainImage: image }, { plainImage: true })
 	check(pure.compressionShapeOf('normal', pictured).image === id, 'Rail 的压缩形状查询该拿到图片覆盖')
 	console.log('  旧 char:/img: 不丢；清空回 CSS；最终值被 Rail 读到')

@@ -66,6 +66,10 @@ console.log('用例 3：运行中 / 收藏等强信号分支自动展开')
 	const running = tree([{ id: 'RUN', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('RUN', 2, 3), running: true }])
 	const one = pure.buildGraph(running, 'S0', new Set(), {}, 'S0', 'S0:5', opts({}))
 	check(keys(one).includes('RUN:3'), '运行中的分支即使很远也要展开第一个节点')
+	const longRunning = tree([{ id: 'RUN', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('RUN', 5, 3), running: true }])
+	const long = pure.buildGraph(longRunning, 'S0', new Set(), {}, 'S0', 'S0:5', opts({}))
+	check(keys(long).includes('RUN:3') && keys(long).includes('RUN:7'), '运行中只保留分支首节点和最后存活节点')
+	check(!keys(long).includes('RUN:4') && !keys(long).includes('RUN:6'), '运行中不能把整条会话每一轮都变关键节点')
 
 	const keyed = tree([{ id: 'B', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('B', 5, 3) }])
 	const two = pure.buildGraph(keyed, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ favorites: new Set(['B:5']) }))
@@ -222,6 +226,15 @@ console.log('用例 15：展开中的分支能折回，并优先于强信号')
 	check(!keys(closed).includes('A:3'), '用户折回后强信号也不该把它重新撑开')
 	const closedFork = closed.nodes.find((node) => node.key === 'S0:2')
 	check(closedFork.branchRoots !== undefined && closedFork.branchRoots[0].key === 'A:3', '折回后仍保留 -N 入口')
+}
+
+console.log('用例 16：焦点在分支节点上时，子会话里的后续 3 个节点也要展开')
+{
+	const sessions = tree([{ id: 'F', createdAt: 2, parentId: 'S0', forkTurn: 4, turns: turns('F', 6, 5) }])
+	const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:4', opts({ focusMode: true }))
+	const all = keys(graph)
+	for (const key of ['F:5', 'F:6', 'F:7']) check(all.includes(key), `焦点后面跨会话的 ${key} 该展开`)
+	check(!all.includes('F:9'), '只展开焦点后 3 个节点，不把整条子会话全摊开')
 }
 
 console.log('用例 11：新提问即使是空 prompt，也应成为最后提问节点')
