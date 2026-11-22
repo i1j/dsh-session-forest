@@ -72,8 +72,13 @@ export function seedFromLocal(doc) {
 /** 收藏清单存哪。和改名分开存：改名是一张字典，收藏是一个集合，混在一起迟早要判类型。 */
 export const FAVORITES_KEY = 'dsh-session-forest.favorites'
 
-/** Unicode 图标的最近记录。全局一份，不按节点状态分开。 */
+/** Unicode 图标的最近记录。每种节点状态单独一份，互不串候选。 */
 export const RECENT_CHARS_KEY = 'dsh-session-forest.chars'
+
+/** 某个形状字段的最近字符存储键。 */
+export function recentCharsKey(field) {
+	return typeof field === 'string' && field !== '' ? `${RECENT_CHARS_KEY}.${field}` : RECENT_CHARS_KEY
+}
 
 /** 最近记录最多留几个。用户定的下限是 15；再多设置卡会摊成好几行。 */
 export const RECENT_CHARS_MAX = 15
@@ -101,12 +106,13 @@ export function nextRecentChars(current, char, max = RECENT_CHARS_MAX) {
 }
 
 /**
- * 读最近字符记录。坏 JSON / 不是数组都退回空。
+ * 读某个形状字段的最近字符记录。坏 JSON / 不是数组都退回空。
+ * @param field - 形状字段，如 `plainChar` / `treeRootChar`
  * @returns {string[]}
  */
-export function readRecentChars() {
+export function readRecentChars(field) {
 	try {
-		const raw = JSON.parse(localStorage.getItem(RECENT_CHARS_KEY) || '[]')
+		const raw = JSON.parse(localStorage.getItem(recentCharsKey(field)) || '[]')
 		if (!Array.isArray(raw)) return []
 		return nextRecentChars(raw, '')
 	} catch {
@@ -115,13 +121,14 @@ export function readRecentChars() {
 }
 
 /**
- * 记一个字符，并把结果写回 localStorage。
+ * 记一个字符到某个形状字段自己的候选表，并写回 localStorage。
+ * @param field - 形状字段
  * @param char - 刚输入的字符
  * @returns 新的记录
  */
-export function rememberChar(char) {
-	const next = nextRecentChars(readRecentChars(), char)
-	setItem(RECENT_CHARS_KEY, next)
+export function rememberChar(field, char) {
+	const next = nextRecentChars(readRecentChars(field), char)
+	setItem(recentCharsKey(field), next)
 	return next
 }
 

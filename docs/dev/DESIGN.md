@@ -1217,7 +1217,7 @@ image ?? char ?? shape
 - 字段：`src/host/settings.js`（每个状态 `Shape` / `Char` / `Image`）、`src/client/settings-model.js` 的 `SHAPE_ROWS` / `SPECIAL_SHAPE_ROWS`；
 - 解析：`settings-model.js` 的 `shapeLayersOf` 合成 `image ?? char ?? shape`；
 - 设置卡：`src/client/ui-settings.js` 的 `cssShapes` / `charPicker` / `imagePicker`；
-- 最近字符：`src/client/labels.js`，localStorage 键 `dsh-session-forest.chars`，最多 15 个；
+- 最近字符：`src/client/labels.js`，每个形状字段一个 localStorage 键（`dsh-session-forest.chars.<field>`），各留最多 15 个，互不串候选；
 - 测试：`tests/test-marks.mjs`（优先级、旧值兼容、清空回退、15 个记录的淘汰、设置卡三入口、话题开关）。
 
 ### 两维显示：形状管压缩，颜色 / 线型管状态

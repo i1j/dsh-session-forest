@@ -125,7 +125,7 @@ import {
 } from './shapes.js'
 import { CARD_GAP, MIN_RUN, bandWidth, boxShift, cardAnchor, edgeOrder, fitBand, glyphShift, hoverNext, nodeAt, railLayout, railRight, railRoom, reachFor, rowSlots, segments, shrinkToLane, trimRuns } from './geometry.js'
 import { PIN_SETTLE_MS, PIN_SLACK, RAIL_MARK, READ_ANIM, READ_FADE_MS, READ_HOLD_MS, READ_MELT_MS, STAR_ANIM, installBand, STAR_ANIM_MS, contentRightOf, isCovered, isRewindPending, listStamp, otherViewShown, nextReadBoundary, nudgePin, pickActiveTurn, pinActiveTurn, pinnedTurn, readAnimation, readPhase, rewindRetryDelay, runningCount, settleDelay, settlePin, starAnimation, tagOutlines, unpinActiveTurn, watchViewport } from './hooks.js'
-import { isColor, nextFavColors, nextFavIcons, nextFavorites, nextRecentChars, readFavColors, readFavIcons, readFavorites, readLabels, readRecentChars, rememberChar, RECENT_CHARS_KEY, RECENT_CHARS_MAX, writeFavColor, writeFavIcon, writeFavorite, writeLabel } from './labels.js'
+import { isColor, nextFavColors, nextFavIcons, nextFavorites, nextRecentChars, readFavColors, readFavIcons, readFavorites, readLabels, readRecentChars, recentCharsKey, rememberChar, RECENT_CHARS_KEY, RECENT_CHARS_MAX, writeFavColor, writeFavIcon, writeFavorite, writeLabel } from './labels.js'
 import { CARD_MARK, Detail, FAV_COLORS, FAV_DROP, FAV_SHAPES, FavIconRow, GAP, HexField, LEAVE_MS, MergeList, NameField, PICK, clampGlyph, favSwatch, isComposingKey, isDirty, keepsCard, shouldRefocus } from './ui-detail.js'
 import { SettingsCard } from './ui-settings.js'
 import { LocalPanel, SidebarLocalView } from './local-panel.js'
@@ -168,7 +168,7 @@ export const __pure = {
 	readFavIcons, writeFavIcon, nextFavIcons,
 	readFavColors, writeFavColor, nextFavColors, isColor,
 	// Unicode 覆盖的最近记录：新的在前、去重、最多 15 个
-	nextRecentChars, readRecentChars, rememberChar, RECENT_CHARS_KEY, RECENT_CHARS_MAX,
+	nextRecentChars, readRecentChars, recentCharsKey, rememberChar, RECENT_CHARS_KEY, RECENT_CHARS_MAX,
 	// 详情卡里能离线测的那两件事：改没改过、这一下是不是输入法在拼字
 	isDirty, isComposingKey, keepsCard, clampGlyph,
 	// 焦点被宿主抢走时抢不抢回来

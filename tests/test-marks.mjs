@@ -4,7 +4,7 @@
  * 钉住：
  *   1. 优先级 `图片 > Unicode > CSS`，清空覆盖回退；
  *   2. 旧版本存在 shape 字段里的 `char:` / `img:` 还能读；
- *   3. 最近字符全局最多 15 个，新的在前、去重；
+ *   3. 每种节点类型的最近字符最多 15 个，新的在前、去重，互不串候选；
  *   4. “显示话题边界”开关写进 showTopicBoundary，默认开。
  *
  * 跑法：node tests/test-marks.mjs
@@ -78,9 +78,11 @@ console.log('用例 3：合法值与最近 15 个')
 	check(list.length === 15, `最多该留 15 个，实际 ${list.length}`)
 	check(list[0] === 'c18' && list[list.length - 1] === 'c4', `该淘汰最旧的，实际 ${list.join(',')}`)
 	check(nextRecentChars(list, 'c5')[0] === 'c5' && nextRecentChars(list, 'c5').filter((one) => one === 'c5').length === 1, '重复的该提到最前且只留一个')
-	localStorage.removeItem(pure.RECENT_CHARS_KEY)
-	const saved = pure.rememberChar('◇')
-	check(saved[0] === '◇' && readRecentChars()[0] === '◇', 'rememberChar 该写进 localStorage 并读回来')
+	localStorage.removeItem(pure.recentCharsKey('plainChar'))
+	localStorage.removeItem(pure.recentCharsKey('treeRootChar'))
+	const saved = pure.rememberChar('plainChar', '◇')
+	check(saved[0] === '◇' && readRecentChars('plainChar')[0] === '◇', 'rememberChar 该写进该节点自己的 localStorage 并读回来')
+	check(readRecentChars('treeRootChar').length === 0, '普通轮的候选不能出现在树根的候选表里')
 	console.log('  Unicode 非空、图片只认内容哈希、15 个上限')
 }
 

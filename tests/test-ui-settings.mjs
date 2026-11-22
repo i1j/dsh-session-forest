@@ -176,6 +176,7 @@ console.log('用例 4b：树根 Unicode 只写 treeRootChar，不串到其它节
 	await tick()
 	check(store.writes.length === 1 && store.writes[0][1] === 'treeRootChar' && store.writes[0][2] === 'X', `树根 Unicode 只该写 treeRootChar，实际 ${JSON.stringify(store.writes)}`)
 	check(chars.every((el, index) => index === SHAPE_ROWS.length + SPECIAL_SHAPE_ROWS.findIndex((row) => row.key === 'treeRoot') || el.props.value === ''), '树根 Unicode 不能回显到其它形状行')
+	check(card.findAll((el) => el.tag === 'button' && el.textContent === 'X').length === 1, '树根 Unicode 候选只该出现在树根行')
 	card.unmount()
 }
 

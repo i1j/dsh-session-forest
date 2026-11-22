@@ -159,7 +159,7 @@ tree reads as one continuous chain.
 summary / L1 operation summary / native compaction. Shape expresses only this
 dimension — the defaults are square / diamond / folded square / triangle. Each
 row has three layers: CSS shape, Unicode override, then image override; clearing
-a layer falls back to the one below. The last 15 Unicode characters are kept
+a layer falls back to the one below. Each node type keeps its own last 15 Unicode characters
 globally for quick reuse.
 
 **Colors and line styles** keep the plugin's original rows: normal, current path,

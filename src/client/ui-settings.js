@@ -335,7 +335,14 @@ export function SettingsCard(props) {
 	// 「填字」那个框自己拿草稿 + 认拼字，理由见下面那段 ⚠️
 	// ⚠️ 名字别和上面那个色值回显用的 `draft` 撞 —— 两件事，两份状态。
 	const [glyph, setGlyph] = react.useState(null)
-	const [recent, setRecent] = react.useState(() => readRecentChars())
+	// 每种节点类型有自己的 Unicode 候选表；不把一份全局候选铺到所有形状行下面。
+	const [recent, setRecent] = react.useState(() => {
+		const out = {}
+		for (const row of [...SHAPE_ROWS, ...SPECIAL_SHAPE_ROWS]) out[row.char] = readRecentChars(row.char)
+		return out
+	})
+	const recentOf = (field) => (Array.isArray(recent[field]) ? recent[field] : [])
+	const remember = (field, one) => setRecent((now) => Object.assign({}, now, { [field]: rememberChar(field, one) }))
 	const composing = react.useRef(false)
 	/** 拼字落地：按码点裁到上限再写进设置。空了就清掉这一项，回到默认。 */
 	const land = (field, raw) => {
@@ -344,7 +351,7 @@ export function SettingsCard(props) {
 		if (cut === '') put(field, '')
 		else {
 			put(field, cut)
-			setRecent(rememberChar(cut))
+			remember(field, cut)
 		}
 	}
 
@@ -404,13 +411,13 @@ export function SettingsCard(props) {
 				land(field, event.target.value)
 			},
 		}),
-		h('div', { key: 'recent', style: S.recent }, recent.map((one) => h('button', {
+		h('div', { key: 'recent', style: S.recent }, recentOf(field).map((one) => h('button', {
 			key: `r-${one}`, type: 'button', disabled: !on, title: `用 ${one}`,
 			style: S.chip(now === one, on),
 			onClick: () => {
 				setGlyph({ field, value: one })
 				put(field, one)
-				setRecent(rememberChar(one))
+				remember(field, one)
 			},
 		}, one))),
 	])

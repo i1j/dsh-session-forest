@@ -576,8 +576,13 @@ window.__ModuleLoader__.load({
 		/** 收藏清单存哪。和改名分开存：改名是一张字典，收藏是一个集合，混在一起迟早要判类型。 */
 		const FAVORITES_KEY = 'dsh-session-forest.favorites'
 
-		/** Unicode 图标的最近记录。全局一份，不按节点状态分开。 */
+		/** Unicode 图标的最近记录。每种节点状态单独一份，互不串候选。 */
 		const RECENT_CHARS_KEY = 'dsh-session-forest.chars'
+
+		/** 某个形状字段的最近字符存储键。 */
+		function recentCharsKey(field) {
+			return typeof field === 'string' && field !== '' ? `${RECENT_CHARS_KEY}.${field}` : RECENT_CHARS_KEY
+		}
 
 		/** 最近记录最多留几个。用户定的下限是 15；再多设置卡会摊成好几行。 */
 		const RECENT_CHARS_MAX = 15
@@ -605,12 +610,13 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
-		 * 读最近字符记录。坏 JSON / 不是数组都退回空。
+		 * 读某个形状字段的最近字符记录。坏 JSON / 不是数组都退回空。
+		 * @param field - 形状字段，如 `plainChar` / `treeRootChar`
 		 * @returns {string[]}
 		 */
-		function readRecentChars() {
+		function readRecentChars(field) {
 			try {
-				const raw = JSON.parse(localStorage.getItem(RECENT_CHARS_KEY) || '[]')
+				const raw = JSON.parse(localStorage.getItem(recentCharsKey(field)) || '[]')
 				if (!Array.isArray(raw)) return []
 				return nextRecentChars(raw, '')
 			} catch {
@@ -619,13 +625,14 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
-		 * 记一个字符，并把结果写回 localStorage。
+		 * 记一个字符到某个形状字段自己的候选表，并写回 localStorage。
+		 * @param field - 形状字段
 		 * @param char - 刚输入的字符
 		 * @returns 新的记录
 		 */
-		function rememberChar(char) {
-			const next = nextRecentChars(readRecentChars(), char)
-			setItem(RECENT_CHARS_KEY, next)
+		function rememberChar(field, char) {
+			const next = nextRecentChars(readRecentChars(field), char)
+			setItem(recentCharsKey(field), next)
 			return next
 		}
 
@@ -7885,7 +7892,14 @@ window.__ModuleLoader__.load({
 			// 「填字」那个框自己拿草稿 + 认拼字，理由见下面那段 ⚠️
 			// ⚠️ 名字别和上面那个色值回显用的 `draft` 撞 —— 两件事，两份状态。
 			const [glyph, setGlyph] = react.useState(null)
-			const [recent, setRecent] = react.useState(() => readRecentChars())
+			// 每种节点类型有自己的 Unicode 候选表；不把一份全局候选铺到所有形状行下面。
+			const [recent, setRecent] = react.useState(() => {
+				const out = {}
+				for (const row of [...SHAPE_ROWS, ...SPECIAL_SHAPE_ROWS]) out[row.char] = readRecentChars(row.char)
+				return out
+			})
+			const recentOf = (field) => (Array.isArray(recent[field]) ? recent[field] : [])
+			const remember = (field, one) => setRecent((now) => Object.assign({}, now, { [field]: rememberChar(field, one) }))
 			const composing = react.useRef(false)
 			/** 拼字落地：按码点裁到上限再写进设置。空了就清掉这一项，回到默认。 */
 			const land = (field, raw) => {
@@ -7894,7 +7908,7 @@ window.__ModuleLoader__.load({
 				if (cut === '') put(field, '')
 				else {
 					put(field, cut)
-					setRecent(rememberChar(cut))
+					remember(field, cut)
 				}
 			}
 
@@ -7954,13 +7968,13 @@ window.__ModuleLoader__.load({
 						land(field, event.target.value)
 					},
 				}),
-				h('div', { key: 'recent', style: S.recent }, recent.map((one) => h('button', {
+				h('div', { key: 'recent', style: S.recent }, recentOf(field).map((one) => h('button', {
 					key: `r-${one}`, type: 'button', disabled: !on, title: `用 ${one}`,
 					style: S.chip(now === one, on),
 					onClick: () => {
 						setGlyph({ field, value: one })
 						put(field, one)
-						setRecent(rememberChar(one))
+						remember(field, one)
 					},
 				}, one))),
 			])
@@ -9326,7 +9340,7 @@ window.__ModuleLoader__.load({
 			readFavIcons, writeFavIcon, nextFavIcons,
 			readFavColors, writeFavColor, nextFavColors, isColor,
 			// Unicode 覆盖的最近记录：新的在前、去重、最多 15 个
-			nextRecentChars, readRecentChars, rememberChar, RECENT_CHARS_KEY, RECENT_CHARS_MAX,
+			nextRecentChars, readRecentChars, recentCharsKey, rememberChar, RECENT_CHARS_KEY, RECENT_CHARS_MAX,
 			// 详情卡里能离线测的那两件事：改没改过、这一下是不是输入法在拼字
 			isDirty, isComposingKey, keepsCard, clampGlyph,
 			// 焦点被宿主抢走时抢不抢回来
