@@ -37,11 +37,12 @@ console.log('用例 1：三层优先级与清空回退')
 
 	const categories = pure.FAVORITE_CATEGORIES
 	check(categories.some((cat) => cat.id === 'star') && categories.length > 1, '收藏类别要有 star 和各个 CSS 图形')
-	check(pure.favoriteDefaultOf({}) === 'star' && pure.favoriteStyleOf({ favoriteStyles: { star: 'char:X' } }, 'star') === 'char:X', '默认类别 / 类别样式要能分别取到')
-	check(pure.FAVORITE_CATEGORY_IDS.includes('circle') && pure.FAVORITE_CATEGORY_IDS.includes('fold2'), 'CSS 图形都该成为收藏类别')
+	check(pure.favoriteDefaultOf({}) === 'star' && pure.favoriteStyleOf({ favoriteImage: image }, 'image') === image, '默认类别 / 图片类别要能分别取到')
+	check(pure.FAVORITE_CATEGORY_IDS.includes('circle') && pure.FAVORITE_CATEGORY_IDS.includes('fold2') && pure.FAVORITE_CATEGORY_IDS.at(-1) === 'image', 'CSS 图形 + 图片构成固定类别')
+	check(pure.FAVORITE_CATEGORIES.length === pure.RECENT_CHARS_MAX, '类别数等于最近 Unicode 候选上限')
 	check(pure.favoriteDefaultOf({ favoriteDefault: 'circle' }) === 'circle' && pure.favoriteDefaultOf({ favoriteDefault: 'nope' }) === 'star', '默认收藏类别该夹回 star')
-	check(pure.favoriteStyleOf({ favoriteStyles: { circle: image } }, 'circle') === image && pure.favoriteStyleOf({ favoriteStyles: { circle: 'char:○' } }, 'square') === 'square', '类别样式独立，认不得的类别回到默认')
-	check(pure.isFavoriteStyles({ circle: 'char:○', star: image }) && !pure.isFavoriteStyles({ circle: 'nope' }), '类别样式表只收合法形状 / char / img')
+	check(pure.favoriteStyleOf({}, 'circle') === 'circle' && pure.favoriteStyleOf({}, 'image') === 'star', '形状类别即图标；图片类别没图时退回星形')
+
 	console.log('  CSS / Unicode / 图片按优先级合成；清空上层退回下层')
 }
 
@@ -167,7 +168,7 @@ console.log('用例 7：省略段 / 分支标识的字号跟随图标字号')
 	check(summaryFontOf({}) === 13, `未设置时标识该是默认 13px，实际 ${summaryFontOf({})}`)
 	check(summaryFontOf({ iconSize: 32 }) === 20, `超过标识地盘上限时该压到 20px，实际 ${summaryFontOf({ iconSize: 32 })}`)
 	check(summaryFontOf({ iconSize: 0 }) === 8, `非法小值该落到 8px，实际 ${summaryFontOf({ iconSize: 0 })}`)
-	check(branchMarkText(9) === '-9' && branchMarkText(10) === '-N', `分支 9 条写 -9、10 条写大写 -N，实际 ${branchMarkText(9)} / ${branchMarkText(10)}`)
+	check(branchMarkText(9) === '9' && branchMarkText(10) === 'N', `分支 9 条写 9、10 条写大写 N，实际 ${branchMarkText(9)} / ${branchMarkText(10)}`)
 }
 
 report()

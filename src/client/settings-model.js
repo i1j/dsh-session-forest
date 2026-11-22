@@ -6,7 +6,7 @@
  */
 import { BAND, BRANCH, DOT, ICON, LANE, ROW, ROWS, SETTINGS_NS, WHEEL } from './const.js'
 import { warn } from './net.js'
-import { CUSTOM, GLYPH_STORE_MAX, PICK_SHAPES, PICTURE, THEME, favShape, isLine, paletteOf, shapeSpec } from './shapes.js'
+import { CUSTOM, GLYPH_STORE_MAX, PICTURE, SHAPES, THEME, favShape, isLine, paletteOf, shapeSpec } from './shapes.js'
 
 /** 占位带子的档位：0..600px，每档 20。 */
 export const BANDS = Array.from({ length: (BAND.max - BAND.min) / BAND.step + 1 }, (_, i) => BAND.min + i * BAND.step)
@@ -146,10 +146,13 @@ export const isShape = (value) => typeof value === 'string' && shapeSpec(value).
  */
 export const isFavShape = (value) => typeof value === 'string' && favShape(value).value === value
 
-export const FAVORITE_CATEGORY_IDS = ['star', ...PICK_SHAPES.map((one) => one.value)]
+export const FAVORITE_CATEGORY_IDS = ['star', ...SHAPES.map((one) => one.value), 'image']
 
-/** 收藏类别：类别 id 就是它默认代表的形状；样式可以另行覆盖。 */
-export const FAVORITE_CATEGORIES = FAVORITE_CATEGORY_IDS.map((id) => ({ id, label: id === 'star' ? '星形' : id }))
+/** 收藏类别：固定一图形一类；最后一个是图片类。 */
+export const FAVORITE_CATEGORIES = FAVORITE_CATEGORY_IDS.map((id) => ({
+	id,
+	label: id === 'star' ? '星形' : id === 'image' ? '图片' : id,
+}))
 
 /** 默认收藏类别。 */
 export function favoriteDefaultOf(values) {
@@ -157,32 +160,22 @@ export function favoriteDefaultOf(values) {
 	return FAVORITE_CATEGORY_IDS.includes(raw) ? raw : 'star'
 }
 
-/** 某个收藏类别当前用的图标样式。 */
+/** 某个收藏类别当前用的图标样式。类别是固定的，只有最后一个“图片”绑定 favoriteImage。 */
 export function favoriteStyleOf(values, category) {
 	const id = FAVORITE_CATEGORY_IDS.includes(category) ? category : favoriteDefaultOf(values)
-	const styles = values === undefined || values === null ? undefined : values.favoriteStyles
-	const raw = styles && typeof styles === 'object' && !Array.isArray(styles) ? styles[id] : undefined
-	return isFavShape(raw) ? raw : id
+	if (id !== 'image') return id
+	const raw = values === undefined || values === null ? undefined : values.favoriteImage
+	return isImageValue(raw) && raw !== '' ? raw : 'star'
 }
-
-/** 收藏类别样式表是否合法：对象，值只收形状 / char: / img:。 */
-export function isFavoriteStyles(value) {
-	if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
-	for (const [key, one] of Object.entries(value)) if (!FAVORITE_CATEGORY_IDS.includes(key) || !isFavShape(one)) return false
-	return true
-}
-
 
 /** 一个值是不是"底座"的 CSS 形状：排除旧的 `char:` / `img:` 覆盖值。 */
 const isBaseShape = (row, value) => {
-	if (typeof value !== 'string' || value.startsWith(CUSTOM) || value.startsWith(PICTURE)) return false
-	return row.key === 'favorite' ? value === 'star' || isShape(value) : isShape(value)
+if (typeof value !== 'string' || value.startsWith(CUSTOM) || value.startsWith(PICTURE)) return false
+return row.key === 'favorite' ? value === 'star' || isShape(value) : isShape(value)
 }
 
-/** 字符覆盖只收非空字符串；长度上限 64 个码点，和旧的填字护栏一致。 */
 export const isCharValue = (value) => typeof value === 'string' && value.trim() !== '' && [...value].length <= GLYPH_STORE_MAX
 
-/** 图片覆盖只收 host 发的 `img:<32 位内容哈希>`；空串 = 没覆盖。 */
 export const isImageValue = (value) => typeof value === 'string' && (value === '' || /^img:[0-9a-f]{32}$/.test(value))
 
 /** 话题边界默认显示；只有用户明确关掉才不画。 */
@@ -202,14 +195,14 @@ export function summaryFontOf(values) {
 }
 
 /**
- * 分支标识的文字：数字是分支条数；超过 9 条写大写 `-N`。
+ * 分支标识的数字：超过 9 条写大写 `N`。横线由 rail.js 单独画，不再拼进文字。
  * 省略段的 `n` 是小写，两者用大小写区分"轮次"和"分支"。
  * @param count - 被折掉的分支条数
- * @returns 例如 `-1`、`-9`、`-N`
+ * @returns 例如 `1`、`9`、`N`
  */
 export function branchMarkText(count) {
 	const n = Number.isFinite(count) ? Math.trunc(count) : 0
-	return n > 9 ? '-N' : '-' + n
+	return n > 9 ? 'N' : String(n)
 }
 
 /**
@@ -325,9 +318,9 @@ export const FIELDS = [
 	{ field: 'favoriteIconSize', kind: 'legacy', fallback: 0, accept: (value) => Number.isFinite(value), hint: '' },
 	{ field: 'favoriteShape', kind: 'legacy', fallback: 'star', accept: (value) => typeof value === 'string', hint: '' },
 	{ field: 'favoriteChar', kind: 'legacy', fallback: '', accept: (value) => typeof value === 'string', hint: '' },
-	{ field: 'favoriteImage', kind: 'legacy', fallback: '', accept: (value) => typeof value === 'string', hint: '' },
 	{ field: 'favoriteDefault', kind: 'favoriteDefault', fallback: 'star', accept: (value) => FAVORITE_CATEGORY_IDS.includes(value), hint: '' },
-	{ field: 'favoriteStyles', kind: 'favoriteStyles', fallback: {}, accept: isFavoriteStyles, hint: '' },
+	{ field: 'favoriteImage', kind: 'image', fallback: '', accept: isImageValue, hint: '' },
+	{ field: 'favoriteStyles', kind: 'legacy', fallback: {}, accept: (value) => value !== null && typeof value === 'object', hint: '' },
 	// 形状：每行三层，CSS 基准 + Unicode 覆盖 + 图片覆盖。形状选择器只写 CSS 那一层；
 	// char / image 字段留着给设置卡和 themeFrom 读，不混进 range / switch 的通用循环。
 	...SHAPE_ROWS.flatMap((row) => [

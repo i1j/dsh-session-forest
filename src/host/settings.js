@@ -94,9 +94,9 @@ const FIELDS = {
 	favoriteIconSize: Schema.natural().max(32).default(0).description('旧版收藏图标字号（已废弃，忽略）'),
 	favoriteShape: Schema.string().default('star').description('旧版收藏图标形状（已废弃，忽略）'),
 	favoriteChar: Schema.string().default('').description('旧版收藏 Unicode（已废弃，忽略）'),
-	favoriteImage: Schema.string().default('').description('旧版收藏图片（已废弃，忽略）'),
+	favoriteImage: Schema.string().default('').description('图片收藏类别使用的图片'),
 	favoriteDefault: Schema.string().default('star').description('默认收藏类别 id'),
-	favoriteStyles: Schema.dict(Schema.string()).default({}).description('每个收藏类别自己的图标样式：形状 id / char:<字> / img:<id>'),
+	favoriteStyles: Schema.dict(Schema.string()).default({}).description('旧版收藏类别样式（已废弃，忽略）'),
 }
 
 export const SETTINGS_SCHEMA = Schema.object(Object.fromEntries(Object.entries(FIELDS).map(([name, field]) => [name, live(field)])))

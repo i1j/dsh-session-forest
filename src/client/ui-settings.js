@@ -339,7 +339,6 @@ export function SettingsCard(props) {
 	const [recent, setRecent] = react.useState(() => {
 		const out = {}
 		for (const row of [...SHAPE_ROWS, ...SPECIAL_SHAPE_ROWS]) out[row.char] = readRecentChars(row.char)
-		for (const cat of FAVORITE_CATEGORIES) { const field = 'favoriteStyles.' + cat.id; out[field] = readRecentChars(field) }
 		return out
 	})
 	const recentOf = (field) => (Array.isArray(recent[field]) ? recent[field] : [])
@@ -540,36 +539,7 @@ export function SettingsCard(props) {
 	}
 
 	// ===== 收藏类别 =====
-	// 类别 id 就是它默认代表的形状；每个类别可以单独换 CSS / Unicode / 图片。
-	// 这不会重写收藏点本身：点上的 favoriteIcon 存的是类别 id，换样式时整类一起换。
-	const categoryStyles = () => {
-		const raw = valueOf('favoriteStyles')
-		return raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
-	}
-	const categoryStyle = (id) => favoriteStyleOf({ favoriteStyles: categoryStyles(), favoriteDefault: valueOf('favoriteDefault') }, id)
-	const categoryChar = (style) => (typeof style === 'string' && style.startsWith(CUSTOM) ? style.slice(CUSTOM.length) : '')
-	const categoryImage = (style) => (typeof style === 'string' && style.startsWith(PICTURE) ? style : '')
-	const setCategoryStyle = (id, value) => {
-		const next = Object.assign({}, categoryStyles())
-		if (value === '' || value === id) delete next[id]
-		else next[id] = value
-		put('favoriteStyles', next)
-	}
-	const favoriteCategoryRow = (cat) => {
-		const field = 'favoriteStyles.' + cat.id
-		const style = categoryStyle(cat.id)
-		const commit = (_field, value) => setCategoryStyle(cat.id, value)
-		const tint = valueOf('favoriteColor')
-		return h('div', { key: 'fav-' + cat.id, style: S.field }, [
-			head('收藏类别：' + cat.label, '', []),
-			h('div', { key: 'sh', style: S.inline }, [
-				h('span', { key: 'l', style: S.inlineLabel }, '图标'),
-				cssShapes(field, style, tint, false, cat.id === 'star' ? ['star'] : [], undefined, commit),
-			]),
-			charPicker(field, categoryChar(style), commit),
-			imagePicker(field, categoryImage(style), tint, undefined, commit),
-		])
-	}
+	// 类别固定：星形 + 所有 CSS 形状 + 最后一个图片类。没有每类单独的图标设置。
 	const favoriteDefaultRow = () => {
 		const now = valueOf('favoriteDefault')
 		return h('div', { key: 'fav-default', style: S.field }, [
@@ -580,6 +550,13 @@ export function SettingsCard(props) {
 					onChange: (event) => put('favoriteDefault', event.target.value),
 				}, FAVORITE_CATEGORIES.map((cat) => h('option', { key: cat.id, value: cat.id }, cat.label))),
 			]),
+		])
+	}
+	const favoriteImageRow = () => {
+		const now = valueOf('favoriteImage')
+		return h('div', { key: 'fav-image', style: S.field }, [
+			head('收藏类别：图片（最后一个）', '', []),
+			imagePicker('favoriteImage', now, valueOf('favoriteColor')),
 		])
 	}
 
@@ -608,7 +585,7 @@ export function SettingsCard(props) {
 					...FIELDS.filter((spec) => spec.kind === 'switch').map(flag),
 					group('shape', '压缩与摘要形状', '每行三层：CSS 形状打底，Unicode 覆盖优先级更高，图片再盖住前两者；清空覆盖就退回下一层。', SHAPE_ROWS.map(shapeRow)),
 					group('special', '特殊形状', '空节点和根节点不是压缩状态，但同样可以挑形状。', SPECIAL_SHAPE_ROWS.map(shapeRow)),
-					group('favorite', '收藏类别', '每个 CSS 图形就是一个收藏类别；也可以给类别填 Unicode 或图片。点击收藏使用默认类别，悬停星标可切换。', [favoriteDefaultRow(), ...FAVORITE_CATEGORIES.map(favoriteCategoryRow)]),
+					group('favorite', '收藏类别', '类别固定一一对应：星形、各个 CSS 形状，最后一个类别绑定图片。只需选择默认类别；点击收藏使用默认类别，悬停星标可切换。', [favoriteDefaultRow(), favoriteImageRow()]),
 					group('ink', '颜色与线型', '颜色和线型画在节点形状的轮廓上；图片形状没有轮廓，线型对它不生效。', INK_ROWS.map(inkRow)),
 					failed === '' ? null : h('p', { key: 'e', style: S.note, role: 'status' }, `保存失败：${failed}`),
 					on ? null : h('p', { key: 'w', style: S.note, role: 'status' }, `设置暂时不可写（状态 ${state.status || '未连接'}，模式 ${state.mode || '未知'}）。树按默认值画。`),

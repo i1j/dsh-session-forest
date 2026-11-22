@@ -22,7 +22,7 @@
 import { check, h, loadClient, mount, report, tick } from './test-kit.mjs'
 
 const { __pure: pure } = await loadClient()
-const { SettingsCard, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, FAVORITE_CATEGORIES, INK_ROWS, DOT_STEPS, LANE_STEPS, ICON_STEPS, BRANCH_COLUMNS, WHEEL_STEPS, ROW_STEPS, ROW_COUNTS, DOT, LANE, ICON, BRANCH, WHEEL, ROW, ROWS } = pure
+const { SettingsCard, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, INK_ROWS, DOT_STEPS, LANE_STEPS, ICON_STEPS, BRANCH_COLUMNS, WHEEL_STEPS, ROW_STEPS, ROW_COUNTS, DOT, LANE, ICON, BRANCH, WHEEL, ROW, ROWS } = pure
 
 // ===== 第 1 步：假 store =====
 
@@ -169,7 +169,7 @@ console.log('用例 4b：树根 Unicode 只写 treeRootChar，不串到其它节
 	const store = fakeStore()
 	const card = open(store)
 	const chars = card.findAll((el) => el.tag === 'input' && el.props.placeholder === 'Unicode / 填字')
-	check(chars.length === SHAPE_ROWS.length + SPECIAL_SHAPE_ROWS.length + FAVORITE_CATEGORIES.length, `每个形状行一个字符框，实际 ${chars.length}`)
+	check(chars.length === SHAPE_ROWS.length + SPECIAL_SHAPE_ROWS.length, `每个形状行一个字符框，实际 ${chars.length}`)
 	const rootInput = chars[SHAPE_ROWS.length + SPECIAL_SHAPE_ROWS.findIndex((row) => row.key === 'treeRoot')]
 	rootInput.value = 'X'
 	card.fire(rootInput, 'onChange', { target: rootInput })
@@ -187,7 +187,7 @@ console.log('用例 4c：收藏类别与默认类别')
 	const store = fakeStore()
 	const card = open(store)
 	check(card.byText('默认收藏类别') !== undefined, '收藏类别组该有默认类别选择')
-	for (const cat of FAVORITE_CATEGORIES) check(card.byText('收藏类别：' + cat.label) !== undefined, `收藏类别组该有 ${cat.label}`)
+	check(card.byText('收藏类别：图片（最后一个）') !== undefined, '最后一个类别该是图片类')
 	const pick = card.find((el) => el.tag === 'select' && el.props['aria-label'] === '默认收藏类别')
 	check(pick !== undefined, '默认收藏类别该是下拉框')
 	pick.value = 'circle'
@@ -232,8 +232,6 @@ console.log('用例 5：颜色 / 线型 / 形状分属两组，各写各的字�
 
 	// 旧的折纸模式 / L1 开关已经删掉，不再有按钮式总开关
 	check(card.findAll((el) => el.props['aria-label'] === '折纸形状' || el.props['aria-label'] === 'L1 折叠记号').length === 0, '不该再有折纸 / L1 按钮开关')
-	// 收藏形状仍出现在特殊形状组
-	check(card.byTitle('star') !== undefined, '收藏形状组该有 star 这一格')
 	card.unmount()
 }
 

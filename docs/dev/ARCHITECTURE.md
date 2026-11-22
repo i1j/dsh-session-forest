@@ -82,7 +82,7 @@ npm test          # 先构建再跑全部测试脚本
 | `panel-bridge.js` | Rail → 右侧栏局部页的当前树快照（只传引用，不读盘） |
 | `local-panel.js` | 局部细节视图：整棵树 + `/detail` 摘要卡 |
 | `ui-settings.js` | 设置卡片 |
-| `rail.js` | 树本体；连线颜色 `lineInk`、省略段 `n` / 分支 `-N` 标识和省略点都从这里画；`markVisited` 统一记录点击足迹 |
+| `rail.js` | 树本体；连线颜色 `lineInk`、省略段 `n` / 分支 N 标识和省略点都从这里画；`markVisited` 统一记录点击足迹 |
 | `pure.js` | 离线测试出口 `__pure` |
 | `apply.js` | 宿主 API 转调层 + 挂 slot |
 
@@ -193,7 +193,7 @@ node tests/test-card.mjs        # 单跑一个文件（之前记得 npm run buil
 | 两半契约 | `tests/test-contract.mjs` | 设置字段 / 默认值 / 上下限两边一致、路由两边一致、SETTINGS_NS = entry id = 包名、`__pure` 没有 undefined |
 | 纯函数 | 其余 `tests/test-*.mjs` | 建图、省略、几何、折叠、撤回、合并、HTTP 外壳、生命周期…… |
 | 组件交互 | `tests/test-card.mjs`、`tests/test-ui-settings.mjs`、`tests/test-marks.mjs` | 组件用 `tests/kit/react-lite.mjs`（极简 react）+ `tests/kit/dom-lite.mjs`（假 DOM）真的挂起来，派事件看回调；三层图例与话题开关在 `test-marks.mjs` |
-| 折叠标识 | `tests/test-fold-tree.mjs`、`tests/test-marks.mjs` | gap label 的 `n`、`branchMarkText` 的 `-N`、字号 8–20 的边界；模型与渲染文案各钉一头 |
+| 折叠标识 | `tests/test-fold-tree.mjs`、`tests/test-marks.mjs` | gap label 的 `n`、`branchMarkText` 的 N、字号 8–20 的边界；模型与渲染文案各钉一头 |
 
 共用的东西都在 `tests/test-kit.mjs`：
 

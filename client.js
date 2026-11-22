@@ -6122,10 +6122,13 @@ window.__ModuleLoader__.load({
 		 */
 		const isFavShape = (value) => typeof value === 'string' && favShape(value).value === value
 
-		const FAVORITE_CATEGORY_IDS = ['star', ...PICK_SHAPES.map((one) => one.value)]
+		const FAVORITE_CATEGORY_IDS = ['star', ...SHAPES.map((one) => one.value), 'image']
 
-		/** 收藏类别：类别 id 就是它默认代表的形状；样式可以另行覆盖。 */
-		const FAVORITE_CATEGORIES = FAVORITE_CATEGORY_IDS.map((id) => ({ id, label: id === 'star' ? '星形' : id }))
+		/** 收藏类别：固定一图形一类；最后一个是图片类。 */
+		const FAVORITE_CATEGORIES = FAVORITE_CATEGORY_IDS.map((id) => ({
+			id,
+			label: id === 'star' ? '星形' : id === 'image' ? '图片' : id,
+		}))
 
 		/** 默认收藏类别。 */
 		function favoriteDefaultOf(values) {
@@ -6133,32 +6136,22 @@ window.__ModuleLoader__.load({
 			return FAVORITE_CATEGORY_IDS.includes(raw) ? raw : 'star'
 		}
 
-		/** 某个收藏类别当前用的图标样式。 */
+		/** 某个收藏类别当前用的图标样式。类别是固定的，只有最后一个“图片”绑定 favoriteImage。 */
 		function favoriteStyleOf(values, category) {
 			const id = FAVORITE_CATEGORY_IDS.includes(category) ? category : favoriteDefaultOf(values)
-			const styles = values === undefined || values === null ? undefined : values.favoriteStyles
-			const raw = styles && typeof styles === 'object' && !Array.isArray(styles) ? styles[id] : undefined
-			return isFavShape(raw) ? raw : id
+			if (id !== 'image') return id
+			const raw = values === undefined || values === null ? undefined : values.favoriteImage
+			return isImageValue(raw) && raw !== '' ? raw : 'star'
 		}
-
-		/** 收藏类别样式表是否合法：对象，值只收形状 / char: / img:。 */
-		function isFavoriteStyles(value) {
-			if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
-			for (const [key, one] of Object.entries(value)) if (!FAVORITE_CATEGORY_IDS.includes(key) || !isFavShape(one)) return false
-			return true
-		}
-
 
 		/** 一个值是不是"底座"的 CSS 形状：排除旧的 `char:` / `img:` 覆盖值。 */
 		const isBaseShape = (row, value) => {
-			if (typeof value !== 'string' || value.startsWith(CUSTOM) || value.startsWith(PICTURE)) return false
-			return row.key === 'favorite' ? value === 'star' || isShape(value) : isShape(value)
+		if (typeof value !== 'string' || value.startsWith(CUSTOM) || value.startsWith(PICTURE)) return false
+		return row.key === 'favorite' ? value === 'star' || isShape(value) : isShape(value)
 		}
 
-		/** 字符覆盖只收非空字符串；长度上限 64 个码点，和旧的填字护栏一致。 */
 		const isCharValue = (value) => typeof value === 'string' && value.trim() !== '' && [...value].length <= GLYPH_STORE_MAX
 
-		/** 图片覆盖只收 host 发的 `img:<32 位内容哈希>`；空串 = 没覆盖。 */
 		const isImageValue = (value) => typeof value === 'string' && (value === '' || /^img:[0-9a-f]{32}$/.test(value))
 
 		/** 话题边界默认显示；只有用户明确关掉才不画。 */
@@ -6178,14 +6171,14 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
-		 * 分支标识的文字：数字是分支条数；超过 9 条写大写 `-N`。
+		 * 分支标识的数字：超过 9 条写大写 `N`。横线由 rail.js 单独画，不再拼进文字。
 		 * 省略段的 `n` 是小写，两者用大小写区分"轮次"和"分支"。
 		 * @param count - 被折掉的分支条数
-		 * @returns 例如 `-1`、`-9`、`-N`
+		 * @returns 例如 `1`、`9`、`N`
 		 */
 		function branchMarkText(count) {
 			const n = Number.isFinite(count) ? Math.trunc(count) : 0
-			return n > 9 ? '-N' : '-' + n
+			return n > 9 ? 'N' : String(n)
 		}
 
 		/**
@@ -6301,9 +6294,9 @@ window.__ModuleLoader__.load({
 			{ field: 'favoriteIconSize', kind: 'legacy', fallback: 0, accept: (value) => Number.isFinite(value), hint: '' },
 			{ field: 'favoriteShape', kind: 'legacy', fallback: 'star', accept: (value) => typeof value === 'string', hint: '' },
 			{ field: 'favoriteChar', kind: 'legacy', fallback: '', accept: (value) => typeof value === 'string', hint: '' },
-			{ field: 'favoriteImage', kind: 'legacy', fallback: '', accept: (value) => typeof value === 'string', hint: '' },
 			{ field: 'favoriteDefault', kind: 'favoriteDefault', fallback: 'star', accept: (value) => FAVORITE_CATEGORY_IDS.includes(value), hint: '' },
-			{ field: 'favoriteStyles', kind: 'favoriteStyles', fallback: {}, accept: isFavoriteStyles, hint: '' },
+			{ field: 'favoriteImage', kind: 'image', fallback: '', accept: isImageValue, hint: '' },
+			{ field: 'favoriteStyles', kind: 'legacy', fallback: {}, accept: (value) => value !== null && typeof value === 'object', hint: '' },
 			// 形状：每行三层，CSS 基准 + Unicode 覆盖 + 图片覆盖。形状选择器只写 CSS 那一层；
 			// char / image 字段留着给设置卡和 themeFrom 读，不混进 range / switch 的通用循环。
 			...SHAPE_ROWS.flatMap((row) => [
@@ -7942,7 +7935,6 @@ window.__ModuleLoader__.load({
 			const [recent, setRecent] = react.useState(() => {
 				const out = {}
 				for (const row of [...SHAPE_ROWS, ...SPECIAL_SHAPE_ROWS]) out[row.char] = readRecentChars(row.char)
-				for (const cat of FAVORITE_CATEGORIES) { const field = 'favoriteStyles.' + cat.id; out[field] = readRecentChars(field) }
 				return out
 			})
 			const recentOf = (field) => (Array.isArray(recent[field]) ? recent[field] : [])
@@ -8143,36 +8135,7 @@ window.__ModuleLoader__.load({
 			}
 
 			// ===== 收藏类别 =====
-			// 类别 id 就是它默认代表的形状；每个类别可以单独换 CSS / Unicode / 图片。
-			// 这不会重写收藏点本身：点上的 favoriteIcon 存的是类别 id，换样式时整类一起换。
-			const categoryStyles = () => {
-				const raw = valueOf('favoriteStyles')
-				return raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
-			}
-			const categoryStyle = (id) => favoriteStyleOf({ favoriteStyles: categoryStyles(), favoriteDefault: valueOf('favoriteDefault') }, id)
-			const categoryChar = (style) => (typeof style === 'string' && style.startsWith(CUSTOM) ? style.slice(CUSTOM.length) : '')
-			const categoryImage = (style) => (typeof style === 'string' && style.startsWith(PICTURE) ? style : '')
-			const setCategoryStyle = (id, value) => {
-				const next = Object.assign({}, categoryStyles())
-				if (value === '' || value === id) delete next[id]
-				else next[id] = value
-				put('favoriteStyles', next)
-			}
-			const favoriteCategoryRow = (cat) => {
-				const field = 'favoriteStyles.' + cat.id
-				const style = categoryStyle(cat.id)
-				const commit = (_field, value) => setCategoryStyle(cat.id, value)
-				const tint = valueOf('favoriteColor')
-				return h('div', { key: 'fav-' + cat.id, style: S.field }, [
-					head('收藏类别：' + cat.label, '', []),
-					h('div', { key: 'sh', style: S.inline }, [
-						h('span', { key: 'l', style: S.inlineLabel }, '图标'),
-						cssShapes(field, style, tint, false, cat.id === 'star' ? ['star'] : [], undefined, commit),
-					]),
-					charPicker(field, categoryChar(style), commit),
-					imagePicker(field, categoryImage(style), tint, undefined, commit),
-				])
-			}
+			// 类别固定：星形 + 所有 CSS 形状 + 最后一个图片类。没有每类单独的图标设置。
 			const favoriteDefaultRow = () => {
 				const now = valueOf('favoriteDefault')
 				return h('div', { key: 'fav-default', style: S.field }, [
@@ -8183,6 +8146,13 @@ window.__ModuleLoader__.load({
 							onChange: (event) => put('favoriteDefault', event.target.value),
 						}, FAVORITE_CATEGORIES.map((cat) => h('option', { key: cat.id, value: cat.id }, cat.label))),
 					]),
+				])
+			}
+			const favoriteImageRow = () => {
+				const now = valueOf('favoriteImage')
+				return h('div', { key: 'fav-image', style: S.field }, [
+					head('收藏类别：图片（最后一个）', '', []),
+					imagePicker('favoriteImage', now, valueOf('favoriteColor')),
 				])
 			}
 
@@ -8211,7 +8181,7 @@ window.__ModuleLoader__.load({
 							...FIELDS.filter((spec) => spec.kind === 'switch').map(flag),
 							group('shape', '压缩与摘要形状', '每行三层：CSS 形状打底，Unicode 覆盖优先级更高，图片再盖住前两者；清空覆盖就退回下一层。', SHAPE_ROWS.map(shapeRow)),
 							group('special', '特殊形状', '空节点和根节点不是压缩状态，但同样可以挑形状。', SPECIAL_SHAPE_ROWS.map(shapeRow)),
-							group('favorite', '收藏类别', '每个 CSS 图形就是一个收藏类别；也可以给类别填 Unicode 或图片。点击收藏使用默认类别，悬停星标可切换。', [favoriteDefaultRow(), ...FAVORITE_CATEGORIES.map(favoriteCategoryRow)]),
+							group('favorite', '收藏类别', '类别固定一一对应：星形、各个 CSS 形状，最后一个类别绑定图片。只需选择默认类别；点击收藏使用默认类别，悬停星标可切换。', [favoriteDefaultRow(), favoriteImageRow()]),
 							group('ink', '颜色与线型', '颜色和线型画在节点形状的轮廓上；图片形状没有轮廓，线型对它不生效。', INK_ROWS.map(inkRow)),
 							failed === '' ? null : h('p', { key: 'e', style: S.note, role: 'status' }, `保存失败：${failed}`),
 							on ? null : h('p', { key: 'w', style: S.note, role: 'status' }, `设置暂时不可写（状态 ${state.status || '未连接'}，模式 ${state.mode || '未知'}）。树按默认值画。`),
@@ -9083,27 +9053,35 @@ window.__ModuleLoader__.load({
 					onMouseDown: (event) => { if (event.button === 1) event.preventDefault() },
 					onAuxClick: (event) => { if (event.button === 1) { event.preventDefault(); event.stopPropagation(); openLocal(node) } },
 				}))
-				// 分支标识放在父子节点之间的连接线上：用与线段同色的 `-`，右侧接分叉数。
+				// 分支标识：画在分支节点同一行，横线 + 粗体数字；不再用 -N 文本贴在分叉点下方。
 				const hiddenBranches = node.branchRoots || []
 				if (hiddenBranches.length > 0) {
-					// 标识和它下面那条竖线同色。父节点在路径上但下面接的是灰分支时，不能还用蓝。
+					const branchRoot = hiddenBranches[0]
 					const branchChild = (node.children || []).find((child) => view.shown.has(child) && child.column === node.column)
 					const branchInk = lineInk(branchChild === undefined ? node.active : branchChild.active === true)
 					const branchLine = Math.max(1, Math.round(markerPx * 1.25))
-					const branchTop = y + rowH / 2 - branchLine / 2
-					// 分支数量用大写 N；省略轮次用小写 n（见 graph.js 的 gap label）。
-					const branchText = branchMarkText(hiddenBranches.length)
+					const branchRow = rowOfNode(branchRoot)
+					const branchY = Number.isFinite(branchRow) ? yOf(branchRow) : y
+					const branchX = xOf(branchRoot.column)
+					const text = branchMarkText(hiddenBranches.length)
+					const textW = Math.max(7, Math.round(markerPx * (text === 'N' ? 0.9 : 0.62)))
+					const lineW = Math.max(6, Math.round(markerPx * 0.8))
+					const left = branchX - lineW - textW - 3
 					parts.push(h('span', {
-						key: `br${node.key}`,
-						style: { position: 'absolute', left: `${x}px`, top: `${branchTop}px`, color: branchInk, font: `${markerPx}px/${branchLine}px -apple-system,"Segoe UI","PingFang SC",sans-serif`, whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
+						key: 'brline' + node.key,
+						style: { position: 'absolute', left: left + 'px', top: (branchY - 0.5) + 'px', width: lineW + 'px', height: '1px', background: branchInk, pointerEvents: 'none', zIndex: 1 },
+					}))
+					parts.push(h('span', {
+						key: 'br' + node.key,
+						style: { position: 'absolute', left: (left + lineW + 3) + 'px', top: (branchY - branchLine / 2) + 'px', color: branchInk, font: '700 ' + markerPx + 'px/' + branchLine + 'px -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
 						TAPPABLE,
-						title: `还有 ${hiddenBranches.length} 条分支，点开`,
+						title: '还有 ' + hiddenBranches.length + ' 条分支，点开',
 						onClick: (event) => {
 							event.stopPropagation()
 							setExpandedBranches((now) => { const expand = new Set(now); for (const one of hiddenBranches) expand.add(one.key); return expand })
 							setCollapsedBranches((now) => { const next = new Set(now); for (const one of hiddenBranches) next.delete(one.key); return next })
 						},
-					}, branchText))
+					}, text))
 				}
 				// 已展开分支的“折回”点击区：不画额外字符，只让分支拐角本身变成可点区域。
 				// 拐角在子列与父行中心的交点（┌ / ┬ 所在的位置），透明命中区盖住这个接缝。
@@ -9458,7 +9436,7 @@ window.__ModuleLoader__.load({
 			// 未读节点读过之后的三段式节奏
 			readPhase, readAnimation, nextReadBoundary, READ_ANIM, READ_HOLD_MS, READ_FADE_MS, READ_MELT_MS,
 			// 设置（SETTINGS_NS 同时是 0.2 宿主眼里的 entry id，测试要核它）
-			SETTINGS_NS, settingsStore, scaleZ, DOT_STEPS, LANE_STEPS, ICON_STEPS, ICON_OVERRIDES, dotPxOf, laneWidthOf, iconSizeOf, iconSizeText, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, FAVORITE_CATEGORIES, FAVORITE_CATEGORY_IDS, favoriteDefaultOf, favoriteStyleOf, isFavoriteStyles, INK_ROWS, shapeLayersOf, isCharValue, isImageValue, branchMarkText, summaryFontOf, topicBoundaryOn, Z, C,
+			SETTINGS_NS, settingsStore, scaleZ, DOT_STEPS, LANE_STEPS, ICON_STEPS, ICON_OVERRIDES, dotPxOf, laneWidthOf, iconSizeOf, iconSizeText, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, FAVORITE_CATEGORIES, FAVORITE_CATEGORY_IDS, favoriteDefaultOf, favoriteStyleOf, INK_ROWS, shapeLayersOf, isCharValue, isImageValue, branchMarkText, summaryFontOf, topicBoundaryOn, Z, C,
 			ROW, ROWS, DOT, LANE, ICON, BRANCH, BRANCH_COLUMNS, WHEEL, WHEEL_STEPS, ROW_STEPS, ROW_COUNTS, rowText, rowsText, rowSpacingOf, rowPitchOf, visibleRows,
 			// 给树留的带子：档位、读数、实际宽度的夹法、往宿主 DOM 上垫 padding 的那段样式
 			BAND, BANDS, bandText, bandWidth, installBand,

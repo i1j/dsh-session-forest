@@ -879,27 +879,35 @@ export function Rail(props) {
 			onMouseDown: (event) => { if (event.button === 1) event.preventDefault() },
 			onAuxClick: (event) => { if (event.button === 1) { event.preventDefault(); event.stopPropagation(); openLocal(node) } },
 		}))
-		// 分支标识放在父子节点之间的连接线上：用与线段同色的 `-`，右侧接分叉数。
+		// 分支标识：画在分支节点同一行，横线 + 粗体数字；不再用 -N 文本贴在分叉点下方。
 		const hiddenBranches = node.branchRoots || []
 		if (hiddenBranches.length > 0) {
-			// 标识和它下面那条竖线同色。父节点在路径上但下面接的是灰分支时，不能还用蓝。
+			const branchRoot = hiddenBranches[0]
 			const branchChild = (node.children || []).find((child) => view.shown.has(child) && child.column === node.column)
 			const branchInk = lineInk(branchChild === undefined ? node.active : branchChild.active === true)
 			const branchLine = Math.max(1, Math.round(markerPx * 1.25))
-			const branchTop = y + rowH / 2 - branchLine / 2
-			// 分支数量用大写 N；省略轮次用小写 n（见 graph.js 的 gap label）。
-			const branchText = branchMarkText(hiddenBranches.length)
+			const branchRow = rowOfNode(branchRoot)
+			const branchY = Number.isFinite(branchRow) ? yOf(branchRow) : y
+			const branchX = xOf(branchRoot.column)
+			const text = branchMarkText(hiddenBranches.length)
+			const textW = Math.max(7, Math.round(markerPx * (text === 'N' ? 0.9 : 0.62)))
+			const lineW = Math.max(6, Math.round(markerPx * 0.8))
+			const left = branchX - lineW - textW - 3
 			parts.push(h('span', {
-				key: `br${node.key}`,
-				style: { position: 'absolute', left: `${x}px`, top: `${branchTop}px`, color: branchInk, font: `${markerPx}px/${branchLine}px -apple-system,"Segoe UI","PingFang SC",sans-serif`, whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
+				key: 'brline' + node.key,
+				style: { position: 'absolute', left: left + 'px', top: (branchY - 0.5) + 'px', width: lineW + 'px', height: '1px', background: branchInk, pointerEvents: 'none', zIndex: 1 },
+			}))
+			parts.push(h('span', {
+				key: 'br' + node.key,
+				style: { position: 'absolute', left: (left + lineW + 3) + 'px', top: (branchY - branchLine / 2) + 'px', color: branchInk, font: '700 ' + markerPx + 'px/' + branchLine + 'px -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
 				TAPPABLE,
-				title: `还有 ${hiddenBranches.length} 条分支，点开`,
+				title: '还有 ' + hiddenBranches.length + ' 条分支，点开',
 				onClick: (event) => {
 					event.stopPropagation()
 					setExpandedBranches((now) => { const expand = new Set(now); for (const one of hiddenBranches) expand.add(one.key); return expand })
 					setCollapsedBranches((now) => { const next = new Set(now); for (const one of hiddenBranches) next.delete(one.key); return next })
 				},
-			}, branchText))
+			}, text))
 		}
 		// 已展开分支的“折回”点击区：不画额外字符，只让分支拐角本身变成可点区域。
 		// 拐角在子列与父行中心的交点（┌ / ┬ 所在的位置），透明命中区盖住这个接缝。
