@@ -61,6 +61,14 @@ export async function collect(ctx, cwd) {
 		const rewind = rewindStateOf(busy, header.id)
 		// CA-slim 的话题边界是插件自己的 sidecar（只读、坏行忽略），不是会话事件。
 		const turns = applyTopicStarts(markRewound(outline.turns, rewind.ranges), topicStartsOf(header.id))
+		// /outlines 只发图上要用的字段；长提问 / 回答 / 摘要走按需的 /detail。
+		const publicTurns = turns.map((entry) => {
+			const copy = Object.assign({}, entry)
+			delete copy.promptFull
+			delete copy.answer
+			delete copy.summary
+			return copy
+		})
 		sessions.push({
 			id: header.id,
 			cwd: header.cwd,
@@ -71,7 +79,7 @@ export async function collect(ctx, cwd) {
 			// 岔路点按**这条分支自己的眼光**算：它撤掉了继承来的轮，岔路点就往前挪
 			forkTurn: effectiveForkTurn(turns),
 			model: outline.model,
-			turns,
+			turns: publicTurns,
 			// 这一轮没敢读旁车（它正在跑）。前端据此给个提示，并等它跑完再来拉一次。
 			...(rewind.pending ? { rewindPending: true } : {}),
 			// 正在跑的对话不给合并 —— 合并本身只写 shape.json 不危险，但那棵树的形状

@@ -260,42 +260,47 @@ export function railRight(box, railWidth, viewWidth, gap) {
 	return Math.max(0, viewWidth - box.right) + pad
 }
 
-/** 详情卡和它那个点之间留多少空白（px）。 */
-export const CARD_GAP = 8
+/** 浮层（详情卡 / 折叠列表）和触发点之间留多少空白（px）。 */
+export const CARD_GAP = 1
 
 /**
- * 详情卡的 `right`（离导轨**右**缘多远，值越大越靠左）。
+ * 浮层的 `right`（离导轨**右**缘多远，值越大越靠左）。
  *
- * 规矩：**贴着那个点本身，不是贴着整条导轨的左缘。**
+ * 规矩：**锚在触发点边缘，不锚在命中区外缘。**
  *
- * 以前这里写死 `railWidth + 4`，也就是不管点在第几列，卡片一律甩到整棵树的
- * 左边去。树只有一列时看不出来；某个点一旦分出五个岔，`maxColumn` 变成 4，
- * 第 0 列（主干，也就是最常悬停的那一列）的卡片就被推到四个列距之外 ——
- * 用户 的原话是"中间隔了 4 个结点，有点太远了"。
+ * 命中区比点本身宽（`Z.hit` 22px，点直径 11px）。按命中区留白时，卡片会退到
+ * 左邻节点的命中区后面；鼠标从点走向卡片，先压到左边那个节点，`restMs` 一到
+ * 卡片就被换成邻居的 —— 用户 报的"tip 离鼠标太远，永远点不到前一个节点的 tip"。
+ * 现在从点的边缘直接开卡片，中间只留 `CARD_GAP`；鼠标在邻居命中区边缘就
+ * 进入卡片，卡片上的 `onMouseEnter` 会把切换计时器撤掉。
  *
- * 业界做法就一条（Floating UI / Popper 的 `reference` + `offset`，
- * Material、Primer、Ant Design 的 popover 全是这个）：
- * **浮层锚在触发元素上**，中间只留一个固定的小 offset；容器只用来做碰撞检测
- * （flip / shift），不用来当锚点。这里的碰撞检测已经有了 —— 宽度 `maxWidth: 60vw`
- * 加上导轨自己的压列距（railRoom），所以只差"锚回点上"这一步。
- *
- * 代价是卡片会盖住它左边那几条岔路线。这是所有图形界面的 hover 卡片都在付的
- * 代价（GitKraken / VS Code Git Graph / GitHub 的提交图都盖），而且一行最多
- * 只有一个点，被盖住的基本是穿过去的连线，不是别的点。走开就还回去。
- *
- * 小例子（railWidth 116、edge 22、lane 23.4、hitW 23.4、点在第 0 列）：
- *   x = 116 - 11 = 105；right = 116 - 105 + 11.7 + 8 = 30.7
- *   —— 老写法是 116 + 4 = 120，整整近了 89px。
- *   同一棵树里最左那列（第 4 列）：x = 105 - 93.6 = 11.4；right = 124，
- *   和老写法的 120 差不多 —— 说明这一改**只把不该远的拉近，没把该远的推远**。
+ * 卡片会盖住左边的岔路线，这是图形界面 hover 卡片的常规代价；走开就还回去。
  *
  * @param railWidth - 导轨宽
  * @param x - 点的圆心 x（导轨内坐标系，左缘为 0）
- * @param hitW - 命中区宽度，卡片从命中区外缘再让 `CARD_GAP`
+ * @param edge - 触发点到圆心的水平半径（圆点用 `dotSize / 2`）
  * @returns CSS `right` 的像素值
  */
-export function cardAnchor(railWidth, x, hitW) {
-	return railWidth - x + hitW / 2 + CARD_GAP
+export function cardAnchor(railWidth, x, edge) {
+	const half = Number.isFinite(edge) ? Math.max(0, edge) : 0
+	return railWidth - x + half + CARD_GAP
+}
+
+/**
+ * 折叠列表（…n…）的 fixed `right`：同样锚在标记边缘，而不是整条导轨左边。
+ *
+ * 以前列表固定甩在导轨左侧 `railWidth + 8` 处，标记在第 0 列时要横穿整棵树，
+ * 路上每压到一个节点都可能把列表换掉。现在列表紧贴标记打开，鼠标向左一步就进去。
+ *
+ * @param railRightPx - 导轨右缘离视口右缘的距离
+ * @param railWidth - 导轨宽
+ * @param x - 标记的圆心 x（导轨内坐标系）
+ * @param edge - 标记到圆心的水平半径
+ * @returns CSS `right` 的像素值
+ */
+export function foldAnchor(railRightPx, railWidth, x, edge) {
+	const half = Number.isFinite(edge) ? Math.max(0, edge) : 0
+	return railRightPx + railWidth - x + half + CARD_GAP
 }
 
 /**
@@ -347,7 +352,7 @@ export function railRoom(box, gap) {
  * @param active - 在当前路径上（形状可能和路径外不同）
  * @param dotSize - 当前点的直径
  * @param theme - 主题（形状会影响让开量）
- * @param grow - 鱼眼缩放，缺省 1；淡出圈的点画得小，线就得多连一截过去
+ * @param grow - 额外等比缩放（列距不够时用），缺省 1；形状缩小后线按实际大小让位
  * @param starred - 这个点被收藏了。`true` = 默认的五角星；也可以直接给一个算好的
  *                  shapeSpec（用户在详情卡里换过收藏图标）
  * @param shapeOverride - 已解析的形状画法；给了就不按角色表查
@@ -421,7 +426,7 @@ export const MIN_RUN = 0.5
  * 【为什么】走法是先横后竖，于是同一个父节点的每个孩子**各画一条横段**，
  * 它们都贴在父节点那一行、右端都停在父节点边上，只是往左伸的长度不同 ——
  * 换句话说是一组**同心嵌套**的线段。靠父节点那一截于是被画了 N 遍：
- *   · 每条 span 带着自己的 `opacity`（鱼眼淡出用的），叠 N 层就比别处黑一截 → 忽粗忽细
+ *   · 每条 span 带着自己的 `opacity`（额外透明度用的），叠 N 层就比别处黑一截 → 忽粗忽细
  *   · `top` 是 `yFrom - 0.5`，通常是小数，浏览器把这 1px 抹到**两行**物理像素上；
  *     叠几层之后那两行都被填实 → 看着就是上下起伏
  *

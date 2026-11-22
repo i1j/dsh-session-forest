@@ -466,7 +466,7 @@ export function shapeHeight(shape, size) {
 	// 单个 Unicode / emoji 直接当图标画，没有字框，竖向就是一个 size。
 	if (shape.glyph !== undefined && shape.icon === true) return size
 	// 多字标签是横着摊开的：`grow` 说的是横向几倍宽，竖直方向永远只有一个字那么高，
-	// 再加上外面那圈框 —— 所以是 `GLYPH_PAD`，不是 `grow`。
+	// 再加上外面那圈框 —— 所以是 `GLYPH_PAD_X / GLYPH_PAD_Y` 算出的 `GLYPH_BOX`，不是 `grow`。
 	if (shape.glyph !== undefined) return size * GLYPH_BOX
 	return shapeBox(shape, size)
 }
@@ -521,7 +521,7 @@ export const CONTRAST_MIN = 3
  * 空=0.15），于是同一个色号挂到不同角色上深浅差一倍，谁都说不清"我设的颜色"
  * 到底应该长什么样 —— 用户 报的"看起来有色差"就是这条。
  */
-export const FILL_ALPHA = 0.18
+export const FILL_ALPHA = 0.24
 
 /**
  * 把一个颜色推到对当前底色**至少 3:1**，方向按明暗定。
@@ -1027,7 +1027,7 @@ export function dashedOf(kind) {
  *    以前各写一遍 `kind === 'empty' ? dotSize + 2 : dotSize`，改一处线就戳进点里。
  * @param kind - 节点形态
  * @param dotSize - 基准直径
- * @param grow - 鱼眼缩放，缺省 1
+ * @param grow - 额外等比缩放（列距不够时用），缺省 1
  * @returns 直径（像素）
  */
 export function dotSizeOf(kind, dotSize, grow, scale) {
@@ -1072,7 +1072,7 @@ export function shapeSpec(want, span) {
 			// 单字符 / emoji 直接当图标，不截断、不套框；多字标签才截断并算框宽。
 			const glyph = icon ? raw : glyphFit(raw, fit / GLYPH_MIN_SCALE)
 			// grow = 横向占几倍宽。图标就是一个 size；多字标签连框在内，
-			// `glyphGrow` 已经把那圈 `GLYPH_PAD` 算进去了。
+			// `glyphGrow` 已经把那圈 `GLYPH_PAD_X / GLYPH_PAD_Y` 算进去了。
 			return { value: text, radius: 'px', spin: false, glyph, icon, grow: icon ? 1 : glyphGrow(glyph, fit), span: fit }
 		}
 	}
@@ -1114,10 +1114,10 @@ export function preview(want, color, size, dashed, override, iconScale, iconPx) 
 			color, fontSize: `${size}px`, lineHeight: `${size}px`, textAlign: 'center',
 			transform: spec.spin ? 'rotate(45deg) scale(.78)' : 'none',
 		},
-		// ⚠️ 字要按 `size / GLYPH_PAD` 画：这里的外框是固定的 size×size 小方块，
-		//    而带框的字占 `size × GLYPH_PAD`，照原尺寸画会从选择器按钮里溢出来。
+		// ⚠️ 字要按 `size / GLYPH_BOX` 画：这里的外框是固定的 size×size 小方块，
+		//    而带框的字占 `size × GLYPH_BOX`，照原尺寸画会从选择器按钮里溢出来。
 		//    缩回去之后单字正好填满这颗预览，和别的形状一样齐。
-	}, dotInside(spec, spec.glyph === undefined ? size : size / GLYPH_PAD, skin, 1.5, dashed, iconScale, iconPx))
+	}, dotInside(spec, spec.glyph === undefined ? size : size / GLYPH_BOX, skin, 1.5, dashed, iconScale, iconPx))
 }
 
 /**
@@ -1200,7 +1200,7 @@ export function inkOf(kind, active, focused, theme) {
  * @param size - 直径
  * @param focused - 正看着这一轮
  * @param theme - 颜色与形状，缺省用 THEME
- * @param alpha - 鱼眼透明度，缺省 1；乘在原有透明度上，不是覆盖
+ * @param alpha - 额外透明度，缺省 1；乘在原有透明度上，不是覆盖
  * @param star - `starSkin()` 的结果；给了就整个换成五角星（收藏），不给就照角色画
  * @param shapeOverride - 已解析的形状画法；新绘制路径用它，不再走角色表
  * @param line - 'solid' / 'dashed'；新绘制路径从已阅状态查
@@ -1245,7 +1245,7 @@ export function dotStyle(kind, active, hover, size, focused, theme, alpha, star,
 			hotspot === true && drawn ? `drop-shadow(0 0 ${2.5 * k}px ${fade(hotColor, 0.95)})` : '',
 		].filter(Boolean).join(' ') || 'none',
 		boxSizing: 'border-box',
-		// 鱼眼的淡是**乘**上去的：路径外的点本来就只有 0.4，再乘一次才是"更远更淡"。
+		// 额外透明度是**乘**上去的：路径外的点本来就只有 0.4，再乘一次才是"更远更淡"。
 		// 直接赋值的话最外圈反而比路径外的普通点更亮，越远越显眼，正好反了。
 		// 收藏过的点**不跟着路径外那一档淡**（0.4 → 0.85）：收藏的意思就是"待会儿
 		// 我要回来找它"，而它多半不在当前路径上 —— 淡到看不见就白收藏了。

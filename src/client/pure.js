@@ -82,6 +82,7 @@ import {
 	shapeBox,
 	shapeOf,
 	shapeSpec,
+	preview,
 	drawnWidth,
 	shapeHeight,
 	glyphGrow,
@@ -123,13 +124,13 @@ import {
 	starPoly,
 	starSkin,
 } from './shapes.js'
-import { CARD_GAP, MIN_RUN, bandWidth, boxShift, cardAnchor, edgeOrder, fitBand, glyphShift, hoverNext, nodeAt, railLayout, railRight, railRoom, reachFor, rowSlots, segments, shrinkToLane, trimRuns } from './geometry.js'
+import { CARD_GAP, MIN_RUN, bandWidth, boxShift, cardAnchor, edgeOrder, fitBand, foldAnchor, glyphShift, hoverNext, nodeAt, railLayout, railRight, railRoom, reachFor, rowSlots, segments, shrinkToLane, trimRuns } from './geometry.js'
 import { PIN_SETTLE_MS, PIN_SLACK, RAIL_MARK, READ_ANIM, READ_FADE_MS, READ_HOLD_MS, READ_MELT_MS, STAR_ANIM, installBand, STAR_ANIM_MS, contentRightOf, isCovered, isRewindPending, listStamp, otherViewShown, nextReadBoundary, nudgePin, pickActiveTurn, pinActiveTurn, pinnedTurn, readAnimation, readPhase, rewindRetryDelay, runningCount, settleDelay, settlePin, starAnimation, tagOutlines, unpinActiveTurn, watchViewport } from './hooks.js'
 import { isColor, nextFavColors, nextFavIcons, nextFavorites, nextRecentChars, readFavColors, readFavIcons, readFavorites, readLabels, readRecentChars, recentCharsKey, rememberChar, RECENT_CHARS_KEY, RECENT_CHARS_MAX, writeFavColor, writeFavIcon, writeFavorite, writeLabel } from './labels.js'
 import { CARD_MARK, Detail, FAV_COLORS, FAV_DROP, FAV_SHAPES, FavIconRow, GAP, HexField, LEAVE_MS, MergeList, NameField, PICK, clampGlyph, favSwatch, isComposingKey, isDirty, keepsCard, shouldRefocus } from './ui-detail.js'
 import { SettingsCard } from './ui-settings.js'
-import { LocalPanel, SidebarLocalView } from './local-panel.js'
-import { panelState, publishPanelState, subscribePanel } from './panel-bridge.js'
+import { CARD_FONT_MAX, CARD_FONT_MIN, CARD_TEXT_MAX, LocalPanel, SidebarLocalView, cardHeaderText, fitCardText } from './local-panel.js'
+import { panelFocus, panelHover, panelState, publishPanelFocus, publishPanelHover, publishPanelState, subscribePanel, subscribePanelFocus, subscribePanelHover } from './panel-bridge.js'
 import { Rail } from './rail.js'
 import { BANDS, BRANCH_COLUMNS, WHEEL_STEPS, DOT_STEPS, FAVORITE_CATEGORIES, FAVORITE_CATEGORY_IDS, FIELDS, ICON_OVERRIDES, ICON_STEPS, INK_ROWS, LANE_STEPS, ROW_COUNTS, ROW_STEPS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, bandText, branchMarkText, dotPxOf, favoriteDefaultOf, favoriteStyleOf, hexOf, iconSizeOf, iconSizeText, isCharValue, isHex, isImageValue, laneWidthOf, rowSpacingOf, rowPitchOf, rowText, rowsText, settingsStore, shapeLayersOf, summaryFontOf, themeFrom, topicBoundaryOn, visibleRows } from './settings-model.js'
 import { isDark } from './theme.js'
@@ -151,7 +152,7 @@ export const __pure = {
 	foldHeads, foldRows, nextOpen, readOpenTrees, writeOpenTrees, OPEN_KEY,
 	applyFold, clearFold, foldReport, sessionIdOf, unitOf, FOLD_ATTR, FOLD_BUTTON,
 	// 画
-	dotStyle, inkOf, inkFor, lineOf, fade, shapeSpec, shapeOf, shapeBox, drawnWidth, shapeHeight, polyPoints, polyProps, roleOf, dashedOf, dotSizeOf, compressionShapeOf, specialShapeOf, SHAPE_FIELDS, INK_FIELDS, LINE_FIELDS, LINES, isLine,
+	dotStyle, inkOf, inkFor, lineOf, fade, shapeSpec, preview, shapeOf, shapeBox, drawnWidth, shapeHeight, polyPoints, polyProps, roleOf, dashedOf, dotSizeOf, compressionShapeOf, specialShapeOf, SHAPE_FIELDS, INK_FIELDS, LINE_FIELDS, LINES, isLine,
 	// 形状怎么算出来的：面积、按面积配齐的放大倍数、正 n 边形、十字
 	polyArea, growOf, regularPoly, crossPoly,
 	SHAPES, THEME, ROLES, CUSTOM, PICTURE, ICON_EDGE,
@@ -176,7 +177,7 @@ export const __pure = {
 	// 配色与明暗
 	PALETTE, paletteOf, themeFrom, isDark, isHex, hexOf,
 	// 几何
-	reachFor, segments, edgeOrder, nodeAt, hoverNext, railLayout, railRight, railRoom, fitBand, shrinkToLane, trimRuns, MIN_RUN, cardAnchor, CARD_GAP, rowSlots, boxShift, glyphShift,
+	reachFor, segments, edgeOrder, nodeAt, hoverNext, railLayout, railRight, railRoom, fitBand, shrinkToLane, trimRuns, MIN_RUN, cardAnchor, foldAnchor, CARD_GAP, rowSlots, boxShift, glyphShift,
 	// 版式上的共处：正文栏右缘在哪、聊天是不是被别的插件盖住了、容器里挂的是不是别的页签
 	contentRightOf, isCovered, otherViewShown, RAIL_MARK,
 	// 指针：能不能悬停、手指戳一下算什么、WebKit 上必须补的那几条样式
@@ -195,5 +196,8 @@ export const __pure = {
 	stepsAway, layersAway,
 	// 组件：离线测试用 react-lite 挂起来测交互（tests/test-card.mjs 是例子）
 	Detail, NameField, FavIconRow, HexField, MergeList, SettingsCard, LocalPanel, SidebarLocalView, Rail,
+	CARD_TEXT_MAX, CARD_FONT_MAX, CARD_FONT_MIN, fitCardText, cardHeaderText,
 	panelState, publishPanelState, subscribePanel,
+	panelHover, publishPanelHover, subscribePanelHover,
+	panelFocus, publishPanelFocus, subscribePanelFocus,
 }

@@ -479,6 +479,7 @@ console.log('用例 10：整条 /outlines 管线（假 ctx）')
 		check(idle.rewindPending === undefined, '空闲还报 pending，前端会白白多拉一次')
 		check(idle.running === undefined, '空闲还报 running，合并会被白白拦下')
 		check(idle.turns[0].rewound !== true, '第 1 轮不在区间里，不该盖戳')
+		check(idle.turns.every((entry) => entry.promptFull === undefined && entry.answer === undefined && entry.summary === undefined), '/outlines 只发图上要用的字段，长提问 / 回答 / 摘要必须剥掉')
 		check(idle.turns[1].rewound === true, `第 2 轮该盖上撤回戳，实际 ${JSON.stringify(idle.turns[1])}`)
 
 		// ② 会话跑起来了，旁车也一直在变（真实情况下每 150ms 一次）→ 一个字节都不读。

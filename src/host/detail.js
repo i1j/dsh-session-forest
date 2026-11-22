@@ -22,7 +22,7 @@ export function detailOf(outline, turn, radius) {
 		.map((entry) => ({
 			turn: entry.turn,
 			seq: entry.seq,
-			prompt: entry.prompt || '',
+			prompt: entry.promptFull || entry.prompt || '',
 			answer: entry.answer || '',
 			summary: entry.summary || '',
 			...(entry.folded === undefined ? {} : { folded: entry.folded }),

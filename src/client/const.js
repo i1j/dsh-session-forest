@@ -50,10 +50,10 @@ export const WHEEL = { min: 1, max: 20, fallback: 3 }
  * 代价是各项相对老基准差 ±2% 以内。
  * 老基准：row 20 / rowMin 7 / dot 9 / dotMin 6 / dotPad 5 / lane 14 / hit 18
  */
-export const Z = { row: 24, rowMin: 8, dot: 11, dotMin: 7, dotPad: 6, lane: 17, hit: 22, laneGap: 5, pad: 16, card: 270, cardOpen: 340, gap: 20, restMs: 140, graceMs: 600, rewindMs: 2000, settleMs: 1500 }
+export const Z = { row: 24, rowMin: 8, dot: 11, dotMin: 7, dotPad: 6, lane: 17, hit: 22, laneGap: 5, pad: 16, card: 270, cardOpen: 340, gap: 20, restMs: 220, tipLeaveMs: 360, foldLeaveMs: 260, graceMs: 600, rewindMs: 2000, settleMs: 1500 }
 
 /**
- * 按百分比缩放尺寸。**只缩几何量** —— `restMs` 是时间、`card` 是文字卡片宽度，
+ * 按百分比缩放尺寸。**只缩几何量** —— `restMs` / `tipLeaveMs` 是时间、`card` 是文字卡片宽度，
  * 跟着点一起放大只会挡住聊天区，所以都不动。
  *
  * 小例子（percent=150）：dot 11→16.5、lane 17→25.5、hit 22→33，

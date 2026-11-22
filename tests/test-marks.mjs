@@ -164,10 +164,10 @@ console.log('用例 6：设置卡把三个入口和话题开关分开写')
 
 console.log('用例 7：省略段 / 分支标识的字号跟随图标字号')
 {
-	check(summaryFontOf({ iconSize: 8 }) === 8, `图标字号 8 时标识该是 8px，实际 ${summaryFontOf({ iconSize: 8 })}`)
-	check(summaryFontOf({}) === 13, `未设置时标识该是默认 13px，实际 ${summaryFontOf({})}`)
+	check(summaryFontOf({ iconSize: 8 }) === 10, `图标字号 8 时标识该跳到下一档 10px，实际 ${summaryFontOf({ iconSize: 8 })}`)
+	check(summaryFontOf({}) === 14, `未设置时标识该是默认 14px，实际 ${summaryFontOf({})}`)
 	check(summaryFontOf({ iconSize: 32 }) === 20, `超过标识地盘上限时该压到 20px，实际 ${summaryFontOf({ iconSize: 32 })}`)
-	check(summaryFontOf({ iconSize: 0 }) === 8, `非法小值该落到 8px，实际 ${summaryFontOf({ iconSize: 0 })}`)
+	check(summaryFontOf({ iconSize: 0 }) === 10, `非法小值跟随默认图标字号再跳一档，实际 ${summaryFontOf({ iconSize: 0 })}`)
 	check(branchMarkText(9) === '9' && branchMarkText(10) === 'N', `分支 9 条写 9、10 条写大写 N，实际 ${branchMarkText(9)} / ${branchMarkText(10)}`)
 }
 

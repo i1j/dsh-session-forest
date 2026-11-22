@@ -10,7 +10,8 @@
  *   · 窗口比屏幕容量大：占满容量，只在窗口内部滚动；
  *   · `scrollRow` 是用户在窗口内部滚了多少行，不是全局滚动位置。
  *
- * 这里只算行号，不乘行高；像素换算留给 geometry.js。
+ * 这里只算行号，不乘行高；像素换算留给 geometry.js。窗口只裁行，
+ * 不再对节点做鱼眼缩放或淡化。
  *
  * 小例子（容量 10、窗口 18、总行数 100、焦点第 50 行）：
  *   requested = 18，start = 50 − floor(18/2) = 41，viewportRows = 10，
@@ -80,6 +81,44 @@ export function windowPlan(input) {
 }
 
 /**
+ * 窗口顶部优先露出“分支头”。
+ *
+ * 行窗口只按 depth 切，切点很容易落在分支头的下一行：分支头被挡在窗口外，
+ * 屏幕上只剩它下面的 …n…，看起来像分支凭空从省略段开始（用户 报的）。
+ * 这里从窗口顶行往上补父行，直到分支头（以及它的分叉点）都进来；
+ * 只对“从连接线岔出去”的节点和省略段生效，当前链的普通行不额外顶窗口。
+ *
+ * @param list - 全部图节点
+ * @param depthRow - depth → 行号
+ * @param start - 初始窗口顶行
+ * @param viewportRows - 窗口行数
+ * @returns 上提后的窗口顶行
+ */
+function liftStartForHeads(list, depthRow, start, viewportRows) {
+	let at = start
+	let changed = true
+	let guard = 0
+	while (changed && at > 0 && guard < 16) {
+		guard += 1
+		changed = false
+		for (const node of list) {
+			const row = depthRow.get(node.depth)
+			if (row === undefined || row < at || row >= at + viewportRows) continue
+			const parent = node.parent
+			if (parent === undefined || parent === null) continue
+			const parentRow = depthRow.get(parent.depth)
+			if (parentRow === undefined || parentRow >= at) continue
+			// 省略段：把父节点带上，下一轮才可能继续带上分支头 / 分叉点。
+			// 普通节点：只处理从连接线岔出去的那一行（同一列继续的是当前链）。
+			if (node.synthetic !== 'gap' && node.column === parent.column) continue
+			at = parentRow
+			changed = true
+		}
+	}
+	return Math.max(0, at)
+}
+
+/**
  * 把节点集合套进纵向行窗口。
  *
  * 输入是 buildGraph 的节点（每个都有 depth），输出是这一帧真正要画的节点、
@@ -94,7 +133,7 @@ export function windowPlan(input) {
  * @param {number} options.visibleRows - 窗口最多几行；0 = 全部
  * @param {number} options.capacity - 屏幕容量
  * @param {number} [options.scrollRow] - 窗口内滚了几行
- * @returns {object} plan + shown / rowOf / dimOf / topHidden / bottomHidden
+ * @returns {object} plan + shown / rowOf / topHidden / bottomHidden
  */
 export function indexView(nodes, anchor, options) {
 	const list = Array.isArray(nodes) ? nodes : []
@@ -110,25 +149,19 @@ export function indexView(nodes, anchor, options) {
 	const focusRow = anchor !== undefined && anchor !== null && depthRow.has(anchor.depth) ? depthRow.get(anchor.depth) : 0
 	const fallback = Math.min(Math.max(0, focusRow - Math.floor(requested / 2)), maxStart)
 	const raw = Number.isFinite(source.start) ? Math.trunc(source.start) : fallback
-	const start = Math.min(Math.max(0, raw), maxStart)
+	const start = liftStartForHeads(list, depthRow, Math.min(Math.max(0, raw), maxStart), viewportRows)
 	const rowOf = new Map()
 	const shown = new Set()
-	const dimOf = new Map()
-	const rings = 2
-	const last = viewportRows - 1
 	for (const node of list) {
 		const at = depthRow.get(node.depth)
 		if (at === undefined || at < start || at >= start + viewportRows) continue
 		shown.add(node)
-		const row = at - start
-		rowOf.set(node.depth, row)
-		const edge = Math.min(row, last - row)
-		dimOf.set(node, node === anchor ? 0 : Math.max(0, rings - edge))
+		rowOf.set(node.depth, at - start)
 	}
 	return {
 		totalRows, capacity, requested, viewportRows, start, viewportStart: start, viewportEnd: start + viewportRows,
 		scrollRow: start, scrollMax: maxStart, offsetRows: viewportRows < capacity ? Math.floor((capacity - viewportRows) / 2) : 0,
-		centered: viewportRows < capacity, shown, rowOf, dimOf, rows: viewportRows, topHidden: start,
+		centered: viewportRows < capacity, shown, rowOf, rows: viewportRows, topHidden: start,
 		bottomHidden: Math.max(0, totalRows - start - viewportRows),
 	}
 }
@@ -139,26 +172,24 @@ export function windowView(nodes, anchor, options) {
 	const depthRow = new Map(depths.map((depth, at) => [depth, at]))
 	const focusRow = anchor !== undefined && anchor !== null && depthRow.has(anchor.depth) ? depthRow.get(anchor.depth) : 0
 	const plan = windowPlan(Object.assign({}, options || {}, { totalRows: depths.length, focusRow }))
+	const start = liftStartForHeads(list, depthRow, plan.viewportStart, plan.viewportRows)
 	const rowOf = new Map()
 	const shown = new Set()
-	const dimOf = new Map()
-	const rings = 2
-	const last = plan.viewportRows - 1
 	for (const node of list) {
 		const at = depthRow.get(node.depth)
-		if (at === undefined || at < plan.viewportStart || at >= plan.viewportEnd) continue
+		if (at === undefined || at < start || at >= start + plan.viewportRows) continue
 		shown.add(node)
-		const row = at - plan.viewportStart
-		rowOf.set(node.depth, row)
-		const edge = Math.min(row, last - row)
-		dimOf.set(node, node === anchor ? 0 : Math.max(0, rings - edge))
+		rowOf.set(node.depth, at - start)
 	}
 	return Object.assign({}, plan, {
 		shown,
 		rowOf,
-		dimOf,
 		rows: plan.viewportRows,
-		topHidden: plan.viewportStart,
-		bottomHidden: Math.max(0, depths.length - plan.viewportEnd),
+		start,
+		viewportStart: start,
+		viewportEnd: start + plan.viewportRows,
+		scrollRow: Math.max(0, start - plan.start),
+		topHidden: start,
+		bottomHidden: Math.max(0, depths.length - start - plan.viewportRows),
 	})
 }

@@ -30,7 +30,7 @@
 import { check, loadClientPure, report } from './test-kit.mjs'
 
 const pure = await loadClientPure()
-const { Z, railLayout, railRight, railRoom, drawnWidth, shapeBox, contentRightOf, isCovered, trimRuns, segments, MIN_RUN, SHAPES, STAR, cardAnchor, CARD_GAP } = pure
+const { Z, railLayout, railRight, railRoom, drawnWidth, shapeBox, contentRightOf, isCovered, trimRuns, segments, MIN_RUN, SHAPES, STAR, cardAnchor, foldAnchor, CARD_GAP } = pure
 
 /** 一个够高够宽的聊天区，免得 rowH 被压到下限、dotSize 跟着缩。 */
 const BOX = { top: 0, height: 600, right: 1600 }
@@ -265,15 +265,15 @@ const BOX = { top: 0, height: 600, right: 1600 }
 	console.log(`  三条嵌套横段 → 去重成 ${kept.length} 条，覆盖范围不变、无缝、靠父节点那截归蓝线`)
 }
 
-// ===== 第7步：用例 6 —— 详情卡贴着那个点放 =====
+// ===== 第7步：用例 6 —— 详情卡 / 折叠列表贴着触发点放 =====
 {
-	console.log('用例 6：详情卡锚在那个点上，不锚在整条导轨的左缘')
+	console.log('用例 6：详情卡和折叠列表锚在触发点边缘，不锚在命中区外缘 / 整条导轨左缘')
 
 	// 一棵有岔路的树：五个孩子 → maxColumn = 4
 	const star = (size) => drawnWidth(STAR, size)
 	const L = railLayout(BOX, 100, 12, 4, star, undefined)
-	const hitW = Math.max(L.z.hit, L.lane)
-	const right = (column) => cardAnchor(L.railWidth, L.xOf(column), hitW)
+	const edge = L.dotSize / 2
+	const right = (column) => cardAnchor(L.railWidth, L.xOf(column), edge)
 	const old = L.railWidth + 4   // 老写法：不管点在第几列，一律甩到整棵树左边
 
 	// 1) 主干那列（第 0 列，最常悬停）必须**明显**比老写法近
@@ -291,15 +291,28 @@ const BOX = { top: 0, height: 600, right: 1600 }
 			`第 ${column} 列该正好差一个列距 ${L.lane.toFixed(2)}，实际 ${step.toFixed(2)}`)
 	}
 
-	// 4) 卡片不许压到那个点**自己**的命中区上。压上了就是"浮层盖住自己的触发器"，
-	//    鼠标还没走出去就先被自己的命中区吃掉。
+	// 4) 卡片右缘离节点圆心 = 节点半径 + CARD_GAP。按命中区留白的话，
+	//    卡片会被推到左邻节点的命中区后面；鼠标过去先压到邻居，`restMs` 一到
+	//    卡片就换成邻居的 —— 这就是"tip 永远点不到"的根因。
+	const neighborHitStart = L.lane - L.z.hit / 2
 	for (let column = 0; column <= 4; column += 1) {
-		const gap = right(column) - (L.railWidth - L.xOf(column) + hitW / 2)
-		check(Math.abs(gap - CARD_GAP) < 1e-9,
-			`第 ${column} 列该离命中区外缘正好 ${CARD_GAP}px，实际 ${gap.toFixed(2)}`)
+		const gap = L.xOf(column) - (L.railWidth - right(column))
+		check(Math.abs(gap - (edge + CARD_GAP)) < 1e-9,
+			`第 ${column} 列卡片右缘该离圆心 ${(edge + CARD_GAP).toFixed(1)}px，实际 ${gap.toFixed(2)}`)
+		check(gap <= neighborHitStart + 1,
+			`第 ${column} 列卡片必须先于左邻命中区（${neighborHitStart.toFixed(1)}px）到达，实际 ${gap.toFixed(2)}px`)
 	}
 
-	console.log(`  五个岔路（maxColumn=4）：第 0 列 right=${right(0).toFixed(1)}，老写法 ${old.toFixed(1)} → 近了 ${(old - right(0)).toFixed(1)}px；最左列 ${right(4).toFixed(1)}`)
+	// 5) 折叠列表用同一个锚法，只是坐标系从"导轨内 relative"换成"视口 fixed right"。
+	for (let column = 0; column <= 4; column += 1) {
+		const railRightPx = 37
+		const foldRight = foldAnchor(railRightPx, L.railWidth, L.xOf(column), edge)
+		const distance = foldRight - (railRightPx + L.railWidth - L.xOf(column))
+		check(Math.abs(distance - (edge + CARD_GAP)) < 1e-9,
+			`第 ${column} 列折叠列表右缘该离标记圆心 ${(edge + CARD_GAP).toFixed(1)}px，实际 ${distance.toFixed(2)}`)
+	}
+
+	console.log(`  五个岔路（maxColumn=4）：第 0 列 right=${right(0).toFixed(1)}，老写法 ${old.toFixed(1)} → 近了 ${(old - right(0)).toFixed(1)}px；卡片右缘离圆心 ${(edge + CARD_GAP).toFixed(1)}px`)
 }
 
 // ===== 第8步：用例 7 —— 列距被压过之后，带框的字不许叠到隔壁列 =====

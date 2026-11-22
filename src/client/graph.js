@@ -16,13 +16,13 @@ function addPath(node, into) {
 }
 
 /**
- * 横向折叠：把当前路径压成“窗口 + 关键节点 + …n…”，把侧分支按关键性展开或折成 -N。
+ * 横向折叠：把当前路径压成“窗口 + 关键节点 + …n…”，把侧分支按关键性展开或折成分支标识。
  *
  * 输入是已经连好节点、剪过边、算过 tree 的图。这里只改**显示模型**：
  * - 当前路径保留最后提问前 5 个节点；显式点选时再加焦点前后 3 个节点；
  * - 其余只保留关键节点（未读 / 运行 / 收藏 / 标注 / 足迹 / 提问）；
  * - 连续被隐藏的轮次折成数字省略段，分支内部不再整条铺开；
- * - 未展开的侧分支只留 -N；展开中的分支可在拐角处折回。
+ * - 未展开的侧分支只留连接线上的分支标识；展开中的分支可在拐角处折回。
  *
  * 省略节点也是图节点，所以后面的紧凑树分列会把它当普通行排，不会留下空列。
  * @param nodes - 图节点数组（原地改）
@@ -37,6 +37,16 @@ function foldBranches(nodes, root, options) {
 		.reduce((best, node) => (best === undefined || node.entry.turn > best.entry.turn ? node : best), undefined)
 	const anchor = focus !== undefined ? focus : tail
 	if (anchor === undefined) return
+	// 先记下**折叠前**的每个分叉。压到最后，很多分叉只剩一个孩子还在图上；
+	// 再看 children.length 就认不出它原本是分叉，二级分支也就没有折回热区。
+	const forkHeads = []
+	const forkHeadOf = new Map()
+	for (const node of nodes) {
+		const kids = (node.children || []).filter((kid) => kid.synthetic === undefined)
+		if (kids.length <= 1) continue
+		forkHeadOf.set(node, new Set(kids))
+		for (const kid of kids) forkHeads.push([node, kid])
+	}
 
 	// 当前链 = 焦点祖先 + 当前会话尾部祖先 + 焦点向下的自有延续。
 	const path = new Set()
@@ -59,7 +69,7 @@ function foldBranches(nodes, root, options) {
 	}
 
 	// 显式点中一个分叉节点时，除了同会话的延续，也把它直接分出的几条分支各向下带 3 个节点。
-	// 这些节点本来会被当成侧分支折成 -N；但用户已经点中了这个分叉，说明他在看这里。
+	// 这些节点本来会被当成侧分支折成标识；但用户已经点中了这个分叉，说明他在看这里。
 	if (options.focusMode === true && anchor !== undefined) {
 		const realKids = anchor.children.filter((kid) => kid.synthetic === undefined && kid.rewound !== true)
 		if (realKids.length > 1) {
@@ -109,9 +119,16 @@ function foldBranches(nodes, root, options) {
 		}
 	}
 	const removed = new Set()
-
-
-
+	// 当前路径自己从分叉点岔出的孩子也是“可见的分支头”。它们不像侧分支那样
+	// 参与预算 / 自动展开，但必须和侧分支一样能折回：否则 rail 上同样是 ┌ / ┬，
+	// 有的能点、有的点不动。折回后整条子树收进分叉点的分支标识，点 N 再展开。
+	for (const node of path) {
+		const heads = (node.children || []).filter((kid) => !removed.has(kid) && kid.synthetic === undefined && path.has(kid))
+		if (heads.length <= 1) continue
+		for (const kid of heads) {
+			branches.push({ root: kid, parent: node, distance: Math.abs(anchor.depth - node.depth), strong: strong(kid), nav: navSessions.has(kid.session.id), time: kid.entry === undefined ? 0 : (kid.entry.time || 0), onPath: true })
+		}
+	}
 
 	const limit = Number.isFinite(options.maxBranches) && options.maxBranches >= 0
 		? (options.maxBranches === 0 ? Infinity : options.maxBranches)
@@ -123,10 +140,15 @@ function foldBranches(nodes, root, options) {
 		return right.time - left.time
 	})
 	const keep = new Set()
-	// 没有关键节点的分支不自动画节点，只在分叉点留 -N；
+	// 没有关键节点的分支不自动画节点，只在分叉点留分支标识；
 	// 有关键节点的分支才进入预算，用户手动展开的也保留。
 	let used = 0
 	for (const branch of ranked) {
+		// 当前路径上的分支头默认展开；用户折回后 collapsed 优先，整条收进分支标识。
+		if (branch.onPath === true) {
+			if (!collapsed.has(branch.root.key)) keep.add(branch)
+			continue
+		}
 		// 用户点“折回”后，collapsed 优先于自动强信号；展开集合也以它为否定。
 		if (collapsed.has(branch.root.key)) continue
 		if (expanded.has(branch.root.key)) { keep.add(branch); continue }
@@ -144,7 +166,7 @@ function foldBranches(nodes, root, options) {
 		branch.parent.openBranches = list
 	}
 
-	// 被折掉的分支不画节点，只在分叉节点右侧挂一个 -N 标识。
+	// 被折掉的分支不画节点，只在分叉节点的连接线上挂一个分支标识。
 	for (const branch of branches) {
 		if (keep.has(branch)) continue
 		const list = branch.parent.branchRoots || []
@@ -159,6 +181,18 @@ function foldBranches(nodes, root, options) {
 			if (node === undefined || out.has(node)) continue
 			out.add(node)
 			if (Array.isArray(node.children)) stack.push(...node.children)
+		}
+	}
+	// 二级 / 更深的折回：collapsed 里存的 key 不一定挂在当前路径的分叉点上，
+	// 还可能藏在已展开分支的内部。先统一处理，删掉整条子树并在它父亲上留 N；
+	// 否则只有一级分支能折，里面的二级分支点不动。
+	for (const node of nodes.slice()) {
+		for (const kid of (node.children || []).slice()) {
+			if (kid.synthetic !== undefined || !collapsed.has(kid.key)) continue
+			const roots = node.branchRoots || []
+			if (!roots.some((one) => one.key === kid.key)) roots.push(kid)
+			node.branchRoots = roots
+			collect(kid, removed)
 		}
 	}
 	/** 在一个保留节点下补一个纯数字省略段。 */
@@ -177,6 +211,9 @@ function foldBranches(nodes, root, options) {
 
 	for (const branch of branches) {
 		if (!keep.has(branch)) { collect(branch.root, removed); continue }
+		// 当前路径上的分支只登记折回热区，子树交给 compactPath 的正常窗口处理；
+		// 不能套用侧分支“只留关键节点”的压缩，否则焦点窗口会整段消失。
+		if (branch.onPath === true) continue
 		// 展开分支：没有关键节点时只留第一个节点，后面全折成数字；
 		// 有关键节点时保留关键节点及其祖先链，其余侧枝 / 尾段各自折成数字。
 		const signals = []
@@ -187,7 +224,12 @@ function foldBranches(nodes, root, options) {
 			if (isSignal(node)) signals.push(node)
 			if (Array.isArray(node.children)) stack.push(...node.children)
 		}
-		if (signals.length === 0) {
+		// 只展开用户点开的那一层。下一级分叉仍是 N，不能因为父分支展开
+		// 就把里面的二级分支一并撑开；只有它自己也在 expanded 里才保留。
+		const inside = new Set()
+		collect(branch.root, inside)
+		const extraHeads = forkHeads.filter(([, kid]) => expanded.has(kid.key) && !collapsed.has(kid.key) && inside.has(kid)).map(([, kid]) => kid)
+		if (signals.length === 0 && extraHeads.length === 0) {
 			const hidden = []
 			for (const kid of branch.root.children.slice()) { const one = new Set(); collect(kid, one); hidden.push(...one); collect(kid, removed) }
 			branch.root.children = []
@@ -195,10 +237,22 @@ function foldBranches(nodes, root, options) {
 			continue
 		}
 		// 只保留根 + 关键节点；根到关键节点之间的普通轮次折成数字。
-		const keepSet = new Set([branch.root, ...signals])
+		const keepSet = new Set([branch.root, ...signals, ...extraHeads])
 		const visit = (node) => {
 			for (const kid of node.children.slice()) {
+				// 已经被“折回”收走的子树不能再走 keepSet，否则会在不存在的父节点下
+				// 生成一个悬空省略段，最后落到 rail 最下方。
+				if (removed.has(kid)) continue
 				if (keepSet.has(kid)) { visit(kid); continue }
+				// 下一个分叉头没被展开：留 N，不要折成 …n…。
+				// 这样父分支展开时只多一层；要点开这一层的 N 才继续往下。
+				if ((forkHeadOf.get(node) || new Set()).has(kid)) {
+					const roots = node.branchRoots || []
+					if (!roots.some((one) => one.key === kid.key)) roots.push(kid)
+					node.branchRoots = roots
+					collect(kid, removed)
+					continue
+				}
 				const hidden = new Set()
 				collect(kid, hidden)
 				const all = [...hidden]
@@ -268,6 +322,21 @@ function foldBranches(nodes, root, options) {
 	}
 	// 当前活动路径上的分叉点本身要留下，否则两条路径会接不上。
 	for (const node of path) if (activeKids(node).length > 1) pathKeep.add(node)
+	// 分叉后沿当前路径走的第一节也要留下。只留分叉点不够：compactPath 会从
+	// 分叉点直接接一条 …n…，把真正的分支头（以及分支后的第一个节点）折掉，
+	// rail 上就既没有 ┌ / ┬ 可画，也点不到折回。
+	for (const node of path) {
+		const heads = activeKids(node)
+		if (heads.length > 1) for (const kid of heads) pathKeep.add(kid)
+	}
+	// 展开中的分支头必须留下：父节点留在 pathKeep 只保证“分叉点”还在，
+	// 分支头自己不是关键节点时仍可能被 compactPath 折成 …n…，rail 就没有
+	// ┌ / ┬ 可画，也无从在拐角挂“折叠分支”点击区。
+	for (const node of nodes) for (const open of node.openBranches || []) pathKeep.add(open.root)
+	// 手动展开的分支内部还有分叉时，分叉的直接孩子就是下一级分支头。
+	// 它们必须在这里进 pathKeep：等 compactPath 把它们折成 …n… 之后，
+	// 末尾补 openBranches 也救不回来，rail 上自然点不到二级折回。
+	for (const [parent, kid] of forkHeads) if (expanded.has(parent.key)) pathKeep.add(kid)
 
 	const gapPath = (parent, hidden, next) => {
 		const count = hidden.filter((node) => node.entry !== undefined).length
@@ -312,6 +381,25 @@ function foldBranches(nodes, root, options) {
 		for (const kid of node.children) walk(kid, depth + 1)
 	}
 	walk(root, 0)
+
+	// 最后一遍：给所有还看得见的分支头补折回热区。一级分支在上面已登记；
+	// 这里用折叠前的 forkHeads，而不是看最后的 children.length —— 二级分支
+	// 压到最后往往只剩自己一个孩子可见，单看当前 children 已经认不出它是分叉。
+	const shown = new Set(nodes)
+	const addOpen = (node, kid) => {
+		if (node === undefined || kid === undefined || node.synthetic !== undefined) return
+		if (!shown.has(node) || !shown.has(kid)) return
+		const list = (node.openBranches || []).filter((open) => shown.has(open.root))
+		if (!list.some((open) => open.root === kid)) {
+			list.push({ root: kid, manual: expanded.has(kid.key), strong: strong(kid), distance: Math.abs((anchor === undefined ? 0 : anchor.depth) - node.depth), time: kid.entry === undefined ? 0 : (kid.entry.time || 0) })
+		}
+		node.openBranches = list
+	}
+	for (const [node, kid] of forkHeads) addOpen(node, kid)
+	for (const node of nodes) {
+		const kids = (node.children || []).filter((kid) => kid.synthetic === undefined)
+		if (kids.length > 1) for (const kid of kids) addOpen(node, kid)
+	}
 }
 
 /**
@@ -490,6 +578,9 @@ export function buildGraph(sessions, currentId, cuts, adopted, tree, focusKey, f
 	// 分支折叠、显示标记都只认这个字段，避免各类节点各写一套条件。
 	{
 		const nav = foldOptions && foldOptions.keyNodes instanceof Set ? foldOptions.keyNodes : new Set()
+		// 手动展开的分支头也算导航关键节点：它现在在树上，下一帧不能被路径压缩折掉；
+		// 用户折回时 expanded 里没有这个 key，这里自然恢复成普通节点。
+		const expandedKeys = foldOptions && foldOptions.expanded instanceof Set ? foldOptions.expanded : new Set()
 		const marked = foldOptions && foldOptions.markedKeys instanceof Set ? foldOptions.markedKeys : new Set()
 		const keyFavorites = foldOptions && foldOptions.favorites instanceof Set ? foldOptions.favorites : new Set()
 		// 当前主干：树里最后一次**提问**，从它往树根回溯的整条链。
@@ -499,9 +590,19 @@ export function buildGraph(sessions, currentId, cuts, adopted, tree, focusKey, f
 			if (node.entry === undefined || node.entry.inherited === true || node.entry.rewound === true) continue
 			// 不看 prompt：新节点可能只有 turn/start，问题正文还没落盘；
 			// 它仍然必须是「最后提问」，否则标记会停在上一个节点。
-			const at = Number.isFinite(node.entry.seq) ? node.entry.seq : (node.entry.time || 0)
-			const was = latestQuestion === undefined ? -1 : (Number.isFinite(latestQuestion.entry.seq) ? latestQuestion.entry.seq : (latestQuestion.entry.time || 0))
-			if (latestQuestion === undefined || at > was || (at === was && node.entry.turn > latestQuestion.entry.turn)) latestQuestion = node
+			// ⚠️ seq 只在**同一个会话**里可比。fork 出来的子会话从自己的 seq 1 开始，
+			//    拿子会话的 seq 和父会话的 seq 比，会把旧父分支永久判成“最后提问”。
+			//    跨会话只能看墙钟时间；同一时间再优先当前会话 / 更晚的轮次。
+			const at = Number.isFinite(node.entry.time) ? node.entry.time : 0
+			const was = latestQuestion === undefined ? -1 : (Number.isFinite(latestQuestion.entry.time) ? latestQuestion.entry.time : 0)
+			if (latestQuestion === undefined || at > was) {
+				latestQuestion = node
+			} else if (at === was) {
+				const sameSession = node.session.id === latestQuestion.session.id
+				const nodeCurrent = node.session.id === currentId
+				const wasCurrent = latestQuestion.session.id === currentId
+				if ((nodeCurrent && !wasCurrent) || (sameSession && node.entry.turn > latestQuestion.entry.turn)) latestQuestion = node
+			}
 		}
 		const mainline = new Set()
 		for (let node = latestQuestion; node !== undefined; node = node.parent) mainline.add(node)
@@ -510,7 +611,7 @@ export function buildGraph(sessions, currentId, cuts, adopted, tree, focusKey, f
 			if (mainline.has(node)) reasons.push('mainline')
 			if (node === latestQuestion) reasons.push('question')
 			if (node.entry !== undefined) {
-				if (nav.has(node.key)) reasons.push('navigation')
+				if (nav.has(node.key) || expandedKeys.has(node.key)) reasons.push('navigation')
 				if (keyFavorites.has(node.key)) reasons.push('favorite')
 				if (marked.has(node.key)) reasons.push('marked')
 				if (node.kind === 'unread') reasons.push('unread')

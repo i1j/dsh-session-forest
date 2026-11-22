@@ -68,8 +68,8 @@ npm test          # 先构建再跑全部测试脚本
 | `labels.js` | 节点上的用户标注：改名 + 收藏 + 收藏图标 / 颜色（落盘在 host 的 labels.json，localStorage 只是缓存）；Unicode 最近 15 个也在这里，只存 localStorage |
 | `tree.js` | 选树、归组、节点 key、`shapeOps`、节点上能做什么 |
 | `fold.js` | 左侧会话列表怎么折：谁归哪棵树、座位怎么排（纯函数） |
-| `graph.js` | `buildGraph` —— 唯一一处定义"图长什么样"；关键节点也在这里写成 `keyNode` / `keyReasons` |
-| `elide.js` | 省略 + 鱼眼淡出 |
+| `graph.js` | `buildGraph` —— 唯一一处定义"图长什么样"；关键节点写成 `keyNode` / `keyReasons`，折叠层级 / N 入口 / 折回清理也在这里 |
+| `elide.js` | 旧版省略 / 鱼眼淡出；rail 已改用 `window.js`，这里只保留兼容与旧测试 |
 | `window.js` | 纵向行窗口：容量、焦点窗口、固定窗口索引滚动（`indexView`，纯函数） |
 | `shapes.js` | 角色表 `ROLES`、12 个预设形状、配色、`dotStyle`；收藏图标的解析 `favShape` |
 | `geometry.js` | 导轨尺寸 `railLayout`、连线分段、命中测试 |
@@ -82,7 +82,7 @@ npm test          # 先构建再跑全部测试脚本
 | `panel-bridge.js` | Rail → 右侧栏局部页的当前树快照（只传引用，不读盘） |
 | `local-panel.js` | 局部细节视图：整棵树 + `/detail` 摘要卡 |
 | `ui-settings.js` | 设置卡片 |
-| `rail.js` | 树本体；连线颜色 `lineInk`、省略段 `n` / 分支 N 标识和省略点都从这里画；`markVisited` 统一记录点击足迹 |
+| `rail.js` | 树本体；连线颜色 `lineInk`、省略段 `n` / 分支 N 标识和省略点都从这里画；折回热区在父行被窗口裁掉时改挂到分支头节点上；`markVisited` 统一记录点击足迹 |
 | `pure.js` | 离线测试出口 `__pure` |
 | `apply.js` | 宿主 API 转调层 + 挂 slot |
 
@@ -129,7 +129,7 @@ npm test          # 先构建再跑全部测试脚本
 
 按上面的清单，绝大多数改动落在**单个文件**里：
 
-- 改省略/鱼眼 → `elide.js`
+- 改行窗口 → `window.js`；旧 `elide` 只保留兼容
 - 改配色形状 → `shapes.js`
 - 改导轨尺寸、连线 → `geometry.js`
 - 改合并/分离 → `tree.js`（浏览器）+ `shape.js`（host）

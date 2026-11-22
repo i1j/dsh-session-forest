@@ -185,13 +185,15 @@ export const topicBoundaryOn = (values) => (values || {}).showTopicBoundary !== 
  * 省略段 / 分支标识的字号。它们不是真实轮次，没有状态覆盖，跟全局图标字号走。
  *
  * 以前写死 10/11/12px —— 用户把图标字号调到 8 之后，数字仍比节点大一截。
+ * 数值比图标字号再大一档（沿用设置里的字号档位）：同高时数字笔画少，看着会比节点小。
  * 20px 是上限：合成标识的横向地盘只有 20–26px，再大就会压到隔壁列。
  * @param values - 设置值
  * @returns 8..20 的像素值
  */
 export function summaryFontOf(values) {
 	const raw = iconSizeOf(values)
-	return Math.max(8, Math.min(20, Number.isFinite(raw) ? raw : 13))
+	const base = Math.max(8, Math.min(20, Number.isFinite(raw) ? raw : 13))
+	return ICON_STEPS.find((step) => step > base && step <= 20) || base
 }
 
 /**
@@ -286,7 +288,7 @@ export const FIELDS = [
 		hint: '窗口最多显示几行；屏幕放不下时在窗口内用滚轮移动，0 = 不限制。' },
 	{ field: 'maxBranchColumns', kind: 'range', label: '最多展开列数', steps: BRANCH_COLUMNS, text: (step) => (step === 0 ? '不限制' : `${step} 列`), fallback: BRANCH.colsFallback,
 		accept: (value) => Number.isFinite(value) && value >= BRANCH.colsMin && value <= BRANCH.colsMax,
-		hint: '按真实列数收口；超预算的自动展开分支折成 -N，手动展开的允许超出；0 = 不限制。' },
+		hint: '按真实列数收口；超预算的自动展开分支折成连接线标识，手动展开的允许超出；0 = 不限制。' },
 	{ field: 'dotSize', kind: 'range', label: '节点直径', steps: DOT_STEPS, text: rowText, fallback: DOT.fallback,
 		accept: (value) => Number.isFinite(value) && value >= DOT.min && value <= DOT.max,
 		hint: '普通圆点的像素直径；压缩 / 收藏形状按比例画。' },

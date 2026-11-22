@@ -17,6 +17,7 @@
 /** 提问预览截断长度。宿主 turnOutline 也是这个量级，保持一致。 */
 export const PREVIEW_MAX = 64
 
+/** 局部细节卡用的提问上限。 */
 /**
  * 取一条消息的首段纯文本。
  * @param data - user/message 或 assistant/message 的 data
@@ -194,6 +195,37 @@ export function foldedTurnRangeOf(event) {
  * @param turns - 已经盖过撤回戳的轮次（含继承的）
  * @returns 最后一个在本分支里还活着的继承轮，或 undefined
  */
+/**
+ * 从 L2 批次摘要里取某一轮自己的那段。找不到精确段就退回整段。
+ * @param text - 替换事件的纯文本
+ * @param turn - 当前轮
+ * @returns 该轮摘要段
+ */
+export function summaryForTurn(text, turn) {
+	const source = typeof text === 'string' ? text : ''
+	if (source === '' || !Number.isInteger(turn)) return source.trim()
+	const header = /\[轮摘要\s+turn\s+(\d+)(?:\s*[–-]\s*(\d+))?/g
+	const marks = []
+	let matched
+	while ((matched = header.exec(source)) !== null) {
+		const close = source.indexOf(']', header.lastIndex)
+		if (close === -1) break
+		marks.push({
+			start: matched.index,
+			end: close + 1,
+			from: Number.parseInt(matched[1], 10),
+			to: matched[2] === undefined ? undefined : Number.parseInt(matched[2], 10),
+		})
+		header.lastIndex = close + 1
+	}
+	const exact = marks.find((one) => one.to === undefined && one.from === turn)
+		|| marks.find((one) => one.to === turn && one.from === turn)
+	if (exact === undefined) return source.trim()
+	const next = marks.find((one) => one.start > exact.start)
+	const body = source.slice(exact.end, next === undefined ? source.length : next.start).trim()
+	return body === '' ? source.trim() : body
+}
+
 export function effectiveForkTurn(turns) {
 	let at
 	for (const entry of turns || []) {
@@ -244,7 +276,7 @@ export function foldOutline(events) {
 				// 局部细节卡要显示 agent 回答的首段。这里只留一段预览，不把全文塞进 /outlines。
 				if (current !== undefined && current.answer === undefined) {
 					const answer = textOf(data).replace(/\s+/g, ' ').trim()
-					if (answer !== '') current.answer = answer.slice(0, 600)
+					if (answer !== '') current.answer = answer
 				}
 				break
 			case 'user/message':
@@ -253,7 +285,9 @@ export function foldOutline(events) {
 					// 撤回区间记的是**界面行**的 seq，而行就是这条真人消息。判"这一轮撤回没"
 					// 要的正是它，不是 turn/start 的 seq —— turn/start 落在区间起点之前。
 					current.promptSeq = event.seq
-					current.prompt = textOf(data).replace(/\s+/g, ' ').trim().slice(0, PREVIEW_MAX)
+					const prompt = textOf(data).replace(/\s+/g, ' ').trim()
+					current.prompt = prompt.slice(0, PREVIEW_MAX)
+					current.promptFull = prompt
 					// 桥接类 provider 的压缩兼容：走 dsh-claude 时 `/compact` 不会被 dsh 的
 					// 命令分发拦下，而是当普通提示词发给外部引擎，压缩全程在引擎内部
 					// 完成，dsh 的日志里一条 compaction/* 都没有（盘上 64 个会话实测为 0）。
@@ -330,7 +364,7 @@ export function foldOutline(events) {
 			const range = foldedTurnRangeOf(replacement)
 			entry.folded = { level: 'l2', atSeq: replacement.seq, from: range.from, to: range.to }
 			const summary = textOf(replacement.data).replace(/\s+/g, ' ').trim()
-			if (summary !== '') entry.summary = summary.slice(0, 2000)
+			if (summary !== '') entry.summary = summaryForTurn(summary, entry.turn).slice(0, 2000)
 		} else if (kind === 'fold-l1') {
 			entry.folded = { level: 'l1', atSeq: replacement.seq }
 		} else if (kind === 'compact') {

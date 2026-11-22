@@ -135,19 +135,29 @@ no percentage scaling. **Visible rows** is a fixed window (default 18; 0 =
 unlimited): the wheel moves the window's start through the row index instead of
 enlarging it. Clicking a node jumps to that turn. The **︾** button at the
 bottom-right returns to the latest turn of the **whole tree**; the host's own
-return only goes to the latest turn of the current branch. A cut top keeps the
-fisheye fade, without a text hint. `railBand` is an upper bound and shrinks to the
-tree's actual width.
+return only goes to the latest turn of the current branch. A cut top has no text hint and no fade; nodes keep
+normal size and opacity. `railBand` is an upper bound and shrinks to the tree's
+actual width.
 
 The setting is **row spacing**: effective row height = row spacing + node diameter.
 The whole tree now uses one display window: the five nodes before the latest
 question, plus three nodes either side of an explicit click. Everything else
 shows only key nodes; hidden runs collapse to a count (`7`, or lowercase `n`
 beyond nine). Hovering a count opens the fold list immediately; touch devices
-tap it. Branches without key nodes draw no nodes: a horizontal line in the trunk colour and a bold count sit to the right of the fork node (`3`; uppercase `N` beyond nine). Open branches make the corner itself a transparent fold-back click target
-(tooltip: fold branch), with no extra glyph; it overrides unread/favorite
-signals. `maxBranchColumns` is enforced against real columns; over-budget
-automatic branches fall back to a circle + line + count, while manual branches and the current
+tap it. Branches without key nodes draw no nodes: a short spur in the trunk
+colour leaves the vertical connector below the fork, with a bold count at its
+end — always `├N` on the right of the connector (`3`; uppercase `N` beyond
+nine). Clicking a count opens only that layer; the next fork stays as `N` until
+it is clicked itself. The spur keeps only its lead-in and the count sits in the
+gap between adjacent node columns. Open branches always keep their head node;
+the fold-back target is the actual `┌` corner or `┬` seam (tooltip: fold branch),
+or the branch head node itself when the fork row is clipped by the window. Each
+click folds one branch, so multiple open branches are folded one at a time, with
+no extra `−` glyph; folding also removes the subtree's omission segments instead
+of leaving a stray `n` at the bottom.
+If the window top lands on a branch head's next row, the window lifts one row to
+keep the head and hide the `…n…` instead. `maxBranchColumns` is enforced against real columns; over-budget
+automatic branches fall back to the vertical-connector spur + count, while manual branches and the current
 chain may exceed. Root nodes are their own node type with separate shape/icon
 settings.
 

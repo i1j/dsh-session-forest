@@ -126,7 +126,7 @@ console.log('用例 9：windowView 按 depth 行窗口，同层兄弟同进同�
 	check(first.rows === 3 && first.viewportStart === 0 && first.viewportEnd === 3, `初始应看 0..2，实际 ${first.viewportStart}..${first.viewportEnd - 1}`)
 	check(first.shown.has(anchor) && first.shown.has(nodes.find((node) => node.key === 'B:2')), '同层兄弟必须一起出现')
 	check(first.topHidden === 0 && first.bottomHidden === 2, `上下藏行数应为 0/2，实际 ${first.topHidden}/${first.bottomHidden}`)
-	check(first.dimOf.get(anchor) === 0, '焦点节点不该淡')
+	check(first.dimOf === undefined, '窗口不再提供淡出档位，节点一律正常显示')
 	const later = pure.windowView(nodes, anchor, { visibleRows: 5, capacity: 3, scrollRow: 2 })
 	check(later.topHidden === 2 && later.viewportStart === 2, `滚两行后应看 2..4，实际 ${later.viewportStart}..${later.viewportEnd - 1}`)
 	check(later.rowOf.get(2) === 0, '滚到窗口顶部的行号应压成 0')
@@ -144,6 +144,28 @@ console.log('用例 10：indexView 用固定行窗口在完整索引上滚动')
 	check(last.scrollRow === 15 && last.viewportStart === 15 && last.rowOf.get(15) === 0, '滚到底夹到 15，只画 15..17')
 	const centered = pure.indexView(nodes, anchor, { rows: 5, capacity: 10, start: 3 })
 	check(centered.viewportRows === 5 && centered.offsetRows === 2 && centered.shown.has(nodes[7]), '窗口小于容量时 5 行居中，且从 start 开始画')
+}
+
+console.log('用例 11：窗口顶行碰到分支头时向上补父行，不能让分支只剩 …n…')
+{
+	const root = { key: 'root', depth: 0, column: 0, children: [] }
+	const fork = { key: 'fork', depth: 1, column: 0, parent: root, children: [] }
+	const branch = { key: 'branch', depth: 2, column: 1, parent: fork, children: [] }
+	const gap = { key: 'gap', depth: 3, column: 1, parent: branch, synthetic: 'gap', children: [] }
+	root.children = [fork]
+	fork.children = [branch]
+	branch.children = [gap]
+	const nodes = [root, fork, branch, gap]
+
+	// 窗口从 branch 的下一行开始：不补父行时只剩 branch + gap，fork 的 ┬ 头看不到。
+	const indexed = pure.indexView(nodes, branch, { rows: 2, capacity: 10, start: 2 })
+	check(indexed.viewportStart === 1, `顶行分支头该把窗口上提到 fork 行，实际 ${indexed.viewportStart}`)
+	check(indexed.shown.has(fork) && indexed.shown.has(branch), '分支头和分叉点必须一起出现')
+	check(!indexed.shown.has(gap), '补头后窗口底部的省略段让位，不能反过来把分支头挤掉')
+
+	const windowed = pure.windowView(nodes, gap, { visibleRows: 2, capacity: 10 })
+	check(windowed.viewportStart === 1 && windowed.start === 1, `windowView 也要把分支头带进来，实际从 ${windowed.viewportStart} 开始`)
+	check(windowed.shown.has(fork) && windowed.shown.has(branch) && !windowed.shown.has(gap), 'windowView 下分支头和 …n… 不能只留后者')
 }
 
 report()

@@ -12,7 +12,7 @@ import { detailOf } from '../src/host/detail.js'
 const outline = {
 	title: '测试会话',
 	turns: [
-		{ turn: 1, seq: 10, prompt: '问题 1', answer: '回答 1' },
+		{ turn: 1, seq: 10, prompt: '问题 1', promptFull: '问题 1 的完整提问，比 /outlines 的 64 字预览长。', answer: '回答 1' },
 		{ turn: 2, seq: 20, prompt: '问题 2', answer: '', summary: '[轮摘要 turn 2] 摘要正文', folded: { level: 'l2' } },
 		{ turn: 3, seq: 30, prompt: '问题 3', l1Folds: 2 },
 		{ turn: 8, seq: 80, prompt: '问题 8', rewound: true },
@@ -44,6 +44,9 @@ console.log('用例 2：字段只带局部卡需要的，L2 摘要和状态一�
 	check(gone.rewound === true, '撤回标记要带出去')
 	const plain = detailOf(outline, 1, 0).turns[0]
 	check(plain.answer === '回答 1', '回答预览要带出去')
+	check(plain.prompt === '问题 1 的完整提问，比 /outlines 的 64 字预览长。', '有 promptFull 时局部卡该拿完整提问')
+	const fallback = detailOf({ turns: [{ turn: 9, prompt: '只有短预览' }] }, 9, 0).turns[0]
+	check(fallback.prompt === '只有短预览', '没有 promptFull 时退回 prompt')
 }
 
 report()

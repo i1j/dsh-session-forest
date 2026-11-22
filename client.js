@@ -78,10 +78,10 @@ window.__ModuleLoader__.load({
 		 * 代价是各项相对老基准差 ±2% 以内。
 		 * 老基准：row 20 / rowMin 7 / dot 9 / dotMin 6 / dotPad 5 / lane 14 / hit 18
 		 */
-		const Z = { row: 24, rowMin: 8, dot: 11, dotMin: 7, dotPad: 6, lane: 17, hit: 22, laneGap: 5, pad: 16, card: 270, cardOpen: 340, gap: 20, restMs: 140, graceMs: 600, rewindMs: 2000, settleMs: 1500 }
+		const Z = { row: 24, rowMin: 8, dot: 11, dotMin: 7, dotPad: 6, lane: 17, hit: 22, laneGap: 5, pad: 16, card: 270, cardOpen: 340, gap: 20, restMs: 220, tipLeaveMs: 360, foldLeaveMs: 260, graceMs: 600, rewindMs: 2000, settleMs: 1500 }
 
 		/**
-		 * 按百分比缩放尺寸。**只缩几何量** —— `restMs` 是时间、`card` 是文字卡片宽度，
+		 * 按百分比缩放尺寸。**只缩几何量** —— `restMs` / `tipLeaveMs` 是时间、`card` 是文字卡片宽度，
 		 * 跟着点一起放大只会挡住聊天区，所以都不动。
 		 *
 		 * 小例子（percent=150）：dot 11→16.5、lane 17→25.5、hit 22→33，
@@ -1660,13 +1660,13 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
-		 * 横向折叠：把当前路径压成“窗口 + 关键节点 + …n…”，把侧分支按关键性展开或折成 -N。
+		 * 横向折叠：把当前路径压成“窗口 + 关键节点 + …n…”，把侧分支按关键性展开或折成分支标识。
 		 *
 		 * 输入是已经连好节点、剪过边、算过 tree 的图。这里只改**显示模型**：
 		 * - 当前路径保留最后提问前 5 个节点；显式点选时再加焦点前后 3 个节点；
 		 * - 其余只保留关键节点（未读 / 运行 / 收藏 / 标注 / 足迹 / 提问）；
 		 * - 连续被隐藏的轮次折成数字省略段，分支内部不再整条铺开；
-		 * - 未展开的侧分支只留 -N；展开中的分支可在拐角处折回。
+		 * - 未展开的侧分支只留连接线上的分支标识；展开中的分支可在拐角处折回。
 		 *
 		 * 省略节点也是图节点，所以后面的紧凑树分列会把它当普通行排，不会留下空列。
 		 * @param nodes - 图节点数组（原地改）
@@ -1681,6 +1681,16 @@ window.__ModuleLoader__.load({
 				.reduce((best, node) => (best === undefined || node.entry.turn > best.entry.turn ? node : best), undefined)
 			const anchor = focus !== undefined ? focus : tail
 			if (anchor === undefined) return
+			// 先记下**折叠前**的每个分叉。压到最后，很多分叉只剩一个孩子还在图上；
+			// 再看 children.length 就认不出它原本是分叉，二级分支也就没有折回热区。
+			const forkHeads = []
+			const forkHeadOf = new Map()
+			for (const node of nodes) {
+				const kids = (node.children || []).filter((kid) => kid.synthetic === undefined)
+				if (kids.length <= 1) continue
+				forkHeadOf.set(node, new Set(kids))
+				for (const kid of kids) forkHeads.push([node, kid])
+			}
 
 			// 当前链 = 焦点祖先 + 当前会话尾部祖先 + 焦点向下的自有延续。
 			const path = new Set()
@@ -1703,7 +1713,7 @@ window.__ModuleLoader__.load({
 			}
 
 			// 显式点中一个分叉节点时，除了同会话的延续，也把它直接分出的几条分支各向下带 3 个节点。
-			// 这些节点本来会被当成侧分支折成 -N；但用户已经点中了这个分叉，说明他在看这里。
+			// 这些节点本来会被当成侧分支折成标识；但用户已经点中了这个分叉，说明他在看这里。
 			if (options.focusMode === true && anchor !== undefined) {
 				const realKids = anchor.children.filter((kid) => kid.synthetic === undefined && kid.rewound !== true)
 				if (realKids.length > 1) {
@@ -1753,9 +1763,16 @@ window.__ModuleLoader__.load({
 				}
 			}
 			const removed = new Set()
-
-
-
+			// 当前路径自己从分叉点岔出的孩子也是“可见的分支头”。它们不像侧分支那样
+			// 参与预算 / 自动展开，但必须和侧分支一样能折回：否则 rail 上同样是 ┌ / ┬，
+			// 有的能点、有的点不动。折回后整条子树收进分叉点的分支标识，点 N 再展开。
+			for (const node of path) {
+				const heads = (node.children || []).filter((kid) => !removed.has(kid) && kid.synthetic === undefined && path.has(kid))
+				if (heads.length <= 1) continue
+				for (const kid of heads) {
+					branches.push({ root: kid, parent: node, distance: Math.abs(anchor.depth - node.depth), strong: strong(kid), nav: navSessions.has(kid.session.id), time: kid.entry === undefined ? 0 : (kid.entry.time || 0), onPath: true })
+				}
+			}
 
 			const limit = Number.isFinite(options.maxBranches) && options.maxBranches >= 0
 				? (options.maxBranches === 0 ? Infinity : options.maxBranches)
@@ -1767,10 +1784,15 @@ window.__ModuleLoader__.load({
 				return right.time - left.time
 			})
 			const keep = new Set()
-			// 没有关键节点的分支不自动画节点，只在分叉点留 -N；
+			// 没有关键节点的分支不自动画节点，只在分叉点留分支标识；
 			// 有关键节点的分支才进入预算，用户手动展开的也保留。
 			let used = 0
 			for (const branch of ranked) {
+				// 当前路径上的分支头默认展开；用户折回后 collapsed 优先，整条收进分支标识。
+				if (branch.onPath === true) {
+					if (!collapsed.has(branch.root.key)) keep.add(branch)
+					continue
+				}
 				// 用户点“折回”后，collapsed 优先于自动强信号；展开集合也以它为否定。
 				if (collapsed.has(branch.root.key)) continue
 				if (expanded.has(branch.root.key)) { keep.add(branch); continue }
@@ -1788,7 +1810,7 @@ window.__ModuleLoader__.load({
 				branch.parent.openBranches = list
 			}
 
-			// 被折掉的分支不画节点，只在分叉节点右侧挂一个 -N 标识。
+			// 被折掉的分支不画节点，只在分叉节点的连接线上挂一个分支标识。
 			for (const branch of branches) {
 				if (keep.has(branch)) continue
 				const list = branch.parent.branchRoots || []
@@ -1803,6 +1825,18 @@ window.__ModuleLoader__.load({
 					if (node === undefined || out.has(node)) continue
 					out.add(node)
 					if (Array.isArray(node.children)) stack.push(...node.children)
+				}
+			}
+			// 二级 / 更深的折回：collapsed 里存的 key 不一定挂在当前路径的分叉点上，
+			// 还可能藏在已展开分支的内部。先统一处理，删掉整条子树并在它父亲上留 N；
+			// 否则只有一级分支能折，里面的二级分支点不动。
+			for (const node of nodes.slice()) {
+				for (const kid of (node.children || []).slice()) {
+					if (kid.synthetic !== undefined || !collapsed.has(kid.key)) continue
+					const roots = node.branchRoots || []
+					if (!roots.some((one) => one.key === kid.key)) roots.push(kid)
+					node.branchRoots = roots
+					collect(kid, removed)
 				}
 			}
 			/** 在一个保留节点下补一个纯数字省略段。 */
@@ -1821,6 +1855,9 @@ window.__ModuleLoader__.load({
 
 			for (const branch of branches) {
 				if (!keep.has(branch)) { collect(branch.root, removed); continue }
+				// 当前路径上的分支只登记折回热区，子树交给 compactPath 的正常窗口处理；
+				// 不能套用侧分支“只留关键节点”的压缩，否则焦点窗口会整段消失。
+				if (branch.onPath === true) continue
 				// 展开分支：没有关键节点时只留第一个节点，后面全折成数字；
 				// 有关键节点时保留关键节点及其祖先链，其余侧枝 / 尾段各自折成数字。
 				const signals = []
@@ -1831,7 +1868,12 @@ window.__ModuleLoader__.load({
 					if (isSignal(node)) signals.push(node)
 					if (Array.isArray(node.children)) stack.push(...node.children)
 				}
-				if (signals.length === 0) {
+				// 只展开用户点开的那一层。下一级分叉仍是 N，不能因为父分支展开
+				// 就把里面的二级分支一并撑开；只有它自己也在 expanded 里才保留。
+				const inside = new Set()
+				collect(branch.root, inside)
+				const extraHeads = forkHeads.filter(([, kid]) => expanded.has(kid.key) && !collapsed.has(kid.key) && inside.has(kid)).map(([, kid]) => kid)
+				if (signals.length === 0 && extraHeads.length === 0) {
 					const hidden = []
 					for (const kid of branch.root.children.slice()) { const one = new Set(); collect(kid, one); hidden.push(...one); collect(kid, removed) }
 					branch.root.children = []
@@ -1839,10 +1881,22 @@ window.__ModuleLoader__.load({
 					continue
 				}
 				// 只保留根 + 关键节点；根到关键节点之间的普通轮次折成数字。
-				const keepSet = new Set([branch.root, ...signals])
+				const keepSet = new Set([branch.root, ...signals, ...extraHeads])
 				const visit = (node) => {
 					for (const kid of node.children.slice()) {
+						// 已经被“折回”收走的子树不能再走 keepSet，否则会在不存在的父节点下
+						// 生成一个悬空省略段，最后落到 rail 最下方。
+						if (removed.has(kid)) continue
 						if (keepSet.has(kid)) { visit(kid); continue }
+						// 下一个分叉头没被展开：留 N，不要折成 …n…。
+						// 这样父分支展开时只多一层；要点开这一层的 N 才继续往下。
+						if ((forkHeadOf.get(node) || new Set()).has(kid)) {
+							const roots = node.branchRoots || []
+							if (!roots.some((one) => one.key === kid.key)) roots.push(kid)
+							node.branchRoots = roots
+							collect(kid, removed)
+							continue
+						}
 						const hidden = new Set()
 						collect(kid, hidden)
 						const all = [...hidden]
@@ -1912,6 +1966,21 @@ window.__ModuleLoader__.load({
 			}
 			// 当前活动路径上的分叉点本身要留下，否则两条路径会接不上。
 			for (const node of path) if (activeKids(node).length > 1) pathKeep.add(node)
+			// 分叉后沿当前路径走的第一节也要留下。只留分叉点不够：compactPath 会从
+			// 分叉点直接接一条 …n…，把真正的分支头（以及分支后的第一个节点）折掉，
+			// rail 上就既没有 ┌ / ┬ 可画，也点不到折回。
+			for (const node of path) {
+				const heads = activeKids(node)
+				if (heads.length > 1) for (const kid of heads) pathKeep.add(kid)
+			}
+			// 展开中的分支头必须留下：父节点留在 pathKeep 只保证“分叉点”还在，
+			// 分支头自己不是关键节点时仍可能被 compactPath 折成 …n…，rail 就没有
+			// ┌ / ┬ 可画，也无从在拐角挂“折叠分支”点击区。
+			for (const node of nodes) for (const open of node.openBranches || []) pathKeep.add(open.root)
+			// 手动展开的分支内部还有分叉时，分叉的直接孩子就是下一级分支头。
+			// 它们必须在这里进 pathKeep：等 compactPath 把它们折成 …n… 之后，
+			// 末尾补 openBranches 也救不回来，rail 上自然点不到二级折回。
+			for (const [parent, kid] of forkHeads) if (expanded.has(parent.key)) pathKeep.add(kid)
 
 			const gapPath = (parent, hidden, next) => {
 				const count = hidden.filter((node) => node.entry !== undefined).length
@@ -1956,6 +2025,25 @@ window.__ModuleLoader__.load({
 				for (const kid of node.children) walk(kid, depth + 1)
 			}
 			walk(root, 0)
+
+			// 最后一遍：给所有还看得见的分支头补折回热区。一级分支在上面已登记；
+			// 这里用折叠前的 forkHeads，而不是看最后的 children.length —— 二级分支
+			// 压到最后往往只剩自己一个孩子可见，单看当前 children 已经认不出它是分叉。
+			const shown = new Set(nodes)
+			const addOpen = (node, kid) => {
+				if (node === undefined || kid === undefined || node.synthetic !== undefined) return
+				if (!shown.has(node) || !shown.has(kid)) return
+				const list = (node.openBranches || []).filter((open) => shown.has(open.root))
+				if (!list.some((open) => open.root === kid)) {
+					list.push({ root: kid, manual: expanded.has(kid.key), strong: strong(kid), distance: Math.abs((anchor === undefined ? 0 : anchor.depth) - node.depth), time: kid.entry === undefined ? 0 : (kid.entry.time || 0) })
+				}
+				node.openBranches = list
+			}
+			for (const [node, kid] of forkHeads) addOpen(node, kid)
+			for (const node of nodes) {
+				const kids = (node.children || []).filter((kid) => kid.synthetic === undefined)
+				if (kids.length > 1) for (const kid of kids) addOpen(node, kid)
+			}
 		}
 
 		/**
@@ -2134,6 +2222,9 @@ window.__ModuleLoader__.load({
 			// 分支折叠、显示标记都只认这个字段，避免各类节点各写一套条件。
 			{
 				const nav = foldOptions && foldOptions.keyNodes instanceof Set ? foldOptions.keyNodes : new Set()
+				// 手动展开的分支头也算导航关键节点：它现在在树上，下一帧不能被路径压缩折掉；
+				// 用户折回时 expanded 里没有这个 key，这里自然恢复成普通节点。
+				const expandedKeys = foldOptions && foldOptions.expanded instanceof Set ? foldOptions.expanded : new Set()
 				const marked = foldOptions && foldOptions.markedKeys instanceof Set ? foldOptions.markedKeys : new Set()
 				const keyFavorites = foldOptions && foldOptions.favorites instanceof Set ? foldOptions.favorites : new Set()
 				// 当前主干：树里最后一次**提问**，从它往树根回溯的整条链。
@@ -2143,9 +2234,19 @@ window.__ModuleLoader__.load({
 					if (node.entry === undefined || node.entry.inherited === true || node.entry.rewound === true) continue
 					// 不看 prompt：新节点可能只有 turn/start，问题正文还没落盘；
 					// 它仍然必须是「最后提问」，否则标记会停在上一个节点。
-					const at = Number.isFinite(node.entry.seq) ? node.entry.seq : (node.entry.time || 0)
-					const was = latestQuestion === undefined ? -1 : (Number.isFinite(latestQuestion.entry.seq) ? latestQuestion.entry.seq : (latestQuestion.entry.time || 0))
-					if (latestQuestion === undefined || at > was || (at === was && node.entry.turn > latestQuestion.entry.turn)) latestQuestion = node
+					// ⚠️ seq 只在**同一个会话**里可比。fork 出来的子会话从自己的 seq 1 开始，
+					//    拿子会话的 seq 和父会话的 seq 比，会把旧父分支永久判成“最后提问”。
+					//    跨会话只能看墙钟时间；同一时间再优先当前会话 / 更晚的轮次。
+					const at = Number.isFinite(node.entry.time) ? node.entry.time : 0
+					const was = latestQuestion === undefined ? -1 : (Number.isFinite(latestQuestion.entry.time) ? latestQuestion.entry.time : 0)
+					if (latestQuestion === undefined || at > was) {
+						latestQuestion = node
+					} else if (at === was) {
+						const sameSession = node.session.id === latestQuestion.session.id
+						const nodeCurrent = node.session.id === currentId
+						const wasCurrent = latestQuestion.session.id === currentId
+						if ((nodeCurrent && !wasCurrent) || (sameSession && node.entry.turn > latestQuestion.entry.turn)) latestQuestion = node
+					}
 				}
 				const mainline = new Set()
 				for (let node = latestQuestion; node !== undefined; node = node.parent) mainline.add(node)
@@ -2154,7 +2255,7 @@ window.__ModuleLoader__.load({
 					if (mainline.has(node)) reasons.push('mainline')
 					if (node === latestQuestion) reasons.push('question')
 					if (node.entry !== undefined) {
-						if (nav.has(node.key)) reasons.push('navigation')
+						if (nav.has(node.key) || expandedKeys.has(node.key)) reasons.push('navigation')
 						if (keyFavorites.has(node.key)) reasons.push('favorite')
 						if (marked.has(node.key)) reasons.push('marked')
 						if (node.kind === 'unread') reasons.push('unread')
@@ -2505,7 +2606,8 @@ window.__ModuleLoader__.load({
 		 *   · 窗口比屏幕容量大：占满容量，只在窗口内部滚动；
 		 *   · `scrollRow` 是用户在窗口内部滚了多少行，不是全局滚动位置。
 		 *
-		 * 这里只算行号，不乘行高；像素换算留给 geometry.js。
+		 * 这里只算行号，不乘行高；像素换算留给 geometry.js。窗口只裁行，
+		 * 不再对节点做鱼眼缩放或淡化。
 		 *
 		 * 小例子（容量 10、窗口 18、总行数 100、焦点第 50 行）：
 		 *   requested = 18，start = 50 − floor(18/2) = 41，viewportRows = 10，
@@ -2575,6 +2677,44 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
+		 * 窗口顶部优先露出“分支头”。
+		 *
+		 * 行窗口只按 depth 切，切点很容易落在分支头的下一行：分支头被挡在窗口外，
+		 * 屏幕上只剩它下面的 …n…，看起来像分支凭空从省略段开始（用户 报的）。
+		 * 这里从窗口顶行往上补父行，直到分支头（以及它的分叉点）都进来；
+		 * 只对“从连接线岔出去”的节点和省略段生效，当前链的普通行不额外顶窗口。
+		 *
+		 * @param list - 全部图节点
+		 * @param depthRow - depth → 行号
+		 * @param start - 初始窗口顶行
+		 * @param viewportRows - 窗口行数
+		 * @returns 上提后的窗口顶行
+		 */
+		function liftStartForHeads(list, depthRow, start, viewportRows) {
+			let at = start
+			let changed = true
+			let guard = 0
+			while (changed && at > 0 && guard < 16) {
+				guard += 1
+				changed = false
+				for (const node of list) {
+					const row = depthRow.get(node.depth)
+					if (row === undefined || row < at || row >= at + viewportRows) continue
+					const parent = node.parent
+					if (parent === undefined || parent === null) continue
+					const parentRow = depthRow.get(parent.depth)
+					if (parentRow === undefined || parentRow >= at) continue
+					// 省略段：把父节点带上，下一轮才可能继续带上分支头 / 分叉点。
+					// 普通节点：只处理从连接线岔出去的那一行（同一列继续的是当前链）。
+					if (node.synthetic !== 'gap' && node.column === parent.column) continue
+					at = parentRow
+					changed = true
+				}
+			}
+			return Math.max(0, at)
+		}
+
+		/**
 		 * 把节点集合套进纵向行窗口。
 		 *
 		 * 输入是 buildGraph 的节点（每个都有 depth），输出是这一帧真正要画的节点、
@@ -2589,7 +2729,7 @@ window.__ModuleLoader__.load({
 		 * @param {number} options.visibleRows - 窗口最多几行；0 = 全部
 		 * @param {number} options.capacity - 屏幕容量
 		 * @param {number} [options.scrollRow] - 窗口内滚了几行
-		 * @returns {object} plan + shown / rowOf / dimOf / topHidden / bottomHidden
+		 * @returns {object} plan + shown / rowOf / topHidden / bottomHidden
 		 */
 		function indexView(nodes, anchor, options) {
 			const list = Array.isArray(nodes) ? nodes : []
@@ -2605,25 +2745,19 @@ window.__ModuleLoader__.load({
 			const focusRow = anchor !== undefined && anchor !== null && depthRow.has(anchor.depth) ? depthRow.get(anchor.depth) : 0
 			const fallback = Math.min(Math.max(0, focusRow - Math.floor(requested / 2)), maxStart)
 			const raw = Number.isFinite(source.start) ? Math.trunc(source.start) : fallback
-			const start = Math.min(Math.max(0, raw), maxStart)
+			const start = liftStartForHeads(list, depthRow, Math.min(Math.max(0, raw), maxStart), viewportRows)
 			const rowOf = new Map()
 			const shown = new Set()
-			const dimOf = new Map()
-			const rings = 2
-			const last = viewportRows - 1
 			for (const node of list) {
 				const at = depthRow.get(node.depth)
 				if (at === undefined || at < start || at >= start + viewportRows) continue
 				shown.add(node)
-				const row = at - start
-				rowOf.set(node.depth, row)
-				const edge = Math.min(row, last - row)
-				dimOf.set(node, node === anchor ? 0 : Math.max(0, rings - edge))
+				rowOf.set(node.depth, at - start)
 			}
 			return {
 				totalRows, capacity, requested, viewportRows, start, viewportStart: start, viewportEnd: start + viewportRows,
 				scrollRow: start, scrollMax: maxStart, offsetRows: viewportRows < capacity ? Math.floor((capacity - viewportRows) / 2) : 0,
-				centered: viewportRows < capacity, shown, rowOf, dimOf, rows: viewportRows, topHidden: start,
+				centered: viewportRows < capacity, shown, rowOf, rows: viewportRows, topHidden: start,
 				bottomHidden: Math.max(0, totalRows - start - viewportRows),
 			}
 		}
@@ -2634,27 +2768,25 @@ window.__ModuleLoader__.load({
 			const depthRow = new Map(depths.map((depth, at) => [depth, at]))
 			const focusRow = anchor !== undefined && anchor !== null && depthRow.has(anchor.depth) ? depthRow.get(anchor.depth) : 0
 			const plan = windowPlan(Object.assign({}, options || {}, { totalRows: depths.length, focusRow }))
+			const start = liftStartForHeads(list, depthRow, plan.viewportStart, plan.viewportRows)
 			const rowOf = new Map()
 			const shown = new Set()
-			const dimOf = new Map()
-			const rings = 2
-			const last = plan.viewportRows - 1
 			for (const node of list) {
 				const at = depthRow.get(node.depth)
-				if (at === undefined || at < plan.viewportStart || at >= plan.viewportEnd) continue
+				if (at === undefined || at < start || at >= start + plan.viewportRows) continue
 				shown.add(node)
-				const row = at - plan.viewportStart
-				rowOf.set(node.depth, row)
-				const edge = Math.min(row, last - row)
-				dimOf.set(node, node === anchor ? 0 : Math.max(0, rings - edge))
+				rowOf.set(node.depth, at - start)
 			}
 			return Object.assign({}, plan, {
 				shown,
 				rowOf,
-				dimOf,
 				rows: plan.viewportRows,
-				topHidden: plan.viewportStart,
-				bottomHidden: Math.max(0, depths.length - plan.viewportEnd),
+				start,
+				viewportStart: start,
+				viewportEnd: start + plan.viewportRows,
+				scrollRow: Math.max(0, start - plan.start),
+				topHidden: start,
+				bottomHidden: Math.max(0, depths.length - start - plan.viewportRows),
 			})
 		}
 
@@ -3125,7 +3257,7 @@ window.__ModuleLoader__.load({
 			// 单个 Unicode / emoji 直接当图标画，没有字框，竖向就是一个 size。
 			if (shape.glyph !== undefined && shape.icon === true) return size
 			// 多字标签是横着摊开的：`grow` 说的是横向几倍宽，竖直方向永远只有一个字那么高，
-			// 再加上外面那圈框 —— 所以是 `GLYPH_PAD`，不是 `grow`。
+			// 再加上外面那圈框 —— 所以是 `GLYPH_PAD_X / GLYPH_PAD_Y` 算出的 `GLYPH_BOX`，不是 `grow`。
 			if (shape.glyph !== undefined) return size * GLYPH_BOX
 			return shapeBox(shape, size)
 		}
@@ -3180,7 +3312,7 @@ window.__ModuleLoader__.load({
 		 * 空=0.15），于是同一个色号挂到不同角色上深浅差一倍，谁都说不清"我设的颜色"
 		 * 到底应该长什么样 —— 用户 报的"看起来有色差"就是这条。
 		 */
-		const FILL_ALPHA = 0.18
+		const FILL_ALPHA = 0.24
 
 		/**
 		 * 把一个颜色推到对当前底色**至少 3:1**，方向按明暗定。
@@ -3686,7 +3818,7 @@ window.__ModuleLoader__.load({
 		 *    以前各写一遍 `kind === 'empty' ? dotSize + 2 : dotSize`，改一处线就戳进点里。
 		 * @param kind - 节点形态
 		 * @param dotSize - 基准直径
-		 * @param grow - 鱼眼缩放，缺省 1
+		 * @param grow - 额外等比缩放（列距不够时用），缺省 1
 		 * @returns 直径（像素）
 		 */
 		function dotSizeOf(kind, dotSize, grow, scale) {
@@ -3731,7 +3863,7 @@ window.__ModuleLoader__.load({
 					// 单字符 / emoji 直接当图标，不截断、不套框；多字标签才截断并算框宽。
 					const glyph = icon ? raw : glyphFit(raw, fit / GLYPH_MIN_SCALE)
 					// grow = 横向占几倍宽。图标就是一个 size；多字标签连框在内，
-					// `glyphGrow` 已经把那圈 `GLYPH_PAD` 算进去了。
+					// `glyphGrow` 已经把那圈 `GLYPH_PAD_X / GLYPH_PAD_Y` 算进去了。
 					return { value: text, radius: 'px', spin: false, glyph, icon, grow: icon ? 1 : glyphGrow(glyph, fit), span: fit }
 				}
 			}
@@ -3773,10 +3905,10 @@ window.__ModuleLoader__.load({
 					color, fontSize: `${size}px`, lineHeight: `${size}px`, textAlign: 'center',
 					transform: spec.spin ? 'rotate(45deg) scale(.78)' : 'none',
 				},
-				// ⚠️ 字要按 `size / GLYPH_PAD` 画：这里的外框是固定的 size×size 小方块，
-				//    而带框的字占 `size × GLYPH_PAD`，照原尺寸画会从选择器按钮里溢出来。
+				// ⚠️ 字要按 `size / GLYPH_BOX` 画：这里的外框是固定的 size×size 小方块，
+				//    而带框的字占 `size × GLYPH_BOX`，照原尺寸画会从选择器按钮里溢出来。
 				//    缩回去之后单字正好填满这颗预览，和别的形状一样齐。
-			}, dotInside(spec, spec.glyph === undefined ? size : size / GLYPH_PAD, skin, 1.5, dashed, iconScale, iconPx))
+			}, dotInside(spec, spec.glyph === undefined ? size : size / GLYPH_BOX, skin, 1.5, dashed, iconScale, iconPx))
 		}
 
 		/**
@@ -3859,7 +3991,7 @@ window.__ModuleLoader__.load({
 		 * @param size - 直径
 		 * @param focused - 正看着这一轮
 		 * @param theme - 颜色与形状，缺省用 THEME
-		 * @param alpha - 鱼眼透明度，缺省 1；乘在原有透明度上，不是覆盖
+		 * @param alpha - 额外透明度，缺省 1；乘在原有透明度上，不是覆盖
 		 * @param star - `starSkin()` 的结果；给了就整个换成五角星（收藏），不给就照角色画
 		 * @param shapeOverride - 已解析的形状画法；新绘制路径用它，不再走角色表
 		 * @param line - 'solid' / 'dashed'；新绘制路径从已阅状态查
@@ -3904,7 +4036,7 @@ window.__ModuleLoader__.load({
 					hotspot === true && drawn ? `drop-shadow(0 0 ${2.5 * k}px ${fade(hotColor, 0.95)})` : '',
 				].filter(Boolean).join(' ') || 'none',
 				boxSizing: 'border-box',
-				// 鱼眼的淡是**乘**上去的：路径外的点本来就只有 0.4，再乘一次才是"更远更淡"。
+				// 额外透明度是**乘**上去的：路径外的点本来就只有 0.4，再乘一次才是"更远更淡"。
 				// 直接赋值的话最外圈反而比路径外的普通点更亮，越远越显眼，正好反了。
 				// 收藏过的点**不跟着路径外那一档淡**（0.4 → 0.85）：收藏的意思就是"待会儿
 				// 我要回来找它"，而它多半不在当前路径上 —— 淡到看不见就白收藏了。
@@ -4330,42 +4462,47 @@ window.__ModuleLoader__.load({
 			return Math.max(0, viewWidth - box.right) + pad
 		}
 
-		/** 详情卡和它那个点之间留多少空白（px）。 */
-		const CARD_GAP = 8
+		/** 浮层（详情卡 / 折叠列表）和触发点之间留多少空白（px）。 */
+		const CARD_GAP = 1
 
 		/**
-		 * 详情卡的 `right`（离导轨**右**缘多远，值越大越靠左）。
+		 * 浮层的 `right`（离导轨**右**缘多远，值越大越靠左）。
 		 *
-		 * 规矩：**贴着那个点本身，不是贴着整条导轨的左缘。**
+		 * 规矩：**锚在触发点边缘，不锚在命中区外缘。**
 		 *
-		 * 以前这里写死 `railWidth + 4`，也就是不管点在第几列，卡片一律甩到整棵树的
-		 * 左边去。树只有一列时看不出来；某个点一旦分出五个岔，`maxColumn` 变成 4，
-		 * 第 0 列（主干，也就是最常悬停的那一列）的卡片就被推到四个列距之外 ——
-		 * 用户 的原话是"中间隔了 4 个结点，有点太远了"。
+		 * 命中区比点本身宽（`Z.hit` 22px，点直径 11px）。按命中区留白时，卡片会退到
+		 * 左邻节点的命中区后面；鼠标从点走向卡片，先压到左边那个节点，`restMs` 一到
+		 * 卡片就被换成邻居的 —— 用户 报的"tip 离鼠标太远，永远点不到前一个节点的 tip"。
+		 * 现在从点的边缘直接开卡片，中间只留 `CARD_GAP`；鼠标在邻居命中区边缘就
+		 * 进入卡片，卡片上的 `onMouseEnter` 会把切换计时器撤掉。
 		 *
-		 * 业界做法就一条（Floating UI / Popper 的 `reference` + `offset`，
-		 * Material、Primer、Ant Design 的 popover 全是这个）：
-		 * **浮层锚在触发元素上**，中间只留一个固定的小 offset；容器只用来做碰撞检测
-		 * （flip / shift），不用来当锚点。这里的碰撞检测已经有了 —— 宽度 `maxWidth: 60vw`
-		 * 加上导轨自己的压列距（railRoom），所以只差"锚回点上"这一步。
-		 *
-		 * 代价是卡片会盖住它左边那几条岔路线。这是所有图形界面的 hover 卡片都在付的
-		 * 代价（GitKraken / VS Code Git Graph / GitHub 的提交图都盖），而且一行最多
-		 * 只有一个点，被盖住的基本是穿过去的连线，不是别的点。走开就还回去。
-		 *
-		 * 小例子（railWidth 116、edge 22、lane 23.4、hitW 23.4、点在第 0 列）：
-		 *   x = 116 - 11 = 105；right = 116 - 105 + 11.7 + 8 = 30.7
-		 *   —— 老写法是 116 + 4 = 120，整整近了 89px。
-		 *   同一棵树里最左那列（第 4 列）：x = 105 - 93.6 = 11.4；right = 124，
-		 *   和老写法的 120 差不多 —— 说明这一改**只把不该远的拉近，没把该远的推远**。
+		 * 卡片会盖住左边的岔路线，这是图形界面 hover 卡片的常规代价；走开就还回去。
 		 *
 		 * @param railWidth - 导轨宽
 		 * @param x - 点的圆心 x（导轨内坐标系，左缘为 0）
-		 * @param hitW - 命中区宽度，卡片从命中区外缘再让 `CARD_GAP`
+		 * @param edge - 触发点到圆心的水平半径（圆点用 `dotSize / 2`）
 		 * @returns CSS `right` 的像素值
 		 */
-		function cardAnchor(railWidth, x, hitW) {
-			return railWidth - x + hitW / 2 + CARD_GAP
+		function cardAnchor(railWidth, x, edge) {
+			const half = Number.isFinite(edge) ? Math.max(0, edge) : 0
+			return railWidth - x + half + CARD_GAP
+		}
+
+		/**
+		 * 折叠列表（…n…）的 fixed `right`：同样锚在标记边缘，而不是整条导轨左边。
+		 *
+		 * 以前列表固定甩在导轨左侧 `railWidth + 8` 处，标记在第 0 列时要横穿整棵树，
+		 * 路上每压到一个节点都可能把列表换掉。现在列表紧贴标记打开，鼠标向左一步就进去。
+		 *
+		 * @param railRightPx - 导轨右缘离视口右缘的距离
+		 * @param railWidth - 导轨宽
+		 * @param x - 标记的圆心 x（导轨内坐标系）
+		 * @param edge - 标记到圆心的水平半径
+		 * @returns CSS `right` 的像素值
+		 */
+		function foldAnchor(railRightPx, railWidth, x, edge) {
+			const half = Number.isFinite(edge) ? Math.max(0, edge) : 0
+			return railRightPx + railWidth - x + half + CARD_GAP
 		}
 
 		/**
@@ -4417,7 +4554,7 @@ window.__ModuleLoader__.load({
 		 * @param active - 在当前路径上（形状可能和路径外不同）
 		 * @param dotSize - 当前点的直径
 		 * @param theme - 主题（形状会影响让开量）
-		 * @param grow - 鱼眼缩放，缺省 1；淡出圈的点画得小，线就得多连一截过去
+		 * @param grow - 额外等比缩放（列距不够时用），缺省 1；形状缩小后线按实际大小让位
 		 * @param starred - 这个点被收藏了。`true` = 默认的五角星；也可以直接给一个算好的
 		 *                  shapeSpec（用户在详情卡里换过收藏图标）
 		 * @param shapeOverride - 已解析的形状画法；给了就不按角色表查
@@ -4491,7 +4628,7 @@ window.__ModuleLoader__.load({
 		 * 【为什么】走法是先横后竖，于是同一个父节点的每个孩子**各画一条横段**，
 		 * 它们都贴在父节点那一行、右端都停在父节点边上，只是往左伸的长度不同 ——
 		 * 换句话说是一组**同心嵌套**的线段。靠父节点那一截于是被画了 N 遍：
-		 *   · 每条 span 带着自己的 `opacity`（鱼眼淡出用的），叠 N 层就比别处黑一截 → 忽粗忽细
+		 *   · 每条 span 带着自己的 `opacity`（额外透明度用的），叠 N 层就比别处黑一截 → 忽粗忽细
 		 *   · `top` 是 `yFrom - 0.5`，通常是小数，浏览器把这 1px 抹到**两行**物理像素上；
 		 *     叠几层之后那两行都被填实 → 看着就是上下起伏
 		 *
@@ -4698,7 +4835,6 @@ window.__ModuleLoader__.load({
 					显示范围: radiusText,
 					浏览态: browse === true ? `是，焦点 ${browseKey || '无'}，窗口滚 ${scrollRow || 0}` : '否（跟聊天当前轮）',
 					藏起几行: `上 ${view.topHidden} / 下 ${view.bottomHidden}`,
-					淡出几个: [...view.shown].filter((node) => view.dimOf.get(node) > 0).length,
 					尺寸: `点 ${dotBase}px / 列 ${laneBase}px`,
 					设置: `行间距=${tuned.rowSpacing} 行数=${tuned.visibleDepth} 点=${tuned.dotSize} 列=${tuned.laneWidth} 图标=${tuned.iconSize} 可写=${settings.writable} 状态=${settings.status} 模式=${settings.mode}`,
 					分支: picked.map(
@@ -6161,13 +6297,15 @@ window.__ModuleLoader__.load({
 		 * 省略段 / 分支标识的字号。它们不是真实轮次，没有状态覆盖，跟全局图标字号走。
 		 *
 		 * 以前写死 10/11/12px —— 用户把图标字号调到 8 之后，数字仍比节点大一截。
+		 * 数值比图标字号再大一档（沿用设置里的字号档位）：同高时数字笔画少，看着会比节点小。
 		 * 20px 是上限：合成标识的横向地盘只有 20–26px，再大就会压到隔壁列。
 		 * @param values - 设置值
 		 * @returns 8..20 的像素值
 		 */
 		function summaryFontOf(values) {
 			const raw = iconSizeOf(values)
-			return Math.max(8, Math.min(20, Number.isFinite(raw) ? raw : 13))
+			const base = Math.max(8, Math.min(20, Number.isFinite(raw) ? raw : 13))
+			return ICON_STEPS.find((step) => step > base && step <= 20) || base
 		}
 
 		/**
@@ -6262,7 +6400,7 @@ window.__ModuleLoader__.load({
 				hint: '窗口最多显示几行；屏幕放不下时在窗口内用滚轮移动，0 = 不限制。' },
 			{ field: 'maxBranchColumns', kind: 'range', label: '最多展开列数', steps: BRANCH_COLUMNS, text: (step) => (step === 0 ? '不限制' : `${step} 列`), fallback: BRANCH.colsFallback,
 				accept: (value) => Number.isFinite(value) && value >= BRANCH.colsMin && value <= BRANCH.colsMax,
-				hint: '按真实列数收口；超预算的自动展开分支折成 -N，手动展开的允许超出；0 = 不限制。' },
+				hint: '按真实列数收口；超预算的自动展开分支折成连接线标识，手动展开的允许超出；0 = 不限制。' },
 			{ field: 'dotSize', kind: 'range', label: '节点直径', steps: DOT_STEPS, text: rowText, fallback: DOT.fallback,
 				accept: (value) => Number.isFinite(value) && value >= DOT.min && value <= DOT.max,
 				hint: '普通圆点的像素直径；压缩 / 收藏形状按比例画。' },
@@ -7427,22 +7565,30 @@ window.__ModuleLoader__.load({
 		 * Rail 与右侧栏局部页之间的一张小桥。
 		 *
 		 * 局部页是独立 slot，拿不到 Rail 的 graph；而树又只在 Rail 里算。这里只放
-		 * "当前会话 + 折叠图 + 全量图"三样引用，不读盘、不发请求。
+		 * "当前会话 + 折叠图 + 这一帧展开的节点卡片"几样引用，不读盘、不发请求。
 		 *
-		 * 没有订阅者时它就是三个变量； Rail 每帧 publish 一次，右侧栏页按需取快照。
+		 * 没有订阅者时它就是几个变量； Rail 每帧 publish 一次，右侧栏页按需取快照。
 		 */
 
-		let state = { sessionId: undefined, graph: undefined, fullGraph: undefined }
+		let state = { sessionId: undefined, graph: undefined, cards: [], focusKey: undefined }
 		const fans = new Set()
+		// 鼠标下的卡片 → rail 上的节点。单独一条通道：悬停只让 rail 重画一个环，
+		// 不重发布 cards，也不让右侧栏整列重渲染。
+		let hoverKey
+		const hoverFans = new Set()
+		// rail 节点 → 侧栏卡片。只记 key，不搬运几何；侧栏自己负责把它滚到第四张的位置。
+		let focusKey
+		const focusFans = new Set()
 
 		/**
-		 * 发布当前树。引用没变就不通知，免得 Rail 每一帧都把右侧栏重画一遍。
-		 * @param next - {sessionId, graph, fullGraph}
+		 * 发布当前树和这一帧的节点卡片。引用没变就不通知，免得 Rail 每一帧都把右侧栏重画一遍。
+		 * @param next - {sessionId, graph, cards, focusKey}
 		 */
 		function publishPanelState(next) {
 			if (next === undefined || next === null) return
-			if (state.sessionId === next.sessionId && state.graph === next.graph && state.fullGraph === next.fullGraph) return
-			state = { sessionId: next.sessionId, graph: next.graph, fullGraph: next.fullGraph }
+			const cards = Array.isArray(next.cards) ? next.cards : []
+			if (state.sessionId === next.sessionId && state.graph === next.graph && state.cards === cards && state.focusKey === next.focusKey) return
+			state = { sessionId: next.sessionId, graph: next.graph, cards, focusKey: next.focusKey }
 			for (const fn of [...fans]) fn()
 		}
 
@@ -7461,104 +7607,236 @@ window.__ModuleLoader__.load({
 			return () => fans.delete(fn)
 		}
 
+		/**
+		 * 发布鼠标下的卡片 key；undefined 表示离开。
+		 * @param key - 卡片 key
+		 */
+		function publishPanelHover(key) {
+			const next = key === undefined || key === null ? undefined : String(key)
+			if (hoverKey === next) return
+			hoverKey = next
+			for (const fn of [...hoverFans]) fn(hoverKey)
+		}
+
+		/** @returns 当前鼠标下的卡片 key */
+		function panelHover() {
+			return hoverKey
+		}
+
+		/**
+		 * 订阅卡片悬停变化。
+		 * @param fn - 回调，收到 key 或 undefined
+		 * @returns 退订函数
+		 */
+		function subscribePanelHover(fn) {
+			hoverFans.add(fn)
+			return () => hoverFans.delete(fn)
+		}
+
+		/**
+		 * 发布 rail 当前指着的节点 key；侧栏据此滚动并展开对应卡片。
+		 * @param key - 节点 key
+		 */
+		function publishPanelFocus(key) {
+			const next = key === undefined || key === null ? undefined : String(key)
+			if (focusKey === next) return
+			focusKey = next
+			for (const fn of [...focusFans]) fn(focusKey)
+		}
+
+		/** @returns rail 当前指着的节点 key */
+		function panelFocus() {
+			return focusKey
+		}
+
+		/**
+		 * 订阅 rail 节点焦点。
+		 * @param fn - 回调，收到 key 或 undefined
+		 * @returns 退订函数
+		 */
+		function subscribePanelFocus(fn) {
+			focusFans.add(fn)
+			return () => focusFans.delete(fn)
+		}
+
 		// ===== local-panel.js ==========================================
 
 		/**
 		 * 局部细节视图：中键节点后打开。
 		 *
-		 * 左 / 上：整棵会话树（**不参与导轨的横向折叠**）；
-		 * 右 / 下：焦点前后几轮的摘要卡（数据来自 /detail）。
+		 * 不再画第二棵会话树。只把 rail 这一帧真正展开的节点按顺序列成卡片：
+		 * 提问、横线、回答。鼠标移到卡片上时展开全文，并让 rail 高亮对应节点、
+		 * 在节点旁显示编号 tip。
 		 *
-		 * 它先是 shell.overlay 里的浮层；宿主有 sidebarRight 时换成右侧栏的事另做，
-		 * 但这一层的树 / 卡数据模型不变。
+		 * 卡片数据按需从 /detail 取；rail 只负责把可见节点的标记描述发布过来。
 		 */
 
 		const FONT = '-apple-system,"Segoe UI","PingFang SC",sans-serif'
 
+		/** 局部卡单个字段最多显示多少字。超过后先缩字号，缩到最小仍超再截断。 */
+		const CARD_TEXT_MAX = 600
+
+		/** 局部卡正文的字号档位：默认 12，越长越小，最小 10。 */
+		const CARD_FONT_MAX = 12
+		const CARD_FONT_MIN = 10
+
 		/**
-		 * 焦点前后几轮的摘要卡。
-		 * @param props - {api, fullGraph, focus, sessionId, onFocus, onJump, onClose}
+		 * 把一段卡面文本压到可读范围。
+		 *
+		 * 先按长度选字号：不超过 120 用 12px，不超过 300 用 11px，再长用 10px。
+		 * 到 10px 仍超过 max 才截断，补省略号；不会在字号还很大时直接砍掉。
+		 * 纯函数，测试不需要真实布局。
+		 * @param value - 原文
+		 * @param max - 最大字数，缺省 600
+		 * @returns {text, fontSize, truncated}
 		 */
-		function LocalPanel(props) {
-			const { fullGraph, focus, sessionId, onFocus, onJump, onClose } = props
-			const sidebar = props.variant === 'sidebar'
-			const focusTurn = focus !== undefined && focus !== null && focus.entry !== undefined ? focus.entry.turn : undefined
+		function fitCardText(value, max = CARD_TEXT_MAX) {
+			const text = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
+			const cap = max === Infinity ? Infinity : Number.isFinite(max) ? Math.max(0, Math.trunc(max)) : CARD_TEXT_MAX
+			const fontSize = text.length > 300 ? CARD_FONT_MIN : text.length > 120 ? 11 : CARD_FONT_MAX
+			if (text.length <= cap) return { text, fontSize, truncated: false }
+			const cut = Math.max(0, cap - 1)
+			return { text: text.slice(0, cut).trimEnd() + '…', fontSize, truncated: true }
+		}
+
+		/**
+		 * 注释行上的标记文字：轮次 + 压缩 / 话题 / 撤回。
+		 * @param card - rail 发布的节点描述
+		 * @returns 例如 #71 L2 T2
+		 */
+		function cardHeaderText(card) {
+			const bits = ['#' + card.turn]
+			if (card.compression === 'l2') bits.push('L2')
+			else if (card.compression === 'l1') bits.push('L1')
+			else if (card.compression === 'compact') bits.push('压缩')
+			if (card.topicId !== undefined && card.topicId !== null) bits.push('T' + card.topicId)
+			if (card.rewound === true) bits.push('撤回')
+			return bits.join(' ')
+		}
+
+		/**
+		 * 一张 rail 节点的卡片。不画标识栏，只放提问和回答：
+		 * 提问粗体最多两行，回答小一号、最多一行；悬停时这一张展开全文。
+		 * @param props - {card, active, compact, selected, onJump}
+		 */
+		function LocalCard(props) {
+			const { card, active, compact, selected, onJump } = props
+			const [hovered, setHovered] = react.useState(false)
+			const full = compact === false || hovered || selected === true
 			const [data, setData] = react.useState(null)
-			const treeRef = react.useRef(null)
 
 			react.useEffect(() => {
-				if (focusTurn === undefined) return undefined
 				let alive = true
 				setData({ loading: true, turns: [] })
-				getJson('/detail', { session: sessionId, turn: String(focusTurn), radius: '4' })
+				getJson('/detail', { session: card.sessionId, turn: String(card.turn), radius: '0' })
 					.then((body) => { if (alive) setData({ loading: false, turns: body.turns || [] }) })
 					.catch((error) => { if (alive) setData({ loading: false, turns: [], error: String(error && error.message ? error.message : error) }) })
 				return () => { alive = false }
-			}, [sessionId, focusTurn])
+			}, [card.sessionId, card.turn])
 
-			// 焦点变化时把树里的那一行滚进视野；不改变聊天滚动。
+			const entry = data !== null && data.loading !== true && Array.isArray(data.turns)
+				? data.turns.find((one) => one.turn === card.turn) || data.turns[0]
+				: undefined
+			// 卡片预览和全文都不按字数截断；紧凑态只靠行数收起来。
+			const question = fitCardText(entry === undefined ? '' : entry.prompt, Infinity)
+			const replyText = entry === undefined ? '' : (entry.answer || entry.summary || '')
+			const reply = fitCardText(replyText, Infinity)
+			const loading = data === null || data.loading === true
+			const error = data !== null && data.error !== undefined
+			const placeholder = loading ? '读取中…' : error ? '读取失败' : '（没有记录）'
+			const bodySize = CARD_FONT_MAX
+
+			const textBlock = (fit, fallback, bold, key, limit, size) => h('div', {
+				key,
+				style: Object.assign({
+					minWidth: 0, color: fit.text ? C.text : C.muted,
+					// 全文两段同字号；紧凑态提问 12、回答 11。
+					fontSize: (full ? bodySize : size) + 'px', lineHeight: '1.45',
+					whiteSpace: 'pre-wrap', fontWeight: bold ? 600 : 400,
+				}, full ? {} : { display: '-webkit-box', WebkitLineClamp: limit, WebkitBoxOrient: 'vertical', overflow: 'hidden' }),
+			}, fit.text || fallback)
+
+			return h('button', {
+				type: 'button',
+				'data-local-card': card.key,
+				'data-local-selected': selected === true ? '1' : '0',
+				onClick: () => onJump(card),
+				onMouseEnter: () => { setHovered(true); publishPanelHover(card.key) },
+				onMouseLeave: () => { setHovered(false); publishPanelHover(undefined) },
+				title: cardHeaderText(card),
+				style: {
+					display: 'block', width: 'calc(100% - 16px)', margin: '0 8px', padding: '6px 8px',
+					border: 0, borderBottom: '1px solid ' + C.line, textAlign: 'left', cursor: 'pointer',
+					background: active ? 'rgba(88,166,255,.07)' : 'transparent', color: C.text, overflow: 'hidden',
+				},
+			}, loading || error
+				? h('div', { style: { color: C.muted, font: '12px/1.45 ' + FONT } }, placeholder)
+				: [
+					textBlock(question, '（没有提问）', true, 'q', 2, CARD_FONT_MAX),
+					h('div', { key: 'sep', style: { borderTop: '1px solid ' + C.line, margin: '2px 0' } }),
+					textBlock(reply, '（没有回答预览）', false, 'a', 1, CARD_FONT_MAX - 1),
+				])
+		}
+
+		/**
+		 * 局部细节视图：只显示 rail 展开节点，不再有第二棵会话树。
+		 * @param props - {cards, activeKey, title, onJump, onClose, variant}
+		 */
+		function LocalPanel(props) {
+			const { cards, activeKey, focusKey, title, onJump, onClose } = props
+			const sidebar = props.variant === 'sidebar'
+			const [compact, setCompact] = react.useState(true)
+			const listRef = react.useRef(null)
+			// 关闭 / 切走时不能把 rail 的环留在那儿。
+			react.useEffect(() => () => publishPanelHover(undefined), [])
+			const list = Array.isArray(cards) ? cards : []
+			const active = list.find((card) => card.key === activeKey)
+			const focused = list.find((card) => card.key === focusKey)
+			const shown = focused || active
+			const heading = title || (shown && shown.sessionTitle) || (list[0] && list[0].sessionTitle) || '局部详情'
+			const suffix = shown === undefined ? '' : ' · #' + shown.turn
+
+			// rail 指到哪个节点，就把那张卡滚到第四张的位置：它前面留三张，
+			// 这样不用把视线从 rail 上移太远。卡片比视口少时只能停在顶部，不硬造空白。
 			react.useEffect(() => {
-				const root = treeRef.current
-				if (root === null || root === undefined) return
-				const row = root.querySelector && root.querySelector('[data-local-focus="1"]')
-				if (row !== undefined && row !== null && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'nearest' })
-			}, [focus && focus.key])
-
-			const nodes = ((fullGraph && fullGraph.nodes) || [])
-				.filter((node) => node.synthetic === undefined)
-				.slice()
-				.sort((left, right) => left.depth - right.depth || (left.entry && left.entry.time || 0) - (right.entry && right.entry.time || 0))
-			const labelOf = (node) => {
-				if (node.kind === 'empty') return '新对话'
-				return '#' + node.entry.turn + ' ' + ((node.entry.prompt || '').slice(0, 46) || '（没有提问预览）')
-			}
-			const focused = (node) => focus !== undefined && focus !== null && node.key === focus.key
-			const narrow = typeof window !== 'undefined' && window.innerWidth < 760
-
-			const tree = h('div', {
-				ref: treeRef,
-				style: { flex: narrow ? '0 0 42%' : '1 1 52%', minWidth: 0, overflowY: 'auto', borderRight: narrow ? 0 : '1px solid ' + C.line, borderBottom: narrow ? '1px solid ' + C.line : 0, padding: '4px 0' },
-			}, nodes.map((node) => h('button', {
-				key: node.key, type: 'button',
-				'data-local-focus': focused(node) ? '1' : '0',
-				onClick: () => onFocus(node),
-				onDoubleClick: () => { if (node.entry !== undefined) onJump(node.entry) },
-				style: { display: 'block', width: '100%', padding: '3px 8px 3px ' + (8 + Math.min(10, node.depth) * 10) + 'px', border: 0, background: focused(node) ? 'rgba(88,166,255,.16)' : 'transparent', color: focused(node) ? C.text : C.muted, textAlign: 'left', font: '11px/1.45 ' + FONT, cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
-				title: labelOf(node),
-			}, labelOf(node))))
-
-			const cards = data === null || data.loading === true
-				? h('div', { style: { padding: '10px', color: C.muted, font: '12px/1.5 ' + FONT } }, '读取局部记录…')
-				: data.error !== undefined
-					? h('div', { style: { padding: '10px', color: C.muted, font: '12px/1.5 ' + FONT } }, '读不到：' + data.error)
-					: h('div', { style: { padding: '2px 0' } }, (data.turns || []).map((entry) => h('button', {
-						key: 'c' + entry.turn, type: 'button',
-						onClick: () => onJump(entry),
-						style: { display: 'block', width: '100%', padding: '7px 9px', border: 0, borderTop: '1px solid ' + C.line, background: entry.turn === focusTurn ? 'rgba(88,166,255,.10)' : 'transparent', color: C.text, textAlign: 'left', font: '12px/1.5 ' + FONT, cursor: 'pointer' },
-					}, [
-						h('div', { key: 'h', style: { color: C.muted, font: '11px/1.4 ' + FONT } }, '#' + entry.turn + (entry.folded && entry.folded.level === 'l2' ? ' · L2 摘要' : '') + (entry.rewound === true ? ' · 已撤回' : '') + (entry.l1Folds ? ' · L1×' + entry.l1Folds : '')),
-						h('div', { key: 'p', style: { marginTop: '2px', whiteSpace: 'pre-wrap' } }, entry.prompt || '（没有提问预览）'),
-						entry.summary ? h('div', { key: 's', style: { marginTop: '4px', padding: '4px 6px', borderLeft: '2px solid ' + C.line, color: C.muted, whiteSpace: 'pre-wrap' } }, entry.summary) : h('div', { key: 'ns', style: { marginTop: '3px', color: C.muted, fontSize: '11px' } }, '摘要未生成'),
-						entry.answer ? h('div', { key: 'a', style: { marginTop: '4px', color: C.muted, whiteSpace: 'pre-wrap' } }, entry.answer) : null,
-					].filter(Boolean))))
-
+				if (focusKey === undefined) return
+				const root = listRef.current
+				if (root === null || root === undefined || typeof root.querySelectorAll !== 'function' || typeof root.getBoundingClientRect !== 'function') return
+				const all = [...root.querySelectorAll('[data-local-card]')]
+				const at = all.findIndex((el) => el.getAttribute('data-local-card') === String(focusKey))
+				if (at < 0) return
+				const start = all[Math.max(0, at - 3)]
+				if (start === undefined || typeof start.getBoundingClientRect !== 'function') return
+				const box = root.getBoundingClientRect()
+				const top = start.getBoundingClientRect().top - box.top + (root.scrollTop || 0)
+				if (typeof root.scrollTo === 'function') root.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+				else root.scrollTop = Math.max(0, top)
+			}, [focusKey, list.length])
 			return h('div', {
 				style: sidebar
 					? { position: 'relative', width: '100%', height: '100%', display: 'flex', flexDirection: 'column', background: C.card, overflow: 'hidden', pointerEvents: 'auto' }
-					: { position: 'fixed', left: '8px', top: '8px', width: narrow ? 'calc(100vw - 16px)' : 'min(760px, calc(100vw - 32px))', height: 'calc(100vh - 16px)', zIndex: 60, display: 'flex', flexDirection: 'column', border: '1px solid ' + C.line, borderRadius: '8px', background: C.card, boxShadow: '0 10px 36px rgba(0,0,0,.35)', overflow: 'hidden', pointerEvents: 'auto' },
+					: { position: 'fixed', left: '8px', top: '8px', width: 'min(680px, calc(100vw - 32px))', height: 'calc(100vh - 16px)', zIndex: 60, display: 'flex', flexDirection: 'column', border: '1px solid ' + C.line, borderRadius: '8px', background: C.card, overflow: 'hidden', pointerEvents: 'auto' },
 			}, [
 				h('div', { key: 't', style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', padding: '7px 9px', borderBottom: '1px solid ' + C.line, font: '12px/1.4 ' + FONT, color: C.text } }, [
-					h('span', { key: 'n', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, (focus && focus.session && focus.session.title ? focus.session.title : '局部详情') + (focus && focus.entry ? ' · #' + focus.entry.turn : '')),
+					h('span', { key: 'n', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, heading + suffix),
+					h('button', {
+						key: 'd', type: 'button', 'aria-label': compact ? '展开全部卡片' : '收起其余卡片',
+						onClick: () => setCompact((value) => !value),
+						style: { flex: '0 0 auto', border: 0, background: 'transparent', color: C.muted, cursor: 'pointer', font: '11px/1.4 ' + FONT, padding: 0 },
+					}, compact ? '展开全部' : '收起其余'),
 					sidebar ? null : h('button', { key: 'x', type: 'button', 'aria-label': '关闭局部视图', onClick: onClose, style: { border: 0, background: 'transparent', color: C.muted, cursor: 'pointer', font: '14px/1' } }, '×'),
 				]),
-				h('div', { key: 'b', style: { display: 'flex', flexDirection: narrow ? 'column' : 'row', flex: 1, minHeight: 0 } }, [tree, h('div', { key: 'c', style: { flex: '1 1 48%', minWidth: 0, overflowY: 'auto' } }, cards)]),
+				h('div', { key: 'c', ref: listRef, style: { flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 0 2px' } },
+					list.length === 0
+						? h('div', { style: { padding: '10px', color: C.muted, font: '12px/1.5 ' + FONT } }, '导轨当前没有可显示的节点')
+						: list.map((card) => h(LocalCard, { key: card.key, card, active: card.key === activeKey, selected: card.key === focusKey, compact, onJump }))),
 			])
 		}
 
 		/**
 		 * 右侧栏里的局部页。
 		 *
-		 * Rail 把当前树发布到 panel-bridge；这里只按 tab 的 navigation.params 找焦点。
+		 * Rail 把这一帧展开的节点卡片发布到 panel-bridge；这里不再自己找树节点。
 		 * 服务晚到 / 树还没算好时给空态，不抛错。
 		 */
 		function SidebarLocalView(props) {
@@ -7572,29 +7850,36 @@ window.__ModuleLoader__.load({
 			}
 			const params = (info && info.tab && info.tab.navigation && info.tab.navigation.params) || {}
 			const [shared, setShared] = react.useState(() => panelState())
-			const [focused, setFocused] = react.useState(null)
 			react.useEffect(() => subscribePanel(() => setShared(panelState())), [])
+			const [panelKey, setPanelKey] = react.useState(() => panelFocus())
+			react.useEffect(() => subscribePanelFocus(setPanelKey), [])
 
-			const graph = shared.fullGraph || shared.graph
-			const wanted = typeof params.key === 'string' ? params.key : undefined
-			const found = graph && wanted !== undefined ? graph.nodes.find((node) => node.key === wanted) : undefined
-			react.useEffect(() => {
-				if (found !== undefined) setFocused(found)
-			}, [found && found.key, graph])
-
-			if (params.session === undefined || params.turn === undefined) {
-				return h('div', { style: { padding: '12px', color: C.muted, font: '12px/1.5 ' + FONT } }, '没有焦点轮次')
+			const cards = Array.isArray(shared.cards) && shared.cards.length > 0
+				? shared.cards
+				: Array.isArray(params.cards) ? params.cards : []
+			// 右侧栏 tab 在宿主重启后可能只剩类型、没有 navigation.params。
+			// 这时用 rail 发布的 cards / focusKey 恢复焦点，别让整页只剩一句"没有焦点轮次"。
+			const wantedSession = params.session === undefined ? shared.sessionId : params.session
+			const wantedKey = params.key === undefined ? shared.focusKey : params.key
+			const fallback = cards.find((card) => card.sessionId === wantedSession && card.key === wantedKey)
+				|| cards.find((card) => card.key === wantedKey)
+				|| cards[0]
+			const sessionId = wantedSession === undefined ? (fallback === undefined ? undefined : fallback.sessionId) : wantedSession
+			const turn = params.turn === undefined ? (fallback === undefined ? undefined : fallback.turn) : params.turn
+			if (sessionId === undefined || turn === undefined) {
+				return h('div', { style: { padding: '12px', color: C.muted, font: '12px/1.5 ' + FONT } }, '对话局部：在左侧对话树上中键点一个节点')
 			}
-			if (graph === undefined || found === undefined) {
-				return h('div', { style: { padding: '12px', color: C.muted, font: '12px/1.5 ' + FONT } }, '会话森林还没准备好')
+			if (cards.length === 0) {
+				return h('div', { style: { padding: '12px', color: C.muted, font: '12px/1.5 ' + FONT } }, '导轨当前没有可显示的节点')
 			}
+			const selected = cards.find((card) => card.key === wantedKey && card.sessionId === sessionId)
+			const activeKey = (selected === undefined ? fallback : selected).key
 			return h(LocalPanel, {
 				variant: 'sidebar',
-				fullGraph: graph,
-				focus: focused || found,
-				sessionId: params.session,
-				onFocus: (node) => setFocused(node),
-				onJump: (entry) => api.jump(params.session, entry.turn, entry.seq),
+				cards,
+				activeKey,
+				focusKey: panelKey,
+				onJump: (card) => api.jump(card.sessionId, card.turn, card.seq),
 				onClose: () => {
 					const actions = info && info.tab && info.tab.actions
 					if (actions && typeof actions.close === 'function') actions.close()
@@ -8208,7 +8493,7 @@ window.__ModuleLoader__.load({
 		// ===== rail.js =================================================
 
 		/**
-		 * 树本体：把 graph + elide 的结果画成一条贴着聊天区右缘的导轨。
+		 * 树本体：把 graph + window 的结果画成一条贴着聊天区右缘的导轨。
 		 */
 
 		/** 树本体。 */
@@ -8229,7 +8514,7 @@ window.__ModuleLoader__.load({
 			const tuned = settings.values || {}
 			// 话题边界是纯展示层：关掉后折痕不画，断边也恢复，树读起来是一条连续链。
 			const showTopics = topicBoundaryOn(tuned)
-			// 省略段 / 分支标识的字号跟节点设置里的「图标字号」走，不再写死 10/11/12px。
+			// 省略段 / 分支标识的字号比节点设置里的「图标字号」大一档，不再写死 10/11/12px。
 			const markerPx = summaryFontOf(tuned)
 			// 纵向：固定行高 + 窗口行数。兜底都在 settings-model 里，别在渲染里各写一套。
 			const rowSpacing = rowSpacingOf(tuned)
@@ -8255,7 +8540,7 @@ window.__ModuleLoader__.load({
 			const [browseSession, setBrowseSession] = react.useState(null)
 			const browsePending = react.useRef(null)
 			const [scrollRow, setScrollRow] = react.useState(0)
-			// 手动展开过的分支（点 -N 之后）。下一次建图时不再折掉它们。
+			// 手动展开过的分支（点分支标识之后）。下一次建图时不再折掉它们。
 			const [expandedBranches, setExpandedBranches] = react.useState(new Set())
 			// 用户点“折回”的分支根；优先于自动强信号，避免被下一帧重新撑开。
 			const [collapsedBranches, setCollapsedBranches] = react.useState(new Set())
@@ -8277,7 +8562,7 @@ window.__ModuleLoader__.load({
 			// 折叠列表用 hover 打开：离开数字和列表后自动收起，不再有“返回 / ×”表头。
 			const foldTimer = react.useRef(null)
 			const keepFold = () => { if (foldTimer.current !== null) { clearTimeout(foldTimer.current); foldTimer.current = null } }
-			const closeFoldSoon = () => { keepFold(); foldTimer.current = setTimeout(() => { foldTimer.current = null; setFoldList(null) }, 180) }
+			const closeFoldSoon = () => { keepFold(); foldTimer.current = setTimeout(() => { foldTimer.current = null; setFoldList(null) }, Z.foldLeaveMs) }
 			const openFold = (node, x, y) => { keepFold(); dismiss(); setFoldList({ node, x, y }) }
 			react.useEffect(() => () => { if (foldTimer.current !== null) clearTimeout(foldTimer.current) }, [])
 			// 局部细节视图：中键节点后打开。focus 是图节点，不是聊天轮次 —— 面板有自己的焦点。
@@ -8285,7 +8570,9 @@ window.__ModuleLoader__.load({
 			const openLocal = (node) => {
 				if (node === undefined || node === null || node.entry === undefined) return
 				setFoldList(null)
-				if (typeof api.localView === 'function' && api.localView({ session: node.session.id, turn: node.entry.turn, key: node.key })) return
+				// 把当前 cards 一并带过去：右侧栏一开，rail 可能被盖上而停止发布，
+				// tab 恢复时也不能只等 panel-bridge。cards 是纯描述，可安全放进 params。
+				if (typeof api.localView === 'function' && api.localView({ session: node.session.id, turn: node.entry.turn, key: node.key, cards: panelCardsRef.current })) return
 				setLocal(node)
 			}
 			// 滚轮状态放 ref：监听器只挂一次，每帧把当前窗口/焦点写进来。
@@ -8293,6 +8580,11 @@ window.__ModuleLoader__.load({
 			// 右侧栏局部页要的当前树。先写 ref，再用早退之前的 effect 发布 ——
 			// 不能在本组件 return 之后再加 hook，否则会话一出现就违反 Hooks 顺序。
 			const panelLive = react.useRef(null)
+			// 这一帧 rail 上真正展开的节点卡片；publish 的 effect 在渲染结束后读它。
+			const panelCardsRef = react.useRef([])
+			// 鼠标下的卡片 key：rail 只给这一个节点画环，不重新发布整列卡片。
+			const [panelHoverKey, setPanelHoverKey] = react.useState(undefined)
+			react.useEffect(() => subscribePanelHover(setPanelHoverKey), [])
 			const cwd = current && listState.byId[current] ? listState.byId[current].cwd : undefined
 			// 点击跳转钉住的那一轮只在本会话里有意义：换了会话就解钉。
 			// （jump 自己也会换会话：它是 open 之后隔了 loadThrough + 60ms 才钉，这条效果早就跑完了，不会把它解掉。）
@@ -8360,6 +8652,10 @@ window.__ModuleLoader__.load({
 				})
 
 			const [hover, setHover] = react.useState(null)
+			// 指到真实节点就让侧栏滚到并展开那张卡；移开不清，方便鼠标移过去点。
+			react.useEffect(() => {
+				if (hover !== null && hover.node !== undefined && hover.node.entry !== undefined) publishPanelFocus(hover.node.key)
+			}, [hover === null ? undefined : hover.node.key])
 			const [tick, setTick] = react.useState(0)
 			const lastGraph = react.useRef(undefined) // 数据空窗期顶上去的那棵树，见下面 ⚠️
 			// 标注随 tick（本地改了）和 outlines（宿主那份到了）刷新
@@ -8483,7 +8779,7 @@ window.__ModuleLoader__.load({
 				//    症状（用户 报的）：卡片展开着，点一下"取消收藏"，卡片自己收起来了，有时还不收。
 				//    原因：那一下会改版式 —— 收藏图标那排整个消失、导轨宽度也跟着变，
 				//    而卡片是 translateY(-50%) 竖直居中的，变矮就意味着**内容在鼠标底下挪走了**。
-				//    鼠标一动没动，浏览器照样派一个 mouseleave 过来，老写法当场起表、280ms 后关掉。
+				//    鼠标一动没动，浏览器照样派一个 mouseleave 过来，老写法当场起表、到点就关掉。
 				//    这一类"自己点自己引发的布局跳动"在改图标、改颜色、拆支线时全都会发生。
 				//
 				//    复核要等到计时器到点再做：点击那一帧版式还没落定，当场量到的是旧的。
@@ -8492,12 +8788,12 @@ window.__ModuleLoader__.load({
 				const tick = () => {
 					if (locked.current) return
 					if (overRail(shellRef.current, pointer.current)) {
-						closeTimer.current = setTimeout(tick, 280)
+						closeTimer.current = setTimeout(tick, Z.tipLeaveMs)
 						return
 					}
 					setHover(null)
 				}
-				closeTimer.current = setTimeout(tick, 280)
+				closeTimer.current = setTimeout(tick, Z.tipLeaveMs)
 			}, [])
 			// 只记鼠标位置，不做别的。被动监听，整页一个。
 			react.useEffect(() => {
@@ -8518,7 +8814,7 @@ window.__ModuleLoader__.load({
 			react.useEffect(() => () => clearTimeout(restTimer.current), [])
 
 			// 触摸设备上卡片怎么关：戳导轨以外的任何地方。
-			// （鼠标那边靠 onMouseLeave + 280ms 计时器，手指上没有对应的东西。）
+			// （鼠标那边靠 onMouseLeave + Z.tipLeaveMs 计时器，手指上没有对应的东西。）
 			// 锁住时不关 —— 名字改了还没定夺，和 release 一个规矩。
 			react.useEffect(() => {
 				if (canHover || typeof document === 'undefined') return undefined
@@ -8538,7 +8834,7 @@ window.__ModuleLoader__.load({
 			// 不在会话界面（设置页 / 全局面板）时左边的列表照样在，照样要折。
 			// shape 用 Rail 手里的（改树形的回显也在里面）；还没开任何会话时它是 undefined，钩子自己拉。
 			useSidebarFold(listState, echo || (outlines && outlines.shape) || undefined, tuned.sidebarFold !== false, (workspaceState && workspaceState.archivedSessionIds) || [])
-			react.useEffect(() => { publishPanelState(panelLive.current) }, [current, outlines, activeTurn, browse, browseKey])
+			react.useEffect(() => { publishPanelState(panelLive.current) }, [current, outlines, activeTurn, browse, browseKey, scrollRow, wheelMode, windowRows, rowHeight, box, tick, tuned])
 			// 新的一问一答产生后，导航足迹归零。这个 effect 必须在下面的早退之前调用；
 			// 用大纲里当前会话最后一轮做戳，不再依赖 picked（它在早退之后才成立）。
 			const resetStamp = (() => {
@@ -8632,20 +8928,14 @@ window.__ModuleLoader__.load({
 			} catch (error) {
 				warn('建图失败，先拿上一棵顶着', error)
 			}
-			// 局部视图要看**整棵树**，不参与导轨的横向折叠；没有 foldOptions 的 buildGraph 就是旧的全量图。
-			let fullGraph
-			try {
-				fullGraph = picked.length > 0 ? buildGraph(marked, current, cutSet(shape.detached, picked), shape.adopted, treeOfSession(picked, shape.groupOf, current), graphFocus) : undefined
-			} catch (error) {
-				warn('局部视图建图失败', error)
-			}
-			panelLive.current = { sessionId: current, graph, fullGraph: fullGraph || graph }
 
 			const failed = outlines !== undefined && outlines.error !== undefined
 			if (graph !== undefined) lastGraph.current = { cwd, graph }
 			else if (!failed && lastGraph.current !== undefined && lastGraph.current.cwd === cwd) graph = lastGraph.current.graph
 			// 一棵树都没有、而且宿主那边报了错 → 说一声，别整条导轨静悄悄消失
 			if (graph === undefined) {
+				panelCardsRef.current = []
+				panelLive.current = { sessionId: current, graph: undefined, cards: [], focusKey: graphFocus }
 				if (!failed) return null
 				return h('div', {
 					style: { position: 'fixed', right: '14px', top: `${box.top + Z.pad}px`, zIndex: 40, maxWidth: '220px', pointerEvents: 'none',
@@ -8687,6 +8977,17 @@ window.__ModuleLoader__.load({
 				if (node.kind === 'empty') return specialShapeOf('empty', theme, span)
 				return compressionShapeOf(compressionStateOf(node), theme, span)
 			}
+			/** 卡片悬停时贴在节点旁边的 tip：只拼编号 / 压缩 / 话题，不读正文。 */
+			const panelTipOf = (node) => {
+				if (node.entry === undefined) return ''
+				const topic = node.entry.topicStart
+				return cardHeaderText({
+					turn: node.entry.turn,
+					compression: compressionStateOf(node),
+					topicId: topic !== undefined && topic !== null && Number.isInteger(topic.id) ? topic.id : undefined,
+					rewound: node.rewound === true,
+				})
+			}
 			void readTick // 只为让到点的那次 setReadTick 触发重画；值本身不用
 
 			// 浏览态：焦点由点击 / 滚轮决定；否则跟聊天当前轮。
@@ -8704,6 +9005,42 @@ window.__ModuleLoader__.load({
 			const indexDepths = [...new Set(graph.nodes.map((node) => node.depth).filter((depth) => Number.isFinite(depth)))].sort((a, b) => a - b)
 			const indexFocusRow = focusNode === undefined ? 0 : Math.max(0, indexDepths.indexOf(focusNode.depth))
 			wheelState.current = { max: view.scrollMax, scrollRow: view.scrollRow, startRow: view.viewportStart, focusRow: indexFocusRow, windowRows, totalRows: view.totalRows, visibleRows: view.viewportRows, capacity: view.capacity, wheelMode, focus: focusNode === undefined ? undefined : { key: focusNode.key, session: focusNode.session.id }, browse }
+
+			// 局部细节页只列 rail 这一帧真正展开的节点，不列树、不列折叠摘要。
+			// 卡片自己带形状 / 颜色 / 压缩状态，右栏不需要再拿一份 graph 去猜。
+			const panelCards = []
+			for (const node of graph.nodes) {
+				if (!view.shown.has(node) || node.synthetic !== undefined || node.entry === undefined) continue
+				const state = stateOf(node)
+				const isFocused = isFocusedNode(node, activeTurn)
+				const isFav = favorites.has(node.key)
+				const star = isFav ? starSkin(isFocused, favCategoryStyle(node.key), favColors[node.key], theme, 1) : undefined
+				const shape = star === undefined ? shapeAt(node, 1) : star.shape
+				const skin = star === undefined ? inkFor(state, isFocused, theme) : star
+				const topic = node.entry.topicStart
+				panelCards.push({
+					key: node.key,
+					sessionId: node.session.id,
+					sessionTitle: node.session.title,
+					turn: node.entry.turn,
+					seq: node.entry.seq,
+					no: node.no,
+					depth: node.depth,
+					column: node.column,
+					compression: compressionStateOf(node),
+					state,
+					color: skin.ink,
+					dashed: star === undefined && lineOf(state, theme) === 'dashed',
+					shape,
+					iconPx: iconSizeFor(state),
+					topicId: topic !== undefined && topic !== null && Number.isInteger(topic.id) ? topic.id : undefined,
+					rewound: node.rewound === true,
+				})
+			}
+			panelCards.sort((left, right) => left.depth - right.depth || left.column - right.column || left.turn - right.turn)
+			panelCardsRef.current = panelCards
+			panelLive.current = { sessionId: current, graph, cards: panelCards, focusKey: graphFocus }
+
 			// 导轨的“回到最新”是整棵树的最新一轮，不是原版聊天的本分支最新。
 			const treeLatest = graph.nodes
 				.filter((node) => node.entry !== undefined && node.entry.rewound !== true)
@@ -8733,7 +9070,6 @@ window.__ModuleLoader__.load({
 			// 这棵树上画出来最宽的那个形状占多少像素 —— 列距按它留（见 railLayout）。
 			// ⚠️ 扫的是**整棵树**，不是这一屏画出来的那几个。只扫可见的话，一颗星星滚进
 			//    省略窗口、又滚出去，导轨就会跟着变宽变窄 —— 和 maxColumn 用整棵树是同一条理由。
-			// ⚠️ 鱼眼的缩放不算进来：它只会把点画小，撑宽列的永远是没被淡化的那个。
 			// ⚠️ 自定义字**不按全宽算**，只按它缩成一个方块时的宽（= 框高）。按全宽算的话，一个节点
 			//    挂个四字标签，整棵树每一列都跟着撑到那么宽（用户 说的"像 Excel 改一格宽整列跟着改"），
 			//    而字框真正的宽度由它那一行的空位决定（下面的 rowSlots），和列距无关。
@@ -8817,16 +9153,14 @@ window.__ModuleLoader__.load({
 				}
 			}
 
-			// 鱼眼：越靠近半径边界的点画得越小越淡
-			const eyeOf = (node) => fisheye(view.dimOf.get(node))
 			// 收藏的图标可换，所以让位量得按**它实际挑的那个形状**算，不能一律按五角星。
 			// 挑了个十字（1.11 倍）却按星星（1.67 倍）让位，连线会在点外面凭空断一截。
 			const starOf = (node) => (favorites.has(node.key) ? favShape(favCategoryStyle(node.key)) : false)
 			// 极端压缩：列距压到比最窄的框 / 星星还窄时（railLayout 的下限只管圆点分得开），把整个
 			// 形状**等比缩小**到塞得进列距，最小缩到一个普通圆点那么大 —— 这时它和圆点一样只剩
 			// 两像素缝，但不再叠上隔壁列（issue #1 的极端情形）。没压时恒为 1，见 shrinkToLane。
-			/** 这一帧画多大（鱼眼缩过的直径）。 */
-			const sizeOf = (node) => dotSizeOf(compressionStateOf(node), dotSize, eyeOf(node).scale)
+			/** 这一帧画多大。行窗口只决定画哪几行，不再缩小 / 淡化节点。 */
+			const sizeOf = (node) => dotSizeOf(compressionStateOf(node), dotSize)
 
 			// ===== 自定义字按"这一行"的空位摊开（BACKLOG T2，规则见 geometry.js 的 rowSlots）=====
 			// 老规则按列距一刀切：列距一压，每个字框都只剩"列距 − 间隙"，2~4 个字全成「…」。
@@ -8908,33 +9242,34 @@ window.__ModuleLoader__.load({
 				return { width, shift: glyphShift(shape, width, slot.left, slot.right) }
 			}
 			const reachOf = (node) => {
-				const eye = eyeOf(node)
-				// 缩小过的形状，连线也要多连一截过去 —— 缩放走 `grow` 那个口子，和鱼眼是同一回事
-				return reachFor(compressionStateOf(node), node.active === true, dotSize, theme, eye.scale * fitOf(node, sizeOf(node)), starOf(node), shapeAt(node))
+				// 形状可能因为列距不够被等比缩小，连线仍要按它实际画多大让位。
+				return reachFor(compressionStateOf(node), node.active === true, dotSize, theme, fitOf(node, sizeOf(node)), starOf(node), shapeAt(node))
 			}
 
 			const edge = (node) => {
-				// 两头都在才连。只剩一头的那条边整个不画 —— 鱼眼的收尾靠点自己淡掉，
-				// 再拖一截"通向空处"的线出来反而是个新的硬边界。
+				// 两头都在才连。只剩一头的那条边整个不画 —— 窗口边界不画通向空处的线。
 				if (!view.shown.has(node) || !view.shown.has(node.parent)) return
 				// 话题切开的两个节点之间不画连线。横向折痕仍标出切口，但树不再把两段接回去。
 				if (showTopics && breaksTopic(node)) return
-				// 省略段两侧都不画实线：用三个竖点表示"这里跳过了 N 轮"。
-				// 上侧是 父节点 → 数字，下侧是 数字 → 子节点；两侧都画，才是 …n… 的形状。
+				// 省略段两头按“节点边缘”让位，和普通节点一样：线不能从 …n… 的
+				// 图标 / 数字中间穿过去。跨列时仍走“先横后竖”，横段从字框边起。
 				if (node.synthetic === 'gap' || (node.parent !== undefined && node.parent.synthetic === 'gap')) {
-					const x = xOf(node.column)
-					const yFrom = yOf(rowOfNode(node.parent))
-					const yTo = yOf(rowOfNode(node))
-					const dotInk = lineInk(node.active === true || node.parent.active === true || (node.children || []).some((child) => child.active === true))
-					for (let i = 1; i <= 3; i += 1) {
-						const top = yFrom + (yTo - yFrom) * i / 4 - 0.75
-						parts.push(h('span', { key: `gapdot${node.key}${i}`, style: { position: 'absolute', left: `${x - 1}px`, top: `${top}px`, width: '1.5px', height: '1.5px', borderRadius: '50%', background: dotInk, opacity: 0.65, pointerEvents: 'none' } }))
-					}
+					const gapInk = lineInk(node.active === true || node.parent.active === true || (node.children || []).some((child) => child.active === true))
+					const markLine = Math.max(1, Math.round(markerPx * 1.25))
+					const gapHalf = markLine / 2 + 2
+					const parentGap = node.parent !== undefined && node.parent.synthetic !== undefined
+					const ownGap = node.synthetic !== undefined
+					const owner = parentGap ? undefined : boxOf(node.parent)
+					const xFrom = xOf(node.parent.column)
+					const xTo = xOf(node.column)
+					const side = parentGap
+						? gapHalf
+						: owner === undefined ? undefined : owner.width / 2 + (xTo < xFrom ? -owner.shift : owner.shift) + 1
+					line(node.key, xFrom, xTo, yOf(rowOfNode(node.parent)), yOf(rowOfNode(node)), gapInk, parentGap ? gapHalf : reachOf(node.parent), ownGap ? gapHalf : reachOf(node), 1, node.active === true, side)
 					return
 				}
 				const color = lineInk(node.active)
-				// 线按**淡的那一头**走：亮点连着淡点时，线跟着亮会显得那个淡点还没退场
-				const alpha = Math.min(eyeOf(node).alpha, eyeOf(node.parent).alpha)
+				const alpha = 1
 				const xFrom = xOf(node.parent.column)
 				const xTo = xOf(node.column)
 				// 父节点是个摊开的字框：横段从框朝孩子那一侧的边起（不然线从字中间穿过去）
@@ -8945,6 +9280,17 @@ window.__ModuleLoader__.load({
 			for (const node of edgeOrder(graph.nodes)) edge(node)
 			// 去重之后再画。出来的横段互不重叠，所以 DOM 先后不再影响观感。
 			for (const run of trimRuns(runs)) parts.push(bar(run, `hz${run.key}~${run.part}`))
+
+			// 展开中的分支根 → 折回动作。父节点在窗口外时拐角根本画不出来，
+			// 这时要在分支头自己身上留一个热区，否则二级分支的点头部看起来在、点不动。
+			const openOfRoot = new Map()
+			for (const owner of graph.nodes) for (const open of owner.openBranches || []) openOfRoot.set(open.root, { owner, open })
+			const foldOpen = (open) => (event) => {
+				event.stopPropagation()
+				setFoldList(null)
+				setExpandedBranches((now) => { const next = new Set(now); next.delete(open.root.key); return next })
+				setCollapsedBranches((now) => new Set(now).add(open.root.key))
+			}
 
 			// 再画点
 			for (const node of graph.nodes) {
@@ -8973,7 +9319,6 @@ window.__ModuleLoader__.load({
 						onMouseEnter: open,
 						onMouseLeave: closeFoldSoon,
 						onClick: open,
-						title: node.synthetic === 'branches' ? `还有 ${node.count} 条分支，点开列表` : `省略了 ${node.count} 轮，点开列表`,
 					}, label))
 					parts.push(h('span', {
 						key: `hit${node.key}`,
@@ -8985,11 +9330,9 @@ window.__ModuleLoader__.load({
 					}))
 					continue
 				}
-				const eye = eyeOf(node)
 				const size = sizeOf(node)
-				// 滑上去就把淡出撤掉，但**不改尺寸** —— size 决定 left/top，一变就整个点跳一下，
-				// transition 只过渡 transform/opacity，拦不住这种位移。放大交给已有的 scale(1.4)。
-				const alpha = isHover ? 1 : eye.alpha
+				// 窗口只裁行，不再按距离淡化 / 缩小；悬停仍然只放大，不改 left/top。
+				const alpha = 1
 				// ⚠️ 点上**不再**挂 onMouseEnter。换目标一律走容器那一个 mousemove 做 hover intent，
 				//    否则赶路途中压过的每个点都会抢走卡片 —— ＋ 就永远够不着（DESIGN.md §6）。
 				const jump = () => (node.entry === undefined ? api.open(node.session.id) : api.jump(jumpTarget(node, current), node.entry.turn, node.entry.seq))
@@ -9022,7 +9365,7 @@ window.__ModuleLoader__.load({
 					}
 					clearTimeout(restTimer.current)
 					clearTimeout(closeTimer.current)
-					setHover({ node, y })
+					setHover({ node, x, y })
 					return undefined
 				}
 				// 收藏过的点整个换成黄色五角星。收藏和"角色"（普通/当前/压缩/空）正交，
@@ -9043,6 +9386,22 @@ window.__ModuleLoader__.load({
 				const isHotspot = hotspot !== null && hotspot === node.key
 				// 列距压到比这个形状还窄时等比缩小（见上面 fitOf）；没压时 drawn === size
 				const drawn = size * fitOf(node, size)
+				// 卡片悬停时给对应节点画一个环 + 编号 tip，回答"这张卡是哪个符号"。
+				// 热座：导轨上同时只留一个提示，别的提示开着时不画这个编号。
+				if (panelHoverKey === node.key && hover === null && foldList === null) {
+					const ring = Math.max(dotSize + 8, Math.min(drawn + 6, dotSize + 16))
+					parts.push(h('span', {
+						key: `panelring${node.key}`,
+						style: { position: 'absolute', boxSizing: 'border-box', left: `${x - ring / 2}px`, top: `${y - ring / 2}px`, width: `${ring}px`, height: `${ring}px`, border: '1.5px solid ' + C.accent, borderRadius: '50%', pointerEvents: 'none', zIndex: 2 },
+					}))
+					const tip = panelTipOf(node)
+					if (tip !== '') {
+						parts.push(h('span', {
+							key: `paneltip${node.key}`,
+							style: { position: 'absolute', right: `${railWidth - x + 9}px`, top: `${y - 7}px`, padding: '2px 5px', border: '1px solid ' + C.line, borderRadius: '4px', background: C.card, color: C.text, font: '10px/1.3 -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', pointerEvents: 'none', zIndex: 3 },
+						}, tip))
+					}
+				}
 				parts.push(h('span', {
 					key: `d${node.key}`,
 					style: Object.assign(
@@ -9057,6 +9416,7 @@ window.__ModuleLoader__.load({
 						// melt 那一段：配色已经是普通的了，但让颜色化过去，别硬切。`transition` 本来就在 dotStyle 里，只是换值，key 集合不变。
 						phaseOf(node) === 'melt' ? { transition: 'border-color .4s ease, background .4s ease, color .4s ease, transform .12s ease, opacity .12s ease' } : {},
 					),
+					onMouseEnter: () => { if (node.entry !== undefined) publishPanelFocus(node.key) },
 					onClick: go,
 					onMouseDown: (event) => { if (event.button === 1) event.preventDefault() },
 					onAuxClick: (event) => { if (event.button === 1) { event.preventDefault(); event.stopPropagation(); openLocal(node) } },
@@ -9065,26 +9425,52 @@ window.__ModuleLoader__.load({
 				parts.push(h('span', {
 					key: `hit${node.key}`,
 					style: Object.assign({ position: 'absolute', left: `${x - hitW / 2}px`, top: `${y - rowH / 2}px`, width: `${hitW}px`, height: `${rowH}px`, cursor: 'pointer' }, TAPPABLE),
+					onMouseEnter: () => { if (node.entry !== undefined) publishPanelFocus(node.key) },
 					onClick: go,
 					onMouseDown: (event) => { if (event.button === 1) event.preventDefault() },
 					onAuxClick: (event) => { if (event.button === 1) { event.preventDefault(); event.stopPropagation(); openLocal(node) } },
 				}))
-				// 分支标识：贴着分叉节点右侧画横线 + 粗体数字，不额外画圆——圆就是节点本身。
+				// 父节点在窗口外：`┌` / `┬` 根本没画出来，就在分支头自己的点上挂折回。
+				// 这是二级 / 更深分支最常见的失效场景：分支头进窗口了，分叉点还在窗口上方。
+				const openEntry = openOfRoot.get(node)
+				if (openEntry !== undefined && !view.shown.has(openEntry.owner)) {
+					parts.push(h('span', {
+						key: `foldnode${node.key}`,
+						style: { position: 'absolute', left: (x - 8) + 'px', top: (y - 8) + 'px', width: '16px', height: '16px', background: 'transparent', cursor: 'pointer', pointerEvents: 'auto', zIndex: 3 },
+						TAPPABLE,
+						title: '折叠分支',
+						onClick: foldOpen(openEntry.open),
+					}))
+				}
+				// 被折的分支统一画在分叉节点下方的右侧竖线上：`├N`。
+				// 展开中的分支不再额外加 −；折回直接点分支头 `┌` / `┬`（见下面的热区）。
 				const hiddenBranches = node.branchRoots || []
 				if (hiddenBranches.length > 0) {
 					const branchInk = lineInk(node.active === true)
 					const branchLine = Math.max(1, Math.round(markerPx * 1.25))
+					const markerH = Math.max(10, Math.min(branchLine, rowH))
+					// 短横只作为“从这里岔出”的起笔；N 紧贴它，落在相邻节点列之间的空处，
+					// 不伸到下一列节点上。
+					const lineW = Math.max(3, Math.round(markerPx * 0.35))
+					const lineY = y + rowH / 2
 					const text = branchMarkText(hiddenBranches.length)
 					const textW = Math.max(7, Math.round(markerPx * (text === 'N' ? 0.9 : 0.62)))
-					const lineW = Math.max(6, Math.round(markerPx * 0.8))
-					const lineStart = x + dotSize / 2 + 2
+					const textLeft = x + lineW + 1
+					const font = '700 ' + markerPx + 'px/' + markerH + 'px -apple-system,"Segoe UI","PingFang SC",sans-serif'
+					const hitTop = lineY - markerH / 2
+					// 竖短杈：节点下沿到半行处的连接线。
+					parts.push(h('span', {
+						key: 'brstem' + node.key,
+						style: { position: 'absolute', left: (x - 0.5) + 'px', top: (y + dotSize / 2) + 'px', width: '1px', height: Math.max(1, lineY - y - dotSize / 2) + 'px', background: branchInk, pointerEvents: 'none', zIndex: 1 },
+					}))
+					// 横短杈：从列心向右伸，数字在末端。
 					parts.push(h('span', {
 						key: 'brline' + node.key,
-						style: { position: 'absolute', left: lineStart + 'px', top: (y - 0.5) + 'px', width: lineW + 'px', height: '1px', background: branchInk, pointerEvents: 'none', zIndex: 1 },
+						style: { position: 'absolute', left: x + 'px', top: (lineY - 0.5) + 'px', width: lineW + 'px', height: '1px', background: branchInk, pointerEvents: 'none', zIndex: 1 },
 					}))
 					parts.push(h('span', {
-						key: 'br' + node.key,
-						style: { position: 'absolute', left: (lineStart + lineW + 3) + 'px', top: (y - branchLine / 2) + 'px', color: branchInk, font: '700 ' + markerPx + 'px/' + branchLine + 'px -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
+						key: 'brcount' + node.key,
+						style: { position: 'absolute', left: textLeft + 'px', top: hitTop + 'px', width: textW + 'px', height: markerH + 'px', color: branchInk, font, textAlign: 'left', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
 						TAPPABLE,
 						title: '还有 ' + hiddenBranches.length + ' 条分支，点开',
 						onClick: (event) => {
@@ -9094,22 +9480,38 @@ window.__ModuleLoader__.load({
 						},
 					}, text))
 				}
-				// 已展开分支的“折回”点击区：不画额外字符，只让分支拐角本身变成可点区域。
-				// 拐角在子列与父行中心的交点（┌ / ┬ 所在的位置），透明命中区盖住这个接缝。
-				for (const open of (node.openBranches || [])) {
-					const openX = xOf(open.root.column)
-					parts.push(h('span', {
-						key: `foldback${node.key}:${open.root.key}`,
-						style: { position: 'absolute', left: `${openX - 5}px`, top: `${y - 5}px`, width: '10px', height: '10px', background: 'transparent', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
-						TAPPABLE,
-						title: '折叠分支',
-						onClick: (event) => {
-							event.stopPropagation()
-							setFoldList(null)
-							setExpandedBranches((now) => { const next = new Set(now); next.delete(open.root.key); return next })
-							setCollapsedBranches((now) => new Set(now).add(open.root.key))
-						},
-					}))
+				// 展开中的分支：折回热区就放在实际的 `┌` / `┬` 上，不加额外符号。
+				// `┌` 在子列拐角；`┬` 在分叉节点边缘。两处都挂，点哪个都算数。
+				const openBranches = node.openBranches || []
+				if (openBranches.length > 0) {
+					const foldOne = foldOpen
+					for (const open of openBranches) {
+						if (!view.shown.has(open.root)) continue
+						// 同列延续没有可见的 ┌，热区会正好盖住父节点自己，跳过。
+						if (open.root.column === node.column) continue
+						const headX = xOf(open.root.column)
+						// 子列那头：┌ 的拐角
+						parts.push(h('span', {
+							key: `foldhead${node.key}:${open.root.key}`,
+							style: { position: 'absolute', left: (headX - 6) + 'px', top: (y - 6) + 'px', width: '12px', height: '12px', background: 'transparent', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
+							TAPPABLE,
+							title: '折叠分支',
+							onClick: foldOne(open),
+						}))
+					}
+					// 分叉节点边缘那头：┬ 的接缝。即使这一叉展开着多条，也只折当前这一条；
+					// 用户要全折就一条条点，下一帧 `first` 会换成下一条展开分支。
+					const first = openBranches.find((open) => view.shown.has(open.root) && open.root.column !== node.column)
+					if (first !== undefined) {
+						const edgeX = x + (xOf(first.root.column) > x ? 1 : -1) * (dotSize / 2 + 2)
+						parts.push(h('span', {
+							key: 'foldfork' + node.key,
+							style: { position: 'absolute', left: (edgeX - 5) + 'px', top: (y - 5) + 'px', width: '10px', height: '10px', background: 'transparent', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
+							TAPPABLE,
+							title: '折叠这一条展开分支',
+							onClick: foldOne(first),
+						}))
+					}
 				}
 				// 导航关键节点：淡绿实心方 = 最后一次提问；细蓝框 = 本次足迹；粗蓝框 = 最后点开。
 				// 三类都用绕节点一圈的方块表达，不再在节点旁边加 A / 圆圈。
@@ -9183,13 +9585,17 @@ window.__ModuleLoader__.load({
 					}, text)
 				}
 				// fixed 坐标：列表锚在标记旁边，而不是跟着 shell 的局部原点跑到左上角。
-				const anchorTop = (Number.isFinite(box.top) ? box.top : 0) + treeTop + foldList.y + 10
+				// 列表贴着标记打开：横向用 foldAnchor 锚在标记边缘，纵向只下移几像素。
+				// 不能再用 `right + railWidth + 8` —— 那会把列表甩到整条导轨左边，
+				// 标记在第 0 列时要横穿整棵树，路上每压到一个节点都可能把列表换掉。
+				const anchorTop = (Number.isFinite(box.top) ? box.top : 0) + treeTop + foldList.y + 4
 				const popTop = Math.max(8, Math.min(window.innerHeight - 190, anchorTop))
 				const maxHeight = Math.max(120, Math.min(420, window.innerHeight - popTop - 8))
 				return h('div', {
-					style: { position: 'fixed', left: 'auto', right: (right + railWidth + 8) + 'px', top: popTop + 'px', width: '236px', maxHeight: maxHeight + 'px', overflowY: 'auto', zIndex: 3, pointerEvents: 'auto', border: '1px solid ' + C.line, borderRadius: '7px', background: C.card, boxShadow: '0 4px 16px rgba(0,0,0,.25)' },
+					style: { position: 'fixed', left: 'auto', right: foldAnchor(right, railWidth, foldList.x, dotSize / 2) + 'px', top: popTop + 'px', width: '236px', maxHeight: maxHeight + 'px', overflowY: 'auto', zIndex: 3, pointerEvents: 'auto', border: '1px solid ' + C.line, borderRadius: '7px', background: C.card, boxShadow: '0 4px 16px rgba(0,0,0,.25)' },
 					onClick: (event) => event.stopPropagation(),
-					onMouseEnter: keepFold,
+					// 进入列表 = 停在这个提示上，节点那边的切换表也要撤。
+					onMouseEnter: () => { keepFold(); clearTimeout(restTimer.current) },
 					onMouseLeave: closeFoldSoon,
 				}, targets.map(item))
 			})()
@@ -9199,11 +9605,10 @@ window.__ModuleLoader__.load({
 			})
 			const localPanel = local === null ? null : h(LocalPanel, {
 				api,
-				fullGraph: fullGraph || graph,
-				focus: local,
-				sessionId: local.session.id,
-				onFocus: (node) => { if (node.entry !== undefined) setLocal(node) },
-				onJump: (entry) => { setLocal(null); api.jump(local.session.id, entry.turn, entry.seq) },
+				cards: panelCards,
+				activeKey: local.key,
+				title: local.session.title,
+				onJump: (card) => { setLocal(null); api.jump(card.sessionId, card.turn, card.seq) },
 				onClose: () => setLocal(null),
 			})
 			const back = browse
@@ -9248,15 +9653,19 @@ window.__ModuleLoader__.load({
 							if (locked.current) return hold()
 							const rect = event.currentTarget.getBoundingClientRect()
 							const at = nodeAt(seats, event.clientX - rect.left, event.clientY - rect.top, hitW, rowH)
-							// 同一个时刻只留一个提示：指到真实节点就收起省略段列表。
-							if (foldList !== null && at !== undefined) setFoldList(null)
 							hold()   // 连"换目标"的表一起撤（见上面 hold 的注释）
-							const want = hoverNext(hover === null ? null : hover.node, at)
+							// 热座：省略段列表开着时，路过的节点不许立刻抢走它。
+							// 指针停在节点上 restMs 才换；一路走到列表里就由列表的 onMouseEnter 接管。
+							if (foldList !== null && at === undefined) return
+							const want = foldList !== null ? 'rest' : hoverNext(hover === null ? null : hover.node, at)
 							if (want === 'keep') return
 							// ⚠️ x 也要记：详情卡锚在**这个点**上，不是锚在整条导轨的左缘（见 cardAnchor）
-							const seat = () => setHover({ node: at, x: xOf(at.column), y: yOf(rowOfNode(at)) })
-							if (want === 'now') seat()
-							else restTimer.current = setTimeout(seat, Z.restMs)
+							const seat = (node) => {
+								setFoldList(null)
+								setHover({ node, x: xOf(node.column), y: yOf(rowOfNode(node)) })
+							}
+							if (want === 'now') seat(at)
+							else restTimer.current = setTimeout(() => seat(at), Z.restMs)
 						},
 					},
 					parts,
@@ -9292,7 +9701,7 @@ window.__ModuleLoader__.load({
 							return undefined
 						},
 						// 卡片贴着那个点放，不贴整棵树的左边 —— 岔路一多，主干那列的卡片会被甩出去老远
-						anchor: hover ? cardAnchor(railWidth, hover.x, hitW) : railWidth + 4,
+						anchor: hover ? cardAnchor(railWidth, hover.x, dotSize / 2) : railWidth + CARD_GAP,
 						railWidth, labels, hold, release, onLock, onDismiss: dismiss,
 						favorites, favIcons, favColors, favoriteCategories: FAVORITE_CATEGORIES, favoriteDefault, favCategoryStyle: categoryStyleOf,
 						// 卡片上那颗 ☆ 用**这个点自己的**颜色，不是全局那个黄 ——
@@ -9410,7 +9819,7 @@ window.__ModuleLoader__.load({
 			foldHeads, foldRows, nextOpen, readOpenTrees, writeOpenTrees, OPEN_KEY,
 			applyFold, clearFold, foldReport, sessionIdOf, unitOf, FOLD_ATTR, FOLD_BUTTON,
 			// 画
-			dotStyle, inkOf, inkFor, lineOf, fade, shapeSpec, shapeOf, shapeBox, drawnWidth, shapeHeight, polyPoints, polyProps, roleOf, dashedOf, dotSizeOf, compressionShapeOf, specialShapeOf, SHAPE_FIELDS, INK_FIELDS, LINE_FIELDS, LINES, isLine,
+			dotStyle, inkOf, inkFor, lineOf, fade, shapeSpec, preview, shapeOf, shapeBox, drawnWidth, shapeHeight, polyPoints, polyProps, roleOf, dashedOf, dotSizeOf, compressionShapeOf, specialShapeOf, SHAPE_FIELDS, INK_FIELDS, LINE_FIELDS, LINES, isLine,
 			// 形状怎么算出来的：面积、按面积配齐的放大倍数、正 n 边形、十字
 			polyArea, growOf, regularPoly, crossPoly,
 			SHAPES, THEME, ROLES, CUSTOM, PICTURE, ICON_EDGE,
@@ -9435,7 +9844,7 @@ window.__ModuleLoader__.load({
 			// 配色与明暗
 			PALETTE, paletteOf, themeFrom, isDark, isHex, hexOf,
 			// 几何
-			reachFor, segments, edgeOrder, nodeAt, hoverNext, railLayout, railRight, railRoom, fitBand, shrinkToLane, trimRuns, MIN_RUN, cardAnchor, CARD_GAP, rowSlots, boxShift, glyphShift,
+			reachFor, segments, edgeOrder, nodeAt, hoverNext, railLayout, railRight, railRoom, fitBand, shrinkToLane, trimRuns, MIN_RUN, cardAnchor, foldAnchor, CARD_GAP, rowSlots, boxShift, glyphShift,
 			// 版式上的共处：正文栏右缘在哪、聊天是不是被别的插件盖住了、容器里挂的是不是别的页签
 			contentRightOf, isCovered, otherViewShown, RAIL_MARK,
 			// 指针：能不能悬停、手指戳一下算什么、WebKit 上必须补的那几条样式
@@ -9454,7 +9863,10 @@ window.__ModuleLoader__.load({
 			stepsAway, layersAway,
 			// 组件：离线测试用 react-lite 挂起来测交互（tests/test-card.mjs 是例子）
 			Detail, NameField, FavIconRow, HexField, MergeList, SettingsCard, LocalPanel, SidebarLocalView, Rail,
+			CARD_TEXT_MAX, CARD_FONT_MAX, CARD_FONT_MIN, fitCardText, cardHeaderText,
 			panelState, publishPanelState, subscribePanel,
+			panelHover, publishPanelHover, subscribePanelHover,
+			panelFocus, publishPanelFocus, subscribePanelFocus,
 		}
 
 		// ===== apply.js ================================================
