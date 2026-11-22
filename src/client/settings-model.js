@@ -36,7 +36,6 @@ export const ROW_STEPS = [8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48]
 export const ROW_COUNTS = Array.from({ length: ROWS.max - ROWS.min + 1 }, (_, i) => ROWS.min + i).concat([ROWS.off])
 
 /** 分叉年龄窗口的档位：0（全部）..200。 */
-export const BRANCH_STEPS = [0, 5, 10, 15, BRANCH.windowFallback, 30, 40, 60, 80, 120, 160, 200]
 
 /** 最大展开分支数的档位：0（不限）..10。 */
 export const BRANCH_COLUMNS = Array.from({ length: 11 }, (_, i) => i)
@@ -63,6 +62,7 @@ export const ICON_OVERRIDES = [
 	{ key: 'l1', field: 'l1IconSize', label: 'L1 操作', shape: 'l1Shape' },
 	{ key: 'compact', field: 'nativeIconSize', label: '原生压缩', shape: 'nativeShape' },
 	{ key: 'empty', field: 'emptyIconSize', label: '空节点', shape: 'emptyShape' },
+	{ key: 'treeRoot', field: 'treeRootIconSize', label: '树根', shape: 'treeRootShape' },
 	{ key: 'favorite', field: 'favoriteIconSize', label: '收藏', shape: 'favoriteShape' },
 ]
 
@@ -227,7 +227,8 @@ export const SHAPE_ROWS = [
 
 /** 不是压缩状态，但同样有形状的两个特殊节点。 */
 export const SPECIAL_SHAPE_ROWS = [
-	{ key: 'empty', label: '空节点', shape: 'emptyShape', char: 'emptyChar', image: 'emptyImage', hint: '树根的"新对话"占位节点。' },
+	{ key: 'empty', label: '空节点', shape: 'emptyShape', char: 'emptyChar', image: 'emptyImage', hint: '空节点占位。' },
+	{ key: 'treeRoot', label: '树根', shape: 'treeRootShape', char: 'treeRootChar', image: 'treeRootImage', hint: '一棵树的起点；和空节点分开配置。' },
 	{ key: 'favorite', label: '收藏图标', shape: 'favoriteShape', char: 'favoriteChar', image: 'favoriteImage', extra: ['star'], hint: '盖在任何状态上的收藏记号。' },
 ]
 
@@ -260,12 +261,9 @@ export const FIELDS = [
 	{ field: 'visibleDepth', kind: 'range', label: '显示行数', steps: ROW_COUNTS, text: rowsText, fallback: ROWS.fallback,
 		accept: (value) => Number.isFinite(value) && value >= 0 && value <= ROWS.max,
 		hint: '窗口最多显示几行；屏幕放不下时在窗口内用滚轮移动，0 = 不限制。' },
-	{ field: 'branchWindow', kind: 'range', label: '分支展开窗口', steps: BRANCH_STEPS, text: (step) => (step === 0 ? '全部展开' : `${step} 轮`), fallback: BRANCH.windowFallback,
-		accept: (value) => Number.isFinite(value) && value >= BRANCH.windowMin && value <= BRANCH.windowMax,
-		hint: '分叉点离焦点超过这么多轮的分支默认折成摘要节点；0 = 全部展开。' },
-	{ field: 'maxBranchColumns', kind: 'range', label: '最多展开分支', steps: BRANCH_COLUMNS, text: (step) => (step === 0 ? '不限制' : `${step} 条`), fallback: BRANCH.colsFallback,
+	{ field: 'maxBranchColumns', kind: 'range', label: '最多展开列数', steps: BRANCH_COLUMNS, text: (step) => (step === 0 ? '不限制' : `${step} 列`), fallback: BRANCH.colsFallback,
 		accept: (value) => Number.isFinite(value) && value >= BRANCH.colsMin && value <= BRANCH.colsMax,
-		hint: '超出预算的侧分支折成摘要节点；0 = 不限制。' },
+		hint: '按真实列数收口；超预算的自动展开分支折成 -N，手动展开的允许超出；0 = 不限制。' },
 	{ field: 'dotSize', kind: 'range', label: '节点直径', steps: DOT_STEPS, text: rowText, fallback: DOT.fallback,
 		accept: (value) => Number.isFinite(value) && value >= DOT.min && value <= DOT.max,
 		hint: '普通圆点的像素直径；压缩 / 收藏形状按比例画。' },

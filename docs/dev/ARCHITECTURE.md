@@ -101,8 +101,8 @@ npm test          # 先构建再跑全部测试脚本
 | 加一个纯函数并想测它 | 写完往 `src/client/pure.js` 的 `__pure` 里加一行 |
 | 改导轨滚动 / 行窗口 | `src/client/window.js` 的 `windowView` / `indexView` + `src/client/rail.js` 的滚轮状态 + `tests/test-window.mjs` |
 | 改分支折叠 / 关键节点 | `src/client/graph.js` 的 `keyNode` 计算与 `foldBranches` + `tests/test-fold-tree.mjs` |
-| 改侧分支焦点链压缩 | `src/client/graph.js` 的 `foldFocusChain` / `focusMode` + `tests/test-fold-tree.mjs` 用例 9/9b/10 |
-| 改折叠标识的文案 / 字号 / 颜色 | 文案：`settings-model.js` 的 `branchMarkText`、`graph.js` 的 gap label；字号：`summaryFontOf`；颜色 / 几何：`rail.js` 的 `lineInk` 和 synthetic 分支；测试：`test-fold-tree.mjs`、`test-marks.mjs` |
+| 改显示窗口 / 列预算 / 分支折回 | `src/client/graph.js` 的 `compactPath` / `layoutColumns` / `openBranches`，`rail.js` 的 `collapsedBranches` + `tests/test-fold-tree.mjs` |
+| 改折叠标识的文案 / 字号 / 颜色 | 文案：`settings-model.js` 的 `branchMarkText`、`graph.js` 的 gap label；字号：`summaryFontOf`；颜色 / 几何：`rail.js` 的 `lineInk`、openBranches 折回区和 synthetic 分支；测试：`test-fold-tree.mjs`、`test-marks.mjs` |
 | 加一个画界面的模块 | 同上建 part；还要登记进 `tools/lint.mjs` 的 `UI_PARTS`（不登记 lint 报错：纯函数文件不许 import react）；组件也挂进 `__pure` 好用 react-lite 测 |
 | 加一个测试文件 | `tests/test-<名字>.mjs`，`tests/run.mjs` 按文件名自动发现，不用登记；以 `report()` 收尾（lint 盯着） |
 

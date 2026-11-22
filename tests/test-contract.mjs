@@ -55,14 +55,12 @@ console.log('用例 3：上下限 —— 滑杆的档位表不许超出 schema �
 	const dot = SETTINGS_SCHEMA.dict.dotSize.meta
 	const lane = SETTINGS_SCHEMA.dict.laneWidth.meta
 	const icon = SETTINGS_SCHEMA.dict.iconSize.meta
-	const branch = SETTINGS_SCHEMA.dict.branchWindow.meta
 	const columns = SETTINGS_SCHEMA.dict.maxBranchColumns.meta
 	check(row.min === pure.ROW.min && row.max === pure.ROW.max, `rowHeight：host ${row.min}..${row.max}，浏览器 ROW ${pure.ROW.min}..${pure.ROW.max}`)
 	check(depth.max === pure.ROWS.max, `visibleDepth：host max ${depth.max}，浏览器 ROWS.max ${pure.ROWS.max}`)
 	check(dot.min === pure.DOT.min && dot.max === pure.DOT.max, `dotSize：host ${dot.min}..${dot.max}，浏览器 DOT ${pure.DOT.min}..${pure.DOT.max}`)
 	check(lane.min === pure.LANE.min && lane.max === pure.LANE.max, `laneWidth：host ${lane.min}..${lane.max}，浏览器 LANE ${pure.LANE.min}..${pure.LANE.max}`)
 	check(icon.min === pure.ICON.min && icon.max === pure.ICON.max, `iconSize：host ${icon.min}..${icon.max}，浏览器 ICON ${pure.ICON.min}..${pure.ICON.max}`)
-	check(branch.max === pure.BRANCH.windowMax, `branchWindow：host max ${branch.max}，浏览器 ${pure.BRANCH.windowMax}`)
 	check(columns.max === pure.BRANCH.colsMax, `maxBranchColumns：host max ${columns.max}，浏览器 ${pure.BRANCH.colsMax}`)
 	// 档位表里每一格 host 都得认：0（不限制）靠 natural() 的下限 0 放行
 	const bad = (steps, meta) => steps.filter((step) => step < (meta.min === undefined ? 0 : meta.min) || step > meta.max)
@@ -71,7 +69,6 @@ console.log('用例 3：上下限 —— 滑杆的档位表不许超出 schema �
 	check(bad(pure.DOT_STEPS, dot).length === 0, `DOT_STEPS 里 host 不认的档位：${bad(pure.DOT_STEPS, dot).join(',')}`)
 	check(bad(pure.LANE_STEPS, lane).length === 0, `LANE_STEPS 里 host 不认的档位：${bad(pure.LANE_STEPS, lane).join(',')}`)
 	check(bad(pure.ICON_STEPS, icon).length === 0, `ICON_STEPS 里 host 不认的档位：${bad(pure.ICON_STEPS, icon).join(',')}`)
-	check(bad(pure.BRANCH_STEPS, branch).length === 0, `BRANCH_STEPS 里 host 不认的档位：${bad(pure.BRANCH_STEPS, branch).join(',')}`)
 	check(bad(pure.BRANCH_COLUMNS, columns).length === 0, `BRANCH_COLUMNS 里 host 不认的档位：${bad(pure.BRANCH_COLUMNS, columns).join(',')}`)
 	// 默认档必须在档位表里，否则滑杆第一帧就跳到第 0 格
 	check(pure.ROW_STEPS.includes(pure.ROW.fallback), `ROW.fallback=${pure.ROW.fallback} 不在 ROW_STEPS 里`)
@@ -79,7 +76,6 @@ console.log('用例 3：上下限 —— 滑杆的档位表不许超出 schema �
 	check(pure.DOT_STEPS.includes(pure.DOT.fallback), `DOT.fallback=${pure.DOT.fallback} 不在 DOT_STEPS 里`)
 	check(pure.LANE_STEPS.includes(pure.LANE.fallback), `LANE.fallback=${pure.LANE.fallback} 不在 LANE_STEPS 里`)
 	check(pure.ICON_STEPS.includes(pure.ICON.fallback), `ICON.fallback=${pure.ICON.fallback} 不在 ICON_STEPS 里`)
-	check(pure.BRANCH_STEPS.includes(pure.BRANCH.windowFallback), `branchWindow fallback 不在档位里`)
 	check(pure.BRANCH_COLUMNS.includes(pure.BRANCH.colsFallback), `maxBranchColumns fallback 不在档位里`)
 }
 

@@ -29,8 +29,8 @@ export const LANE = { min: 10, max: 40, fallback: 17 }
 /** 单字符 / emoji 图标的绝对字号（像素）。 */
 export const ICON = { min: 8, max: 32, fallback: 13 }
 
-/** 横向折叠：分叉年龄窗口（轮）与最大展开分支数。 */
-export const BRANCH = { windowMin: 0, windowMax: 200, windowFallback: 20, colsMin: 0, colsMax: 20, colsFallback: 5 }
+/** 横向折叠：最多展开几条侧分支。 */
+export const BRANCH = { colsMin: 0, colsMax: 20, colsFallback: 5 }
 
 /** 滚轮一次移动的行数。 */
 export const WHEEL = { min: 1, max: 20, fallback: 3 }

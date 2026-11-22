@@ -35,7 +35,7 @@ console.log('用例 1：三层优先级与清空回退')
 	const clearImage = shapeLayersOf(row, { plainShape: 'diamond', plainChar: '◆', plainImage: '' }, { plainShape: true, plainChar: true, plainImage: true })
 	check(clearImage.effective === 'char:◆', `清空图片该退回 Unicode，实际 ${clearImage.effective}`)
 
-	const favorite = shapeLayersOf(SPECIAL_SHAPE_ROWS[1], { favoriteShape: 'star' }, { favoriteShape: true })
+	const favorite = shapeLayersOf(SPECIAL_SHAPE_ROWS.find((row) => row.key === 'favorite'), { favoriteShape: 'star' }, { favoriteShape: true })
 	check(favorite.shape === 'star' && favorite.effective === 'star', `收藏默认该是 star，实际 ${JSON.stringify(favorite)}`)
 	console.log('  CSS / Unicode / 图片按优先级合成；清空上层退回下层')
 }

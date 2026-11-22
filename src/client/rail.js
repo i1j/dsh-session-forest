@@ -59,12 +59,16 @@ export function Rail(props) {
 	const [hotspot, setHotspot] = react.useState(null)
 	// 浏览态：滚轮 / 点节点进入。焦点独立于 activeTurn，聊天滚动和新消息都不改它。
 	const [browse, setBrowse] = react.useState(false)
+	// 只有显式点选才启用“焦点前后 3 个节点”的窗口；滚轮浏览不改变折叠。
+	const [clickFocus, setClickFocus] = react.useState(false)
 	const [browseKey, setBrowseKey] = react.useState(null)
 	const [browseSession, setBrowseSession] = react.useState(null)
 	const browsePending = react.useRef(null)
 	const [scrollRow, setScrollRow] = react.useState(0)
 	// 手动展开过的分支（点 -N 之后）。下一次建图时不再折掉它们。
 	const [expandedBranches, setExpandedBranches] = react.useState(new Set())
+	// 用户点“折回”的分支根；优先于自动强信号，避免被下一帧重新撑开。
+	const [collapsedBranches, setCollapsedBranches] = react.useState(new Set())
 	// 滚轮进入浏览后，窗口保持 visibleDepth 行，只在完整索引上移动起点。
 	const [wheelMode, setWheelMode] = react.useState(false)
 	// 导航关键节点：最后一次提问、本次点过的节点、最后点开的节点。
@@ -108,6 +112,7 @@ export function Rail(props) {
 		}
 		if (browse && browseSession !== null && browseSession !== current) {
 			setBrowse(false)
+			setClickFocus(false)
 			setBrowseKey(null)
 			setBrowseSession(null)
 			setScrollRow(0)
@@ -337,8 +342,12 @@ export function Rail(props) {
 	// 用大纲里当前会话最后一轮做戳，不再依赖 picked（它在早退之后才成立）。
 	const resetStamp = (() => {
 		if (outlines === undefined || !Array.isArray(outlines.sessions)) return ''
+		const treeShape = echo || (outlines && outlines.shape) || {}
+		const tree = treeOfSession(outlines.sessions, treeShape.groupOf, current)
 		let latest = -1
 		for (const item of outlines.sessions) {
+			// 足迹按**整棵树**记：点旁支会切到别的会话，但同一棵树的足迹要一起保留 / 清零。
+			if (tree !== undefined && treeOfSession(outlines.sessions, treeShape.groupOf, item.id) !== tree) continue
 			for (const entry of item.turns || []) {
 				if (entry.inherited === true || entry.rewound === true) continue
 				latest = Math.max(latest, Number.isFinite(entry.seq) ? entry.seq : (entry.time || 0))
@@ -349,6 +358,7 @@ export function Rail(props) {
 	react.useEffect(() => {
 		setVisitedKeys([])
 		setLastVisited(null)
+		setClickFocus(false)
 	}, [resetStamp])
 
 	// 导轨现在是全局常驻的（shell.overlay），所以必须自己判断"该不该露面"：
@@ -363,6 +373,20 @@ export function Rail(props) {
 	const archived = new Set((workspaceState && workspaceState.archivedSessionIds) || [])
 	const visible = new Set((listState.ids || []).filter((id) => !archived.has(id)))
 	if (!visible.has(current)) visible.add(current)
+	// 当前会话的祖先链必须一起可见：从旁支打开会话时，父会话可能不在当前工作区的
+	// 会话列表里（或被视为归档）。只加 current 会让树的根变成旁支首节点，看不到来路。
+	{
+		const byList = listState.byId || {}
+		const byOutline = new Map(((outlines && outlines.sessions) || []).map((item) => [item.id, item]))
+		let at = current
+		const guard = new Set()
+		while (typeof at === 'string' && at !== '' && !guard.has(at)) {
+			guard.add(at)
+			visible.add(at)
+			const item = byList[at] || byOutline.get(at)
+			at = item === undefined ? undefined : item.parentId
+		}
+	}
 
 	const shape = echo || (outlines && outlines.shape) || {}
 	// ⚠️ 手里这份大纲是不是**这个目录**的。切到别的目录后、新数据到之前，`outlines` 还是上一个
@@ -392,15 +416,15 @@ export function Rail(props) {
 	let graph
 	try {
 		graph = picked.length > 0 ? buildGraph(marked, current, cutSet(shape.detached, picked), shape.adopted, treeOfSession(picked, shape.groupOf, current), graphFocus, {
-			branchWindow: tuned.branchWindow,
 			maxBranchColumns: tuned.maxBranchColumns,
 			favorites,
 			keyNodes,
 			// 只有用户点选（浏览态）才压侧分支；聊天滚动带来的 activeTurn 不改折叠。
-			focusMode: browse,
+			focusMode: clickFocus,
 			markedKeys: new Set(Object.keys(labels)),
 			navSessions: visitedSessions,
 			expanded: expandedBranches,
+			collapsed: collapsedBranches,
 		}) : undefined
 	} catch (error) {
 		warn('建图失败，先拿上一棵顶着', error)
@@ -456,6 +480,7 @@ export function Rail(props) {
 			const icon = favIcons[node.key]
 			return favShape(icon === undefined || icon === null || icon === '' ? theme.favoriteShape : icon, span)
 		}
+		if (node.root === true) return specialShapeOf('treeRoot', theme, span)
 		if (node.kind === 'empty') return specialShapeOf('empty', theme, span)
 		return compressionShapeOf(compressionStateOf(node), theme, span)
 	}
@@ -482,6 +507,7 @@ export function Rail(props) {
 		.reduce((best, node) => (best === undefined || (node.entry.time || 0) > (best.entry.time || 0) ? node : best), undefined)
 	const exitBrowse = () => {
 		setBrowse(false)
+		setClickFocus(false)
 		setBrowseKey(null)
 		setBrowseSession(null)
 		setScrollRow(0)
@@ -741,6 +767,7 @@ export function Rail(props) {
 					? { position: 'absolute', left: `${x}px`, top: `${markTop}px`, transform: 'translateX(-50%)', minWidth: '10px', height: `${markLine}px`, boxSizing: 'border-box', padding: '0 1px', color: syntheticInk, font: `${markerPx}px/${markLine}px -apple-system,"Segoe UI","PingFang SC",sans-serif`, textAlign: 'center', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto' }
 					: { position: 'absolute', left: `${x - 13}px`, top: `${markTop}px`, minWidth: '26px', height: `${markLine}px`, boxSizing: 'border-box', padding: '0 2px', borderRadius: '4px', border: `1px solid ${syntheticInk}`, background: C.card, color: syntheticInk, font: `${markerPx}px/${markLine}px -apple-system,"Segoe UI","PingFang SC",sans-serif`, textAlign: 'center', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto' },
 				TAPPABLE,
+				onMouseEnter: open,
 				onClick: open,
 				title: node.synthetic === 'branches' ? `还有 ${node.count} 条分支，点开列表` : `省略了 ${node.count} 轮，点开列表`,
 			}, label))
@@ -766,12 +793,14 @@ export function Rail(props) {
 		const enterBrowse = () => {
 			if (node.entry === undefined) {
 				setBrowse(false)
+				setClickFocus(false)
 				setBrowseKey(null)
 				setBrowseSession(null)
 				setScrollRow(0)
 				return
 			}
 			setBrowse(true)
+			setClickFocus(true)
 			setBrowseKey(node.key)
 			setBrowseSession(node.session.id)
 			if (node.session.id !== current) browsePending.current = node.session.id
@@ -794,7 +823,7 @@ export function Rail(props) {
 		// 三角这类多边形、以及自定义的字，方框画不出来，得往里放东西
 		const state = stateOf(node)
 		const compression = compressionStateOf(node)
-		const iconState = star === undefined ? compression : 'favorite'
+		const iconState = star === undefined ? (node.root === true ? 'treeRoot' : compression) : 'favorite'
 		const drawnShape = star === undefined ? shapeAt(node, spanFor(node, size)) : star.shape
 		// 字框在自己那块地盘里可能不居中（贴着导轨右缘、或者邻居那边挤）：挪多少交给 glyphBoxStyle。
 		// 单字符图标例外：它是点，必须钉在列心，旁支行的地盘再窄也不借位。
@@ -850,8 +879,26 @@ export function Rail(props) {
 				onClick: (event) => {
 					event.stopPropagation()
 					setExpandedBranches((now) => { const expand = new Set(now); for (const one of hiddenBranches) expand.add(one.key); return expand })
+					setCollapsedBranches((now) => { const next = new Set(now); for (const one of hiddenBranches) next.delete(one.key); return next })
 				},
 			}, branchText))
+		}
+		// 已展开分支的“折回”点击区：放在该分支拐角处，和 -N 同一层。
+		for (const open of (node.openBranches || [])) {
+			const openX = xOf(open.root.column)
+			const openLine = Math.max(1, Math.round(markerPx * 1.25))
+			parts.push(h('span', {
+				key: `foldback${node.key}:${open.root.key}`,
+				style: { position: 'absolute', left: `${openX}px`, top: `${y + rowH / 2 - openLine / 2}px`, color: lineInk(open.root.active === true), font: `${markerPx}px/${openLine}px -apple-system,"Segoe UI","PingFang SC",sans-serif`, cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
+				TAPPABLE,
+				title: '折叠分支',
+				onClick: (event) => {
+					event.stopPropagation()
+					setFoldList(null)
+					setExpandedBranches((now) => { const next = new Set(now); next.delete(open.root.key); return next })
+					setCollapsedBranches((now) => new Set(now).add(open.root.key))
+				},
+			}, '−'))
 		}
 		// 导航关键节点：淡绿实心方 = 最后一次提问；细蓝框 = 本次足迹；粗蓝框 = 最后点开。
 		// 三类都用绕节点一圈的方块表达，不再在节点旁边加 A / 圆圈。
@@ -893,8 +940,10 @@ export function Rail(props) {
 		const openTarget = (one) => {
 			setFoldList(null)
 			markVisited(one.key)
+			if (one.session !== undefined) setCollapsedBranches((now) => { const next = new Set(now); for (const key of next) if (key.startsWith(one.session.id + ':')) next.delete(key); return next })
 			if (one.entry === undefined) { api.open(one.session.id); return }
 			setBrowse(true)
+			setClickFocus(true)
 			setBrowseKey(one.key)
 			setBrowseSession(one.session.id)
 			if (one.session.id !== current) browsePending.current = one.session.id

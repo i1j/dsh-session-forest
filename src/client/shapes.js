@@ -593,6 +593,7 @@ const SHAPE_DEFAULTS = {
 	l1Shape: 'fold2',
 	nativeShape: 'triangle',
 	emptyShape: 'circle',
+	treeRootShape: 'hexagon',
 	favoriteShape: 'star',
 }
 
@@ -910,6 +911,7 @@ export const SHAPE_FIELDS = {
 /** 不是压缩状态、但仍然要能挑形状的两个特殊节点。 */
 export const SPECIAL_SHAPE_FIELDS = {
 	empty: 'emptyShape',
+	treeRoot: 'treeRootShape',
 	favorite: 'favoriteShape',
 }
 

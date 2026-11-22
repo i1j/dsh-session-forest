@@ -39,8 +39,7 @@ const FIELDS = {
 	// ⚠️ 上限 / 默认值和浏览器半 const.js 的 ROWS / ROW 必须一致（test-contract.mjs 逐项核对）
 	rowHeight: Schema.natural().min(8).max(48).default(24).description('导轨固定行高（像素）；8 = 很挤，48 = 很松'),
 	visibleDepth: Schema.natural().max(80).default(18).description('窗口最多显示几行；0 = 不限制，超出屏幕容量时用滚轮在窗口内移动'),
-	branchWindow: Schema.natural().max(200).default(20).description('分叉点离焦点多少轮以内才展开分支；0 = 全部展开'),
-	maxBranchColumns: Schema.natural().max(20).default(5).description('最多展开几条侧分支；0 = 不限制'),
+	maxBranchColumns: Schema.natural().max(20).default(5).description('最多展开几列；超出的自动分支折成 -N，0 = 不限制'),
 	wheelStep: Schema.natural().min(1).max(20).default(3).description('导轨滚轮一次移动几行'),
 	dotSize: Schema.natural().min(6).max(20).default(11).description('普通圆点直径（像素）'),
 	laneWidth: Schema.natural().min(10).max(40).default(17).description('列距（像素）；形状更宽时会自动让位'),
@@ -51,6 +50,7 @@ const FIELDS = {
 	l1IconSize: Schema.natural().max(32).default(0).description('L1 操作摘要 Unicode 图标字号；0 = 跟随全局'),
 	nativeIconSize: Schema.natural().max(32).default(0).description('原生压缩 Unicode 图标字号；0 = 跟随全局'),
 	emptyIconSize: Schema.natural().max(32).default(0).description('空节点 Unicode 图标字号；0 = 跟随全局'),
+	treeRootIconSize: Schema.natural().max(32).default(0).description('树根 Unicode 图标字号；0 = 跟随全局'),
 	favoriteIconSize: Schema.natural().max(32).default(0).description('收藏图标字号；0 = 跟随全局'),
 	railBand: Schema.natural().max(600).default(240).description('聊天区右侧给会话森林留的带子宽度（像素）；0 = 不留'),
 	sidebarFold: Schema.boolean().default(true).description('左侧会话列表按会话森林折叠：一棵树一行，分支收在树头底下'),
@@ -71,6 +71,9 @@ const FIELDS = {
 	emptyShape: Schema.string().default('circle').description('空节点的 CSS 基准形状'),
 	emptyChar: Schema.string().default('').description('空节点的 Unicode 覆盖；空 = 不用'),
 	emptyImage: Schema.string().default('').description('空节点的图片覆盖；空 = 不用'),
+	treeRootShape: Schema.string().default('hexagon').description('树根的 CSS 基准形状'),
+	treeRootChar: Schema.string().default('').description('树根的 Unicode 覆盖；空 = 不用'),
+	treeRootImage: Schema.string().default('').description('树根的图片覆盖；空 = 不用'),
 	// 颜色 + 线型一维：只表达已阅 / 未阅 / 当前 / 空节点。
 	// ⚠️ default 只是"存进配置文件时的样子"；真正画树用的是浏览器半的 themeFrom：
 	// 没被用户亲手改过的，按默认值现算。

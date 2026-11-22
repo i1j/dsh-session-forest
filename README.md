@@ -134,12 +134,17 @@ return only goes to the latest turn of the current branch. A cut top keeps the
 fisheye fade, without a text hint. `railBand` is an upper bound and shrinks to the
 tree's actual width.
 
-Branches without key nodes draw no nodes: the fork point keeps a `-N` mark on
-the connecting line (`-3` for three branches, uppercase `-N` beyond nine), and
-clicking it expands the branch's first node. A folded run of turns shows its
-count (`7`) or lowercase `n` beyond nine. Both marks follow the **icon size**
-setting (clamped to 8–20px) and take the color of the line they sit on. The
-the mainline from the root to the latest question of the current session is the locator. When an explicit click moves focus to a middle node, the runs before and after it collapse to counts; only the branch root, focus and branch tail stay open. A branch tail gets no trailing gap. Footprints only draw markers; they never reopen a folded branch by themselves.
+The whole tree now uses one display window: the five nodes before the latest
+question, plus three nodes either side of an explicit click. Everything else
+shows only key nodes; hidden runs collapse to a count (`7`, or lowercase `n`
+beyond nine). Hovering a count opens the fold list immediately; touch devices
+tap it. Branches without key nodes draw no nodes: the fork point keeps a `-N`
+mark (`-3`; uppercase `-N` beyond nine). Open branches get a small “−” fold-back
+control at the corner (tooltip: fold branch), which overrides unread/favorite
+signals. `maxBranchColumns` is enforced against real columns; over-budget
+automatic branches fall back to `-N`, while manual branches and the current
+chain may exceed. Tree roots are their own node type with separate shape/icon
+settings.
 
 When a shape row uses a one-character icon, an **icon size** dropdown appears
 right below it; 0 follows the global value. Normal / L2 / L1 / compact / empty /

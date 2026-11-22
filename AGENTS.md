@@ -83,7 +83,7 @@ node tests/test.mjs              # 真实会话日志跑整条渲染管线，--p
 node tests/test-highlight.mjs    # 高亮、hover intent、连线遮挡
 node tests/test-elide.mjs        # 旧 elide 的距离、行号压实、缩放（v1 的 rail 已改用 window.js）
 node tests/test-window.mjs       # 固定行高、屏幕容量、焦点窗口、固定窗口索引滚动（indexView）
-node tests/test-fold-tree.mjs    # 折叠树：-N 分支标识、省略段数字 / 小写 n、keyNode / 当前会话最后提问、显式 focusMode 焦点链压缩
+node tests/test-fold-tree.mjs    # 折叠树：-N、省略段、最后提问窗口、focusMode 焦点窗口、真实列预算、树根、折回分支
 node tests/test-detail.mjs       # /detail 的焦点前后几轮、L2 摘要 / 回答预览
 node tests/test-local-panel.mjs  # 局部细节视图：整树 + 摘要卡、窄屏上下、点树只改焦点
 node tests/test-layout.mjs       # 列距、贴右缘、横线去重、被浮层盖住时收起

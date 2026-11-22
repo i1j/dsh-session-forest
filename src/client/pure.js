@@ -131,7 +131,7 @@ import { SettingsCard } from './ui-settings.js'
 import { LocalPanel, SidebarLocalView } from './local-panel.js'
 import { panelState, publishPanelState, subscribePanel } from './panel-bridge.js'
 import { Rail } from './rail.js'
-import { BANDS, BRANCH_COLUMNS, BRANCH_STEPS, WHEEL_STEPS, DOT_STEPS, FIELDS, ICON_OVERRIDES, ICON_STEPS, INK_ROWS, LANE_STEPS, ROW_COUNTS, ROW_STEPS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, bandText, branchMarkText, dotPxOf, hexOf, iconSizeOf, iconSizeText, isCharValue, isHex, isImageValue, laneWidthOf, rowHeightOf, rowText, rowsText, settingsStore, shapeLayersOf, summaryFontOf, themeFrom, topicBoundaryOn, visibleRows } from './settings-model.js'
+import { BANDS, BRANCH_COLUMNS, WHEEL_STEPS, DOT_STEPS, FIELDS, ICON_OVERRIDES, ICON_STEPS, INK_ROWS, LANE_STEPS, ROW_COUNTS, ROW_STEPS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, bandText, branchMarkText, dotPxOf, hexOf, iconSizeOf, iconSizeText, isCharValue, isHex, isImageValue, laneWidthOf, rowHeightOf, rowText, rowsText, settingsStore, shapeLayersOf, summaryFontOf, themeFrom, topicBoundaryOn, visibleRows } from './settings-model.js'
 import { isDark } from './theme.js'
 import { NO_ZOOM, TAPPABLE, hasHover, overRail, tapNext } from './pointer.js'
 
@@ -189,7 +189,7 @@ export const __pure = {
 	readPhase, readAnimation, nextReadBoundary, READ_ANIM, READ_HOLD_MS, READ_FADE_MS, READ_MELT_MS,
 	// 设置（SETTINGS_NS 同时是 0.2 宿主眼里的 entry id，测试要核它）
 	SETTINGS_NS, settingsStore, scaleZ, DOT_STEPS, LANE_STEPS, ICON_STEPS, ICON_OVERRIDES, dotPxOf, laneWidthOf, iconSizeOf, iconSizeText, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, INK_ROWS, shapeLayersOf, isCharValue, isImageValue, branchMarkText, summaryFontOf, topicBoundaryOn, Z, C,
-	ROW, ROWS, DOT, LANE, ICON, BRANCH, BRANCH_STEPS, BRANCH_COLUMNS, WHEEL, WHEEL_STEPS, ROW_STEPS, ROW_COUNTS, rowText, rowsText, rowHeightOf, visibleRows,
+	ROW, ROWS, DOT, LANE, ICON, BRANCH, BRANCH_COLUMNS, WHEEL, WHEEL_STEPS, ROW_STEPS, ROW_COUNTS, rowText, rowsText, rowHeightOf, visibleRows,
 	// 给树留的带子：档位、读数、实际宽度的夹法、往宿主 DOM 上垫 padding 的那段样式
 	BAND, BANDS, bandText, bandWidth, installBand,
 	stepsAway, layersAway,
