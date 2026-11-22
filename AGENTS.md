@@ -83,7 +83,7 @@ node tests/test.mjs              # 真实会话日志跑整条渲染管线，--p
 node tests/test-highlight.mjs    # 高亮、hover intent、连线遮挡
 node tests/test-elide.mjs        # 旧 elide 的距离、行号压实、缩放（v1 的 rail 已改用 window.js）
 node tests/test-window.mjs       # 行间距 + 节点直径、屏幕容量、焦点窗口、固定窗口索引滚动（indexView）
-node tests/test-fold-tree.mjs    # 折叠树：N、省略段、最后提问窗口、focusMode 焦点窗口、真实列预算、根节点、折回分支
+node tests/test-fold-tree.mjs    # 折叠树：N、省略段、最后提问窗口、focusMode 跨会话 / 分叉窗口、真实列预算、根节点、折回分支
 node tests/test-detail.mjs       # /detail 的焦点前后几轮、L2 摘要 / 回答预览
 node tests/test-local-panel.mjs  # 局部细节视图：整树 + 摘要卡、窄屏上下、点树只改焦点
 node tests/test-layout.mjs       # 列距、贴右缘、横线去重、被浮层盖住时收起
@@ -97,6 +97,7 @@ node tests/test-icon.mjs         # 自定义节点图片：只收 PNG、内容�
 node tests/test-rewind.mjs       # 撤回：哪些轮该消失、哪些该成废弃支线
 node tests/test-merge.mjs        # 合并 / 接回去
 node tests/test-shape.mjs        # 拿真实会话跑合并 / 分离的端到端
+node tests/test-shapes-preview.mjs # 形状预览：带字 / 带图标的节点不抛错
 node tests/test-branch.mjs       # 把真实分支倒带到"刚出生"，重放接管逻辑
 node tests/test-http.mjs         # 路由外壳：信任围栏、方法分发、出错码、body 上限
 node tests/test-net.mjs          # 浏览器半：直连被拒时改走 /remote 通道
