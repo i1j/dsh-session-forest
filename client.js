@@ -8960,8 +8960,10 @@ window.__ModuleLoader__.load({
 			 * 读过没多久的仍按未读画；当前路径单独一档；空节点不是"阅没阅"。
 			 */
 			const stateOf = (node) => {
-				if (node.kind === 'empty') return 'empty'
 				if (favorites.has(node.key)) return 'favorite'
+				// 树根是独立形状，但颜色 / 线型继承普通节点；不要跟着空节点的虚线走。
+				if (node.root === true) return 'normal'
+				if (node.kind === 'empty') return 'empty'
 				const phase = phaseOf(node)
 				if (phase === 'hold' || phase === 'fade' || node.kind === 'unread') return 'unread'
 				if (node.kind === 'compact') return 'compact'
