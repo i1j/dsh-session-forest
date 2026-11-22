@@ -1680,8 +1680,7 @@ window.__ModuleLoader__.load({
 			// 当前链 = 焦点祖先 + 当前会话尾部祖先 + 焦点向下的自有延续。
 			const path = new Set()
 			addPath(anchor, path)
-			const currentPath = new Set()
-			if (tail !== undefined) { addPath(tail, path); addPath(tail, currentPath) }
+			if (tail !== undefined) addPath(tail, path)
 			for (let node = anchor; node !== undefined;) {
 				const next = node.children.find((kid) => kid.session.id === node.session.id && kid.rewound !== true)
 				if (next === undefined || path.has(next)) break
@@ -1694,9 +1693,13 @@ window.__ModuleLoader__.load({
 			const navSessions = options.navSessions instanceof Set ? options.navSessions : new Set()
 			/** 这一轮是不是导航关键节点（最后一次回答 / 点过 / 最后点开的）。 */
 			// 分支节点 / 分叉点也算关键节点，但它们不自动把侧枝展开；
-			// 只有导航、用户标记、未读 / 运行中这类"需要看内容"的关键节点才参与折叠预算。
-			const strongKey = new Set(['mainline', 'navigation', 'favorite', 'marked', 'unread', 'running'])
+			// 只有用户标记、未读 / 运行中这类"需要看内容"的关键节点才参与折叠预算；
+			// 导航足迹只负责画标记，不能把侧分支重新撑开，否则来回切换后折叠会失效。
+			const strongKey = new Set(['mainline', 'favorite', 'marked', 'unread', 'running'])
+			// 导航足迹只画标记；只有被手动展开 / 已展开的分支才把足迹节点当作保留点。
+			const signalKey = new Set([...strongKey, 'navigation', 'question'])
 			const isKey = (node) => node.keyNode === true && (node.keyReasons || []).some((reason) => strongKey.has(reason))
+			const isSignal = (node) => node.keyNode === true && (node.keyReasons || []).some((reason) => signalKey.has(reason))
 			/** 这条子树里有没有必须留着的信号。 */
 			const strong = (start) => {
 				const stack = [start]
@@ -1719,7 +1722,7 @@ window.__ModuleLoader__.load({
 				}
 			}
 			const foldFocusChain = () => {
-				if (focus === undefined || currentPath.has(anchor) || (anchor.keyReasons || []).includes('mainline')) return
+				if (focus === undefined || options.focusMode !== true || anchor === tail) return
 				const liveKids = (node) => (node.children || []).filter((kid) => !removed.has(kid) && kid.synthetic === undefined)
 				const chain = [anchor]
 				for (let at = anchor.parent; at !== undefined && at.session.id === anchor.session.id; at = at.parent) chain.unshift(at)
@@ -1731,7 +1734,8 @@ window.__ModuleLoader__.load({
 				if (chain.length <= 2) return
 				const chainSet = new Set(chain)
 				const keep = new Set([chain[0], anchor, chain[chain.length - 1]])
-				const strongReasons = new Set(['mainline', 'navigation', 'favorite', 'marked', 'unread', 'running'])
+				// 焦点链压缩时 mainline 只是路径，不再逐点保留；否则切到一条新会话后又会整条展开。
+				const strongReasons = new Set(['favorite', 'marked', 'unread', 'running'])
 				for (const node of chain) {
 					if (node.keyNode === true && (node.keyReasons || []).some((reason) => strongReasons.has(reason))) keep.add(node)
 					const live = (node.children || []).filter((kid) => !removed.has(kid))
@@ -1782,7 +1786,7 @@ window.__ModuleLoader__.load({
 			// 有关键节点的分支才进入预算，用户手动展开的也保留。
 			let used = 0
 			for (const branch of ranked) {
-				if (expanded.has(branch.root.key) || branch.nav) { keep.add(branch); continue }
+				if (expanded.has(branch.root.key)) { keep.add(branch); continue }
 				if (!branch.strong) continue
 				if (used >= limit) continue
 				keep.add(branch)
@@ -1829,7 +1833,7 @@ window.__ModuleLoader__.load({
 				while (stack.length > 0) {
 					const node = stack.pop()
 					if (node === undefined) continue
-					if (isKey(node)) signals.push(node)
+					if (isSignal(node)) signals.push(node)
 					if (Array.isArray(node.children)) stack.push(...node.children)
 				}
 				if (signals.length === 0) {
@@ -2055,8 +2059,15 @@ window.__ModuleLoader__.load({
 				let latestQuestion
 				for (const node of nodes) {
 					if (node.entry === undefined || node.entry.inherited === true || node.entry.rewound === true) continue
-					if (typeof node.entry.prompt !== 'string' || node.entry.prompt === '') continue
+					if (node.session.id !== currentId) continue
 					if (latestQuestion === undefined || (node.entry.time || 0) > (latestQuestion.entry.time || 0) || ((node.entry.time || 0) === (latestQuestion.entry.time || 0) && node.entry.turn > latestQuestion.entry.turn)) latestQuestion = node
+				}
+				// 当前会话还没有自己的轮次（刚开分支）：退回全树最新，至少保留一个定位点。
+				if (latestQuestion === undefined) {
+					for (const node of nodes) {
+						if (node.entry === undefined || node.entry.inherited === true || node.entry.rewound === true) continue
+						if (latestQuestion === undefined || (node.entry.time || 0) > (latestQuestion.entry.time || 0) || ((node.entry.time || 0) === (latestQuestion.entry.time || 0) && node.entry.turn > latestQuestion.entry.turn)) latestQuestion = node
+					}
 				}
 				const mainline = new Set()
 				for (let node = latestQuestion; node !== undefined; node = node.parent) mainline.add(node)
@@ -2087,6 +2098,7 @@ window.__ModuleLoader__.load({
 					keyNodes: foldOptions.keyNodes,
 					navSessions: foldOptions.navSessions,
 					expanded: foldOptions.expanded,
+					focusMode: foldOptions.focusMode,
 				})
 			}
 
@@ -8045,6 +8057,14 @@ window.__ModuleLoader__.load({
 			// 导航关键节点：最后一次提问、本次点过的节点、最后点开的节点。
 			const [visitedKeys, setVisitedKeys] = react.useState([])
 			const [lastVisited, setLastVisited] = react.useState(null)
+			// 每次点选（导轨或折叠列表）都记一次足迹；提问由 graph 的 question 原因记，
+			// 两者最后都汇总成 keyNode，渲染只认 keyNode。
+			const markVisited = (key) => {
+				if (typeof key !== 'string') return
+				setHotspot(key)
+				setVisitedKeys((now) => (now.includes(key) ? now : [...now, key]))
+				setLastVisited(key)
+			}
 			// 折叠摘要节点点开后列出的隐藏分支 / 省略段。更重型的局部侧栏是 P2，这里先用一个轻量浮层。
 			const [foldList, setFoldList] = react.useState(null)
 			// 局部细节视图：中键节点后打开。focus 是图节点，不是聊天轮次 —— 面板有自己的焦点。
@@ -8363,6 +8383,8 @@ window.__ModuleLoader__.load({
 					maxBranchColumns: tuned.maxBranchColumns,
 					favorites,
 					keyNodes,
+					// 只有用户点选（浏览态）才压侧分支；聊天滚动带来的 activeTurn 不改折叠。
+					focusMode: browse,
 					markedKeys: new Set(Object.keys(labels)),
 					navSessions: visitedSessions,
 					expanded: expandedBranches,
@@ -8743,9 +8765,7 @@ window.__ModuleLoader__.load({
 					setScrollRow(0)
 				}
 				const go = () => {
-					setHotspot(node.key)
-					setVisitedKeys((now) => (now.includes(node.key) ? now : [...now, node.key]))
-					setLastVisited(node.key)
+					markVisited(node.key)
 					if (canHover || tapNext(hover === null ? null : hover.node, node) === 'go') {
 						enterBrowse()
 						return jump()
@@ -8859,6 +8879,7 @@ window.__ModuleLoader__.load({
 				const targets = node.synthetic === 'branches' ? (node.hiddenBranches || []) : (node.hiddenNodes || [])
 				const openTarget = (one) => {
 					setFoldList(null)
+					markVisited(one.key)
 					if (one.entry === undefined) { api.open(one.session.id); return }
 					setBrowse(true)
 					setBrowseKey(one.key)

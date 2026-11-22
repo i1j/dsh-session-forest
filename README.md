@@ -139,7 +139,7 @@ the connecting line (`-3` for three branches, uppercase `-N` beyond nine), and
 clicking it expands the branch's first node. A folded run of turns shows its
 count (`7`) or lowercase `n` beyond nine. Both marks follow the **icon size**
 setting (clamped to 8–20px) and take the color of the line they sit on. The
-mainline from the root to the latest question always stays expanded. When focus moves to a side-branch node, the runs before and after it collapse to counts; only the branch root, focus and branch tail stay open.
+the mainline from the root to the latest question of the current session is the locator. When an explicit click moves focus to a middle node, the runs before and after it collapse to counts; only the branch root, focus and branch tail stay open. A branch tail gets no trailing gap. Footprints only draw markers; they never reopen a folded branch by themselves.
 
 When a shape row uses a one-character icon, an **icon size** dropdown appears
 right below it; 0 follows the global value. Normal / L2 / L1 / compact / empty /

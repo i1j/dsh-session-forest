@@ -47,12 +47,12 @@ console.log('用例 2：maxBranchColumns 是硬上限；0 = 不限制')
 		{ id: 'B', createdAt: 3, parentId: 'S0', forkTurn: 3, turns: turns('B', 2, 4) },
 		{ id: 'C', createdAt: 4, parentId: 'S0', forkTurn: 4, turns: turns('C', 2, 5) },
 	])
-	const one = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ maxBranchColumns: 1, keyNodes: new Set(['A:3', 'B:4', 'C:5']) }))
+	const one = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ maxBranchColumns: 1, favorites: new Set(['A:3', 'B:4', 'C:5']) }))
 	const markers = one.nodes.reduce((sum, node) => sum + (node.branchRoots ? node.branchRoots.length : 0), 0)
 	check(markers === 2, `上限 1 时另外两条分支该各留一个 -N，实际 ${markers}`)
 	check(one.nodes.filter((node) => node.entry !== undefined && node.session.id !== 'S0').length === 1, '只该展开一条关键分支的首节点 + 数字')
 
-	const all = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ maxBranchColumns: 0, keyNodes: new Set(['A:3', 'B:4', 'C:5']) }))
+	const all = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ maxBranchColumns: 0, favorites: new Set(['A:3', 'B:4', 'C:5']) }))
 	check(['A:3', 'B:4', 'C:5'].every((key) => keys(all).includes(key)), '0 表示不限制，三条分支都该展开')
 	check(all.nodes.every((node) => !node.branchRoots), '不限制时不该有 -N')
 }
@@ -64,7 +64,7 @@ console.log('用例 3：关键节点（运行中 / 未读 / 收藏 / 导航）�
 	check(keys(one).includes('RUN:3'), '运行中的分支即使很远也要展开第一个节点')
 
 	const keyed = tree([{ id: 'B', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('B', 5, 3) }])
-	const two = pure.buildGraph(keyed, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ branchWindow: 1, keyNodes: new Set(['B:5']) }))
+	const two = pure.buildGraph(keyed, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ branchWindow: 1, favorites: new Set(['B:5']) }))
 	check(keys(two).includes('B:3') && keys(two).includes('B:5'), '关键节点所在分支要展开到关键节点')
 	const gapBefore = two.nodes.find((node) => node.synthetic === 'gap' && node.parent.key === 'B:3')
 	check(gapBefore !== undefined && gapBefore.count === 1 && gapBefore.children[0].key === 'B:5', '关键节点前的普通轮次折成数字')
@@ -72,16 +72,17 @@ console.log('用例 3：关键节点（运行中 / 未读 / 收藏 / 导航）�
 	check(gapAfter !== undefined && gapAfter.count === 2, '关键节点后的普通轮次折成数字')
 }
 
-console.log('用例 3b：足迹所在分支不被列预算折掉')
+console.log('用例 3b：导航足迹只画标记，不自动撑开侧分支')
 {
 	const sessions = tree([
 		{ id: 'A', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('A', 1, 3) },
 		{ id: 'B', createdAt: 3, parentId: 'S0', forkTurn: 3, turns: turns('B', 1, 4) },
 	])
 	const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ maxBranchColumns: 1, navSessions: new Set(['A']) }))
-	check(keys(graph).includes('A:3'), '足迹所在分支必须保留，即使超出列预算')
+	check(!keys(graph).includes('A:3'), '点过一次的分支不该因此永久展开')
+	const fork = graph.nodes.find((node) => node.key === 'S0:2')
+	check(fork !== undefined && fork.branchRoots !== undefined && fork.branchRoots[0].key === 'A:3', '足迹分支仍以 -N 保留入口')
 	check(!keys(graph).includes('B:4'), '没有足迹的分支仍按预算折掉')
-	check(graph.nodes.find((node) => node.key === 'S0:3').branchRoots !== undefined, '被折的 B 只留分支标识')
 }
 
 console.log('用例 4：没有关键节点时只留第一个节点，后续全折成数字')
@@ -143,7 +144,7 @@ console.log('用例 8：点击 -N 后，手动展开的分支不再被折掉')
 console.log('用例 9：切到侧分支节点时，中间轮次折成数字省略段')
 {
 const sessions = tree([{ id: 'LONG', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('LONG', 10, 3) }])
-const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'LONG:8', opts({ keyNodes: new Set(['LONG:8']) }))
+const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'LONG:8', opts({ keyNodes: new Set(['LONG:8']), focusMode: true }))
 const all = keys(graph)
 check(all.includes('LONG:3') && all.includes('LONG:8') && all.includes('LONG:12'), '分支首节点、焦点、分支尾节点要保留')
 check(!all.includes('LONG:4') && !all.includes('LONG:7'), '焦点之前的中间轮次不该全部展开')
@@ -154,6 +155,16 @@ check(before !== undefined && before.count === 4 && before.children[0].key === '
 check(after !== undefined && after.count === 3 && after.children[0].key === 'LONG:12', '焦点后折成数字，接到分支尾')
 }
 
+console.log('用例 9b：点击跳转把当前会话切到侧分支后，仍压缩中间轮次')
+{
+	const sessions = tree([{ id: 'LONG', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('LONG', 10, 3) }])
+	const graph = pure.buildGraph(sessions, 'LONG', new Set(), {}, 'S0', 'LONG:8', opts({ keyNodes: new Set(['LONG:8']), focusMode: true }))
+	const all = keys(graph)
+	check(all.includes('LONG:3') && all.includes('LONG:8') && all.includes('LONG:12'), '切过去之后仍保留分支首节点、焦点和分支尾节点')
+	check(!all.includes('LONG:4') && !all.includes('LONG:9'), '切过去之后中间轮次仍折成数字')
+	check(graph.nodes.filter((node) => node.synthetic === 'gap').length === 2, '焦点前后各有一个省略段，才能继续导航')
+}
+
 console.log('用例 10：当前链上的焦点不做中间压缩')
 {
 const sessions = tree([{ id: 'LONG', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('LONG', 2, 3) }])
@@ -161,6 +172,16 @@ const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:4', opts(
 const all = keys(graph)
 check(all.includes('S0:1') && all.includes('S0:4') && all.includes('S0:6'), '当前链保持完整展开')
 check(graph.nodes.every((node) => node.synthetic !== 'gap'), '当前链不凭空出现省略段')
+}
+
+console.log('用例 11：新提问即使是空 prompt，也应成为最后提问节点')
+{
+	const sessions = tree([])
+	sessions[0].turns.push({ turn: 7, seq: 700, time: 7, prompt: '' })
+	const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:7', opts({ keyNodes: new Set(['S0:7']) }))
+	const byKey = new Map(graph.nodes.map((node) => [node.key, node]))
+	check(byKey.get('S0:7').keyReasons.includes('question'), '新生成的节点要立刻成为最后提问')
+	check(!byKey.get('S0:6').keyReasons.includes('question'), '旧节点的最后提问标记必须移走')
 }
 
 console.log('用例 3c：关键节点统一记在节点的 keyNode 字段上')
@@ -174,11 +195,12 @@ console.log('用例 3c：关键节点统一记在节点的 keyNode 字段上')
 		{ id: 'B', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: bTurns },
 		{ id: 'C', createdAt: 3, parentId: 'S0', forkTurn: 4, turns: cTurns },
 	])
-	const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ branchWindow: 1, keyNodes: new Set(['B:5']), expanded: new Set(['C:4']) }))
+	const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ branchWindow: 1, keyNodes: new Set(['B:5']), expanded: new Set(['B:3', 'C:4']) }))
 	const byKey = new Map(graph.nodes.map((node) => [node.key, node]))
-	check(byKey.get('B:5').keyNode === true && byKey.get('B:5').keyReasons.includes('navigation') && byKey.get('B:5').keyReasons.includes('question'), '点过的节点 / 最后提问要把 keyNode 置 true')
+	check(byKey.get('B:5').keyNode === true && byKey.get('B:5').keyReasons.includes('navigation') && !byKey.get('B:5').keyReasons.includes('question'), '点过的节点要把 navigation 足迹置 true；最后提问仍在当前会话')
 	check(byKey.get('S0:2').keyNode === true && byKey.get('S0:2').keyReasons.includes('fork'), '分叉点要算关键节点')
-	check(byKey.get('B:3').keyNode === true && byKey.get('B:3').keyReasons.includes('mainline') && !byKey.get('B:3').keyReasons.includes('branch'), '通往最后回答的主干要算关键节点，分支首节点不算')
+	check(byKey.get('B:3').keyNode === false, '分支首节点不自动成为关键节点')
+	check(byKey.get('S0:6').keyNode === true && byKey.get('S0:6').keyReasons.includes('question'), '当前会话最后一轮是最后提问')
 	check(byKey.get('C:4').keyNode === false, '侧分支首节点和压缩节点不该自动成为关键节点')
 }
 

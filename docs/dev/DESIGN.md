@@ -65,12 +65,12 @@
 | **焦点（focusPoint）** | 树 / 侧栏显式选中的导航节点；点节点设置，"回到最新"清空；用于发送、折叠、局部视图 | 无，UI 派生 |
 | **活动轮（activeTurn）** | 聊天滚动到的那一轮；只影响高亮和纵向窗口，不改变焦点 | DOM `[data-chat-turn]` |
 | **当前链** | 从树根到焦点所在会话的那条路径；折叠时无条件展开 | 无，血缘派生 |
-| **分支关联度** | 一条支线相对当前焦点的相关程度；有导航足迹、主干、未读 / 运行、收藏 / 标注等强信号才展开，否则只留 `-N` | 无，UI 派生 |
+| **分支关联度** | 一条支线相对当前焦点的相关程度；有未读 / 运行、收藏 / 标注等强信号才展开，否则只留 `-N`；导航足迹只画标记，不单独撑开分支 | 无，UI 派生 |
 | **折叠树** | 只展开当前链和重要分支，其余用数字 / `-N` 标识收起的树视图；收的是显示，不是日志或 shape | 无，UI 派生 |
 | **关键节点（keyNode）** | 图节点上的布尔字段，标记「必须保留 / 优先显示」的节点；原因记在 `keyReasons` | 无，UI 派生 |
 | **省略段节点** | 一段不重要轮次折成一个数字节点，数字表示被省略的轮数；超过 9 轮写小写 `n` | 无，UI 派生 |
 | **分支 `-N` 标识** | 一个分叉点下未展开的 N 条分支只在连接线上留一个 `-N`（实际如 `-3`、`-N`）标识 | 无，UI 派生 |
-| **重要分支** | 当前链、导航足迹、未读 / 运行 / 收藏 / 标注等强信号分支；其余只留 `-N` | 无，UI 派生 |
+| **重要分支** | 当前焦点链、未读 / 运行 / 收藏 / 标注等强信号分支；其余只留 `-N` | 无，UI 派生 |
 | **局部细节视图** | 中键或全屏侧栏里"整棵树 + 焦点附近摘要卡"的视图 | 无，UI 派生 |
 
 ---
@@ -776,7 +776,7 @@ start     = clamp(focusDepth - floor(requested / 2), 0, totalRows - requested)
 1. **焦点距离**：`|focusTurn − forkTurn|`。`focusTurn = focusPoint ?? activeTurn`；
    正负一样处理——焦点在第 10 轮、分支在第 20 轮分叉，距离也是 10。树是路径导航，
    用户需要知道"我可以往哪里去"，不因分支在焦点之前还是之后而区别对待。
-2. **强信号**：正在运行、有未读、被收藏、被改过名或有标注的分支，以及本次导航点过 / 关键节点所在分支；
+2. **强信号**：正在运行、有未读、被收藏、被改过名或有标注的分支；
 3. **无关键节点**：一律不画节点，只在分叉点下方的连接线上留 `-N`；不再按分叉距离自动展开；
 4. **预算**：`maxBranchColumns` 只约束自动展开的关键分支；用户手动点 `-N` 展开的分支不受预算折回。
 
@@ -796,7 +796,7 @@ start     = clamp(focusDepth - floor(requested / 2), 0, totalRows - requested)
 `-N` 只是挂在真实分叉节点上的**标识**，不是节点：不占一行、不参与 fork / 收藏 / 改名 /
 删除，也不写 `shape.json`。点击它把被折的分支加进展开集合，下一帧重新建图。
 
-**切到侧分支节点时**：焦点链本身也收敛，不只折侧枝（`graph.js` 的 `foldFocusChain`）。只保留分支首节点、焦点节点、分支尾节点，以及关键节点 / 有侧枝的结构点；中间连续轮次折成数字省略段。当前链（当前会话尾部的祖先链）和主干不参与这段压缩，避免导航时定位骨架被拆碎。
+**切到侧分支节点时**：焦点链本身也收敛，不只折侧枝（`graph.js` 的 `foldFocusChain`，只在显式点选 `focusMode` 时启用）。只保留分支首节点、焦点节点、分支尾节点，以及未读 / 运行 / 收藏 / 标注和有侧枝的结构点；中间连续轮次折成数字省略段。`mainline` 在这里只是路径，不再逐点保留——否则点进侧分支后宿主把当前会话切过去，整条焦点链又会展开。焦点正好是分支尾节点时不再向后造省略段。
 
 **撤回的废弃支线**：默认按低优先级处理，只留 `-N`；如果它本身是焦点、被收藏、
 有未读，或者用户手动展开，则按普通分支呈现，并保留"撤回"标记。理由：撤回的轮次已经
@@ -856,8 +856,8 @@ start     = clamp(focusDepth - floor(requested / 2), 0, totalRows - requested)
 
 关键节点统一写在图节点的 `keyNode` / `keyReasons` 上，折叠只认这个字段：
 
-- `mainline`：从树根到树里最后一次**提问**的整条链；这条链始终展开，作为当前位置的定位标识；
-- `question`：最后一次提问的节点本身（用来画淡绿方块；发送后立刻移到这里，不等回答）；
+- `mainline`：从树根到当前会话最后一次**提问**的整条链；没有显式点选时作为定位骨架展开，显式点选中间节点时让位给焦点链压缩；
+- `question`：当前会话最后一次提问的节点本身（用来画淡绿方块；新节点即使 `prompt` 还没写入，也立刻成为最后提问，不等回答）；
 - `navigation`：本次导航点过 / 最后点开；
 - `favorite` / `marked`：用户标星或改过名；
 - `unread` / `running`：未读 / 正在跑；
@@ -865,14 +865,15 @@ start     = clamp(focusDepth - floor(requested / 2), 0, totalRows - requested)
 
 分支首轮节点、压缩节点不自动算关键节点；话题边界暂时也不参与关键节点判断。发送后只新增这个提问节点；回答到达后再按新数据重算整棵树。
 
-实现顺序：`buildGraph` 先连节点、算 depth，再给每个真实节点写 `keyNode` / `keyReasons`，最后才调用 `foldBranches`；`foldBranches` 的 `isKey` 只认这个字段，不再在折叠里重复判断 unread / favorite / running。`keyReasons` 里只有 `mainline` / `navigation` / `favorite` / `marked` / `unread` / `running` 进入自动展开；`fork` 只记结构，不自动展开侧枝；`question` 只负责淡绿方块。
-足迹按分支会话记账：本次导航点过多个分支时，这些分支不受 `maxBranchColumns` 预算裁剪，确保多条分支的足迹都能看到；切换分支不会清空足迹，只有树里出现新轮次（seq 增长）才清零。
+实现顺序：`buildGraph` 先连节点、算 depth，再给每个真实节点写 `keyNode` / `keyReasons`，最后才调用 `foldBranches`；`foldBranches` 的 `isKey` 只认这个字段，不再在折叠里重复判断 unread / favorite / running。`keyReasons` 里只有 `mainline` / `favorite` / `marked` / `unread` / `running` 进入自动展开；`navigation` 只画足迹，`fork` 只记结构，`question` 只负责淡绿方块。手动展开的分支才用 `isSignal` 保留 navigation / question 节点。
+足迹按分支会话记账：本次导航点过多个分支时，这些分支不因足迹自动展开；手动展开后才用 navigation 作为保留点。切换分支不会清空足迹，只有树里出现新轮次（seq 增长）才清零。
 
 点击规则（已定）：
 
 - 单击省略段数字：打开局部列表；列表与普通节点 tip 同要素（`#编号`、`T话题`、撤回 / L2 / L1 / 压缩），
   提示单行截断；
 - 单击 `-N`：把被折的分支加进展开集合，下一帧显示其第一个节点；
+- 导轨上点真实节点、或在折叠列表里点真实节点：都经 `markVisited` 记入足迹；新提问由 `question` 原因记入，渲染只认 `keyNode`；
 - 列表顶部只保留“返回 / 关闭”，点击空白处也收起；列表超过可用高度时自己出滚动条；
 - 原因：就地展开很容易误触，展开后焦点节点被挤出视野，而"折叠回去"没有自然手势；
   侧栏列表天然可滚动、可关闭，不会改变导轨当前窗口；
@@ -2486,7 +2487,7 @@ node tests/test.mjs              # 真实会话日志跑整条渲染管线，--p
 node tests/test-highlight.mjs    # 高亮、hover intent、连线遮挡
 node tests/test-elide.mjs        # 旧 elide 的距离、行号压实、缩放（v1 的 rail 已改用 window.js）
 node tests/test-window.mjs       # 固定行高、屏幕容量、焦点窗口、固定窗口索引滚动（indexView）
-node tests/test-fold-tree.mjs    # 折叠树：-N 分支标识、省略段数字 / 小写 n、keyNode / 主干、强信号
+node tests/test-fold-tree.mjs    # 折叠树：-N 分支标识、省略段数字 / 小写 n、keyNode / 主干、焦点链压缩、显式 focusMode
 node tests/test-detail.mjs       # /detail 的焦点前后几轮、L2 摘要 / 回答预览
 node tests/test-local-panel.mjs  # 局部细节视图：整树 + 摘要卡、窄屏上下、点树只改焦点
 node tests/test-layout.mjs       # 列距、贴右缘、横线去重、被浮层盖住时收起

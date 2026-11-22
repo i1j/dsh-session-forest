@@ -70,6 +70,14 @@ export function Rail(props) {
 	// 导航关键节点：最后一次提问、本次点过的节点、最后点开的节点。
 	const [visitedKeys, setVisitedKeys] = react.useState([])
 	const [lastVisited, setLastVisited] = react.useState(null)
+	// 每次点选（导轨或折叠列表）都记一次足迹；提问由 graph 的 question 原因记，
+	// 两者最后都汇总成 keyNode，渲染只认 keyNode。
+	const markVisited = (key) => {
+		if (typeof key !== 'string') return
+		setHotspot(key)
+		setVisitedKeys((now) => (now.includes(key) ? now : [...now, key]))
+		setLastVisited(key)
+	}
 	// 折叠摘要节点点开后列出的隐藏分支 / 省略段。更重型的局部侧栏是 P2，这里先用一个轻量浮层。
 	const [foldList, setFoldList] = react.useState(null)
 	// 局部细节视图：中键节点后打开。focus 是图节点，不是聊天轮次 —— 面板有自己的焦点。
@@ -388,6 +396,8 @@ export function Rail(props) {
 			maxBranchColumns: tuned.maxBranchColumns,
 			favorites,
 			keyNodes,
+			// 只有用户点选（浏览态）才压侧分支；聊天滚动带来的 activeTurn 不改折叠。
+			focusMode: browse,
 			markedKeys: new Set(Object.keys(labels)),
 			navSessions: visitedSessions,
 			expanded: expandedBranches,
@@ -768,9 +778,7 @@ export function Rail(props) {
 			setScrollRow(0)
 		}
 		const go = () => {
-			setHotspot(node.key)
-			setVisitedKeys((now) => (now.includes(node.key) ? now : [...now, node.key]))
-			setLastVisited(node.key)
+			markVisited(node.key)
 			if (canHover || tapNext(hover === null ? null : hover.node, node) === 'go') {
 				enterBrowse()
 				return jump()
@@ -884,6 +892,7 @@ export function Rail(props) {
 		const targets = node.synthetic === 'branches' ? (node.hiddenBranches || []) : (node.hiddenNodes || [])
 		const openTarget = (one) => {
 			setFoldList(null)
+			markVisited(one.key)
 			if (one.entry === undefined) { api.open(one.session.id); return }
 			setBrowse(true)
 			setBrowseKey(one.key)
