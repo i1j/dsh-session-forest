@@ -17,7 +17,7 @@ import { RAIL_MARK, STAR_ANIM_MS, hideNativeRail, installStarAnimation, nextRead
 import { useColorScheme } from './theme.js'
 import { foldReport, useSidebarFold } from './sidebar.js'
 import { TAPPABLE, overRail, tapNext, useHover } from './pointer.js'
-import { dotPxOf, iconSizeOf, laneWidthOf, rowHeightOf, themeFrom, visibleRows } from './settings-model.js'
+import { dotPxOf, iconSizeOf, laneWidthOf, rowHeightOf, themeFrom, topicBoundaryOn, visibleRows } from './settings-model.js'
 import { CARD_MARK, Detail } from './ui-detail.js'
 import { LocalPanel } from './local-panel.js'
 import { publishPanelState } from './panel-bridge.js'
@@ -38,6 +38,8 @@ export function Rail(props) {
 	// → 换成"点一下开卡片，再点一下才跳"。判据和切换时机见 pointer.js。
 	const canHover = useHover()
 	const tuned = settings.values || {}
+	// 话题边界是纯展示层：关掉后折痕不画，断边也恢复，树读起来是一条连续链。
+	const showTopics = topicBoundaryOn(tuned)
 	// 纵向：固定行高 + 窗口行数。兜底都在 settings-model 里，别在渲染里各写一套。
 	const rowHeight = rowHeightOf(tuned)
 	const wheelStep = Math.max(1, Math.min(20, Number.isFinite(tuned.wheelStep) ? tuned.wheelStep : 3))
@@ -59,7 +61,7 @@ export function Rail(props) {
 	const [browseSession, setBrowseSession] = react.useState(null)
 	const browsePending = react.useRef(null)
 	const [scrollRow, setScrollRow] = react.useState(0)
-	// 手动展开过的分支（点 ├N 之后）。下一次建图时不再折掉它们。
+	// 手动展开过的分支（点 -N 之后）。下一次建图时不再折掉它们。
 	const [expandedBranches, setExpandedBranches] = react.useState(new Set())
 	// 滚轮进入浏览后，窗口保持 visibleDepth 行，只在完整索引上移动起点。
 	const [wheelMode, setWheelMode] = react.useState(false)
@@ -530,7 +532,7 @@ export function Rail(props) {
 	// 话题边界：一道折痕式分隔，默认不带文字。它不是节点 —— 不参与点击、fork、收藏。
 	// 话题编号只在悬浮卡里读；导轨上保持干净。
 	for (const node of graph.nodes) {
-		if (!view.shown.has(node) || node.rewound === true) continue
+		if (!showTopics || !view.shown.has(node) || node.rewound === true) continue
 		const topic = node.entry && node.entry.topicStart
 		if (topic === undefined || topic === null) continue
 		const y = yOf(rowOfNode(node))
@@ -616,7 +618,7 @@ export function Rail(props) {
 		// 看着像线断在框里。只算竖线；横线只在父节点那一行，由上面"拐角"那条管。
 		for (const node of graph.nodes) {
 			if (!itemOf.has(node) || node.parent === undefined || !itemOf.has(node.parent)) continue
-			if (breaksTopic(node)) continue // 这条边不画，也不用给竖线占位
+			if (showTopics && breaksTopic(node)) continue // 这条边不画，也不用给竖线占位
 			const from = rowOfNode(node.parent)
 			const to = rowOfNode(node)
 			for (let row = from + 1; row < to; row += 1) {
@@ -670,7 +672,7 @@ export function Rail(props) {
 		// 再拖一截"通向空处"的线出来反而是个新的硬边界。
 		if (!view.shown.has(node) || !view.shown.has(node.parent)) return
 		// 话题切开的两个节点之间不画连线。横向折痕仍标出切口，但树不再把两段接回去。
-		if (breaksTopic(node)) return
+		if (showTopics && breaksTopic(node)) return
 		// 省略段不画实线：两截线之间用三个竖点表示"这里跳过了 N 轮"。
 		if (node.synthetic === 'gap') {
 			const x = xOf(node.column)
@@ -802,19 +804,19 @@ export function Rail(props) {
 			onMouseDown: (event) => { if (event.button === 1) event.preventDefault() },
 			onAuxClick: (event) => { if (event.button === 1) { event.preventDefault(); event.stopPropagation(); openLocal(node) } },
 		}))
-		// 分支标识放在父子节点之间的连接线上：用 `├` 代替竖线，右侧接分叉数。
+		// 分支标识放在父子节点之间的连接线上：用与线段同色的 `-`，右侧接分叉数。
 		const hiddenBranches = node.branchRoots || []
 		if (hiddenBranches.length > 0) {
 			parts.push(h('span', {
 				key: `br${node.key}`,
-				style: { position: 'absolute', left: `${x - 4}px`, top: `${y + rowH / 2 - 7}px`, color: C.muted, font: '12px/14px -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
+				style: { position: 'absolute', left: `${x - 4}px`, top: `${y + rowH / 2 - 7}px`, color: C.line, font: '12px/14px -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
 				TAPPABLE,
 				title: `还有 ${hiddenBranches.length} 条分支，点开`,
 				onClick: (event) => {
 					event.stopPropagation()
 					setExpandedBranches((now) => { const expand = new Set(now); for (const one of hiddenBranches) expand.add(one.key); return expand })
 				},
-			}, '├' + hiddenBranches.length))
+			}, '-' + hiddenBranches.length))
 		}
 		// 导航关键节点：淡绿实心方 = 最后一次提问；细蓝框 = 本次足迹；粗蓝框 = 最后点开。
 		// 三类都用绕节点一圈的方块表达，不再在节点旁边加 A / 圆圈。

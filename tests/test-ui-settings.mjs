@@ -79,7 +79,7 @@ console.log('用例 2：可写时每一项都在；默认读数是 18 行 / 24px
 	const store = fakeStore()
 	const card = open(store)
 	check(card.find((el) => el.props.role === 'status') === undefined, '可写时不该有"不可写"那行')
-	for (const label of ['行高', '显示行数', '节点直径', '列距', '图标字号', '侧栏按对话折叠', '压缩与摘要形状', '特殊形状', '颜色与线型', ...SHAPE_ROWS.map((row) => row.label), ...SPECIAL_SHAPE_ROWS.map((row) => row.label), ...INK_ROWS.map((row) => row.label)]) {
+	for (const label of ['行高', '显示行数', '节点直径', '列距', '图标字号', '侧栏按对话折叠', '显示话题边界', '压缩与摘要形状', '特殊形状', '颜色与线型', ...SHAPE_ROWS.map((row) => row.label), ...SPECIAL_SHAPE_ROWS.map((row) => row.label), ...INK_ROWS.map((row) => row.label)]) {
 		check(card.byText(label) !== undefined, `设置卡上该有「${label}」这一项`)
 	}
 	// 九个数值框：行高、显示行数、分支窗口、最多分支、滚轮步长、节点直径、列距、图标字号、占位

@@ -72,6 +72,59 @@ export function seedFromLocal(doc) {
 /** 收藏清单存哪。和改名分开存：改名是一张字典，收藏是一个集合，混在一起迟早要判类型。 */
 export const FAVORITES_KEY = 'dsh-session-forest.favorites'
 
+/** Unicode 图标的最近记录。全局一份，不按节点状态分开。 */
+export const RECENT_CHARS_KEY = 'dsh-session-forest.chars'
+
+/** 最近记录最多留几个。用户定的下限是 15；再多设置卡会摊成好几行。 */
+export const RECENT_CHARS_MAX = 15
+
+/**
+ * 算一条新的最近字符记录：新的在前、去重、最多 `max` 个。
+ *
+ * 纯函数，不碰 localStorage —— 淘汰规则可以在 node 里直接测。
+ * @param current - 现在的记录
+ * @param char - 刚输入的字符
+ * @param max - 最多留几个
+ * @returns 新数组
+ */
+export function nextRecentChars(current, char, max = RECENT_CHARS_MAX) {
+	const limit = Number.isFinite(max) && max > 0 ? Math.trunc(max) : RECENT_CHARS_MAX
+	const text = typeof char === 'string' ? char.trim() : ''
+	const list = Array.isArray(current) ? current : []
+	if (text === '') return list.filter((item) => typeof item === 'string' && item !== '').slice(0, limit)
+	const out = [text]
+	for (const item of list) {
+		if (out.length >= limit) break
+		if (typeof item === 'string' && item !== '' && item !== text && !out.includes(item)) out.push(item)
+	}
+	return out
+}
+
+/**
+ * 读最近字符记录。坏 JSON / 不是数组都退回空。
+ * @returns {string[]}
+ */
+export function readRecentChars() {
+	try {
+		const raw = JSON.parse(localStorage.getItem(RECENT_CHARS_KEY) || '[]')
+		if (!Array.isArray(raw)) return []
+		return nextRecentChars(raw, '')
+	} catch {
+		return []
+	}
+}
+
+/**
+ * 记一个字符，并把结果写回 localStorage。
+ * @param char - 刚输入的字符
+ * @returns 新的记录
+ */
+export function rememberChar(char) {
+	const next = nextRecentChars(readRecentChars(), char)
+	setItem(RECENT_CHARS_KEY, next)
+	return next
+}
+
 /** @returns {Record<string,string>} */
 export function readLabels() {
 	try {

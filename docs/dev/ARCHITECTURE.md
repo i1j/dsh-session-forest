@@ -65,7 +65,7 @@ npm test          # 先构建再跑十个测试脚本
 | `net.js` | 五个路由的地址 + `getJson` / `postJson` / `warn`；直连被围栏拒了改走 `/remote`（`apiPrefix()` 供 CSS url 用）|
 | `theme.js` | 现在是亮色还是暗色（读宿主 `body[data-ds-dark-theme]`） |
 | `pointer.js` | 这块屏能不能悬停（`useHover`）、手指戳一下算什么（`tapNext`）、WebKit 必补的样式表 |
-| `labels.js` | 节点上的用户标注：改名 + 收藏 + 收藏图标 / 颜色（落盘在 host 的 labels.json，localStorage 只是缓存） |
+| `labels.js` | 节点上的用户标注：改名 + 收藏 + 收藏图标 / 颜色（落盘在 host 的 labels.json，localStorage 只是缓存）；Unicode 最近 15 个也在这里，只存 localStorage |
 | `tree.js` | 选树、归组、节点 key、`shapeOps`、节点上能做什么 |
 | `fold.js` | 左侧会话列表怎么折：谁归哪棵树、座位怎么排（纯函数） |
 | `graph.js` | `buildGraph` —— 唯一一处定义"图长什么样" |
@@ -188,7 +188,7 @@ node tests/test-card.mjs        # 单跑一个文件（之前记得 npm run buil
 | 规矩 lint | `tools/lint.mjs` | §4 那几条能机械查的：纯函数文件碰 react、手拼节点 key、绕开 atomicWrite / route()、client.js 没重 build、漏 import、新 part 没进本文件 §2 的清单 |
 | 两半契约 | `tests/test-contract.mjs` | 设置字段 / 默认值 / 上下限两边一致、路由两边一致、SETTINGS_NS = entry id = 包名、`__pure` 没有 undefined |
 | 纯函数 | 其余 `tests/test-*.mjs` | 建图、省略、几何、折叠、撤回、合并、HTTP 外壳、生命周期…… |
-| 组件交互 | `tests/test-card.mjs`、`tests/test-ui-settings.mjs` | 组件用 `tests/kit/react-lite.mjs`（极简 react）+ `tests/kit/dom-lite.mjs`（假 DOM）真的挂起来，派事件看回调 |
+| 组件交互 | `tests/test-card.mjs`、`tests/test-ui-settings.mjs`、`tests/test-marks.mjs` | 组件用 `tests/kit/react-lite.mjs`（极简 react）+ `tests/kit/dom-lite.mjs`（假 DOM）真的挂起来，派事件看回调；三层图例与话题开关在 `test-marks.mjs` |
 
 共用的东西都在 `tests/test-kit.mjs`：
 

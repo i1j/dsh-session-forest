@@ -125,13 +125,13 @@ import {
 } from './shapes.js'
 import { CARD_GAP, MIN_RUN, bandWidth, boxShift, cardAnchor, edgeOrder, fitBand, hoverNext, nodeAt, railLayout, railRight, railRoom, reachFor, rowSlots, segments, shrinkToLane, trimRuns } from './geometry.js'
 import { PIN_SETTLE_MS, PIN_SLACK, RAIL_MARK, READ_ANIM, READ_FADE_MS, READ_HOLD_MS, READ_MELT_MS, STAR_ANIM, installBand, STAR_ANIM_MS, contentRightOf, isCovered, isRewindPending, listStamp, otherViewShown, nextReadBoundary, nudgePin, pickActiveTurn, pinActiveTurn, pinnedTurn, readAnimation, readPhase, rewindRetryDelay, runningCount, settleDelay, settlePin, starAnimation, tagOutlines, unpinActiveTurn, watchViewport } from './hooks.js'
-import { isColor, nextFavColors, nextFavIcons, nextFavorites, readFavColors, readFavIcons, readFavorites, readLabels, writeFavColor, writeFavIcon, writeFavorite, writeLabel } from './labels.js'
+import { isColor, nextFavColors, nextFavIcons, nextFavorites, nextRecentChars, readFavColors, readFavIcons, readFavorites, readLabels, readRecentChars, rememberChar, RECENT_CHARS_KEY, RECENT_CHARS_MAX, writeFavColor, writeFavIcon, writeFavorite, writeLabel } from './labels.js'
 import { CARD_MARK, Detail, FAV_COLORS, FAV_DROP, FAV_SHAPES, FavIconRow, GAP, HexField, LEAVE_MS, MergeList, NameField, PICK, clampGlyph, favSwatch, isComposingKey, isDirty, keepsCard, shouldRefocus } from './ui-detail.js'
 import { SettingsCard } from './ui-settings.js'
 import { LocalPanel, SidebarLocalView } from './local-panel.js'
 import { panelState, publishPanelState, subscribePanel } from './panel-bridge.js'
 import { Rail } from './rail.js'
-import { BANDS, BRANCH_COLUMNS, BRANCH_STEPS, WHEEL_STEPS, DOT_STEPS, FIELDS, ICON_OVERRIDES, ICON_STEPS, INK_ROWS, LANE_STEPS, ROW_COUNTS, ROW_STEPS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, bandText, dotPxOf, hexOf, iconSizeOf, iconSizeText, isHex, laneWidthOf, rowHeightOf, rowText, rowsText, settingsStore, themeFrom, visibleRows } from './settings-model.js'
+import { BANDS, BRANCH_COLUMNS, BRANCH_STEPS, WHEEL_STEPS, DOT_STEPS, FIELDS, ICON_OVERRIDES, ICON_STEPS, INK_ROWS, LANE_STEPS, ROW_COUNTS, ROW_STEPS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, bandText, dotPxOf, hexOf, iconSizeOf, iconSizeText, isCharValue, isHex, isImageValue, laneWidthOf, rowHeightOf, rowText, rowsText, settingsStore, shapeLayersOf, themeFrom, topicBoundaryOn, visibleRows } from './settings-model.js'
 import { isDark } from './theme.js'
 import { NO_ZOOM, TAPPABLE, hasHover, overRail, tapNext } from './pointer.js'
 
@@ -167,6 +167,8 @@ export const __pure = {
 	readLabels, writeLabel, readFavorites, writeFavorite, nextFavorites,
 	readFavIcons, writeFavIcon, nextFavIcons,
 	readFavColors, writeFavColor, nextFavColors, isColor,
+	// Unicode 覆盖的最近记录：新的在前、去重、最多 15 个
+	nextRecentChars, readRecentChars, rememberChar, RECENT_CHARS_KEY, RECENT_CHARS_MAX,
 	// 详情卡里能离线测的那两件事：改没改过、这一下是不是输入法在拼字
 	isDirty, isComposingKey, keepsCard, clampGlyph,
 	// 焦点被宿主抢走时抢不抢回来
@@ -186,7 +188,7 @@ export const __pure = {
 	// 未读节点读过之后的三段式节奏
 	readPhase, readAnimation, nextReadBoundary, READ_ANIM, READ_HOLD_MS, READ_FADE_MS, READ_MELT_MS,
 	// 设置（SETTINGS_NS 同时是 0.2 宿主眼里的 entry id，测试要核它）
-	SETTINGS_NS, settingsStore, scaleZ, DOT_STEPS, LANE_STEPS, ICON_STEPS, ICON_OVERRIDES, dotPxOf, laneWidthOf, iconSizeOf, iconSizeText, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, INK_ROWS, Z, C,
+	SETTINGS_NS, settingsStore, scaleZ, DOT_STEPS, LANE_STEPS, ICON_STEPS, ICON_OVERRIDES, dotPxOf, laneWidthOf, iconSizeOf, iconSizeText, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, INK_ROWS, shapeLayersOf, isCharValue, isImageValue, topicBoundaryOn, Z, C,
 	ROW, ROWS, DOT, LANE, ICON, BRANCH, BRANCH_STEPS, BRANCH_COLUMNS, WHEEL, WHEEL_STEPS, ROW_STEPS, ROW_COUNTS, rowText, rowsText, rowHeightOf, visibleRows,
 	// 给树留的带子：档位、读数、实际宽度的夹法、往宿主 DOM 上垫 padding 的那段样式
 	BAND, BANDS, bandText, bandWidth, installBand,

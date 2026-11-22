@@ -4,13 +4,14 @@
  * 容器归我们自己画：宿主只铺一个 `<ul>` 再按 namespace 派发，所以根元素**必须是 `<li>`**。
  */
 import { h, react } from './runtime.js'
-import { CUSTOM, GLYPH_STORE_MAX, ICON_EDGE, LINES, PICK_SHAPES, PICTURE, favShape, preview, shapeSpec } from './shapes.js'
+import { GLYPH_STORE_MAX, ICON_EDGE, LINES, PICK_SHAPES, PICTURE, favShape, preview, shapeSpec } from './shapes.js'
 import { upload } from './icon-upload.js'
+import { readRecentChars, rememberChar } from './labels.js'
 import { HexField } from './ui-detail.js'
 import { useObservable } from './hooks.js'
 import { useColorScheme } from './theme.js'
 import { useHover } from './pointer.js'
-import { FIELDS, ICON_OVERRIDES, ICON_STEPS, INK_ROWS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, iconSizeOf, themeFrom } from './settings-model.js'
+import { FIELDS, ICON_OVERRIDES, ICON_STEPS, INK_ROWS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, iconSizeOf, shapeLayersOf, themeFrom } from './settings-model.js'
 
 /**
  * 宿主设置卡片的设计令牌，照抄 ui-settings-plugins 的 PluginCard / fields。
@@ -78,6 +79,8 @@ export const S = {
 	pair: { display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' },
 	swatch: (on) => ({ flex: '0 0 56px', height: '26px', padding: 0, border: 'none', background: 'none', cursor: on ? 'pointer' : 'default' }),
 	picks: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' },
+	// 最近字符可能 15 个：一行横着放，放不下就横向滚，不把卡片撑成好几行。
+	recent: { display: 'flex', alignItems: 'center', gap: '4px', overflowX: 'auto', minWidth: 0, flex: '1 1 120px', paddingBottom: '2px' },
 	// 形状按钮：里面画的就是那个形状本身，所以按钮上不写任何字
 	chip: (picked, on) => ({
 		appearance: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
@@ -332,13 +335,17 @@ export function SettingsCard(props) {
 	// 「填字」那个框自己拿草稿 + 认拼字，理由见下面那段 ⚠️
 	// ⚠️ 名字别和上面那个色值回显用的 `draft` 撞 —— 两件事，两份状态。
 	const [glyph, setGlyph] = react.useState(null)
+	const [recent, setRecent] = react.useState(() => readRecentChars())
 	const composing = react.useRef(false)
 	/** 拼字落地：按码点裁到上限再写进设置。空了就清掉这一项，回到默认。 */
 	const land = (field, raw) => {
 		const cut = [...String(raw)].slice(0, GLYPH_STORE_MAX).join('').trim()
-		setGlyph(cut)
-		if (cut === '') clear([field])
-		else put(field, CUSTOM + cut)
+		setGlyph({ field, value: cut })
+		if (cut === '') put(field, '')
+		else {
+			put(field, cut)
+			setRecent(rememberChar(cut))
+		}
 	}
 
 	const iconSizeFor = (state) => {
@@ -346,7 +353,7 @@ export function SettingsCard(props) {
 		for (const one of ICON_OVERRIDES) values[one.field] = valueOf(one.field)
 		return iconSizeOf(values, state)
 	}
-	const shapes = (field, now, color, dashed, extra, iconPx = iconSizeFor()) =>
+	const cssShapes = (field, now, color, dashed, extra, iconPx = iconSizeFor()) =>
 		h('div', { key: 'sp', style: S.picks }, [
 			// 额外那几格：目前只有收藏那一行的五角星。它**故意不在 SHAPES 里**
 			// （进了就会出现在四个角色的选择器里，"哪个是收藏"当场失效），
@@ -365,53 +372,81 @@ export function SettingsCard(props) {
 					onClick: () => put(field, one.value),
 				}, preview(one.value, color, 13, dashed, undefined, undefined, iconPx)),
 			),
-			// 传图：选完立刻在浏览器里缩成 ICON_EDGE 见方的 PNG 再上传，见 shrink()
-			h('label', {
-				key: 'img',
-				title: `传一张图当节点。png / jpg / webp / svg 都行，会等比缩到 ${ICON_EDGE}×${ICON_EDGE}`,
-				style: S.chip(String(now).startsWith(PICTURE), on),
-			}, [
-				String(now).startsWith(PICTURE)
-					? preview(now, color, 15, dashed, undefined, undefined, iconPx)
-					// ⚠️ 别放 emoji —— 这里一度是 🖼，在 用户 那台 Windows 上是个豆腐块。
-					//    详情卡里那颗同理，两处要一起改。
-					: h('span', { key: 'p', style: { fontSize: '13px', lineHeight: 1, color: 'var(--dsw-alias-label-secondary)' } }, '+'),
-				h('input', {
-					key: 'f', type: 'file', accept: 'image/*', disabled: !on,
-					style: { display: 'none' },
-					onChange: (event) => {
-						const file = event.target.files && event.target.files[0]
-						event.target.value = '' // 同一个文件再传一次也要触发
-						if (file === undefined || file === null) return
-						write(() => upload(file).then((value) => put(field, value)))
-					},
-				}),
-			]),
-			// Unicode 图标 / 填字：单个字符或 emoji 直接画成图标；两个字以上变成带框标签。
-			// ⚠️ 这个框和详情卡里那个「字」框是**同一套规矩**，别只改一边：
-			//    · 不挂 maxLength —— 中文是先把拼音打进框里再换成汉字的，
-			//      "zhongguo" 八个字符才换来两个字，挂上限就永远拼不出来
-			//    · 拼字期间只改草稿，一个字节都不写设置（写一次就整棵树重画，
-			//      那一圈落在拼字中途会把候选冲掉 —— 用户 在详情卡那个框里报过）
-			//    · 上限在**落地之后**按码点裁，见 clampGlyph
+		])
+
+	/** 字符覆盖：一个输入框 + 全局最近 15 个。单字符是图标，多字符是带框标签。 */
+	const charPicker = (field, now) => h('div', { key: 'ch', style: S.inline }, [
+		h('span', { key: 'l', style: S.inlineLabel }, '字符'),
+		// Unicode 图标 / 填字：单个字符或 emoji 直接画成图标；两个字以上变成带框标签。
+		// ⚠️ 这个框和详情卡里那个「字」框是**同一套规矩**，别只改一边：
+		//    · 不挂 maxLength —— 中文是先把拼音打进框里再换成汉字的，
+		//      "zhongguo" 八个字符才换来两个字，挂上限就永远拼不出来
+		//    · 拼字期间只改草稿，一个字节都不写设置（写一次就整棵树重画，
+		//      那一圈落在拼字中途会把候选冲掉 —— 用户 在详情卡那个框里报过）
+		//    · 上限在**落地之后**按码点裁，见 land
+		h('input', {
+			key: 'own', type: 'text', disabled: !on,
+			value: glyph !== null && glyph.field === field ? glyph.value : now,
+			placeholder: 'Unicode / 填字', title: '粘贴一个 Unicode 图标或 emoji；单字符直接画图标，多字符加字框。',
+			autoCapitalize: 'off', autoCorrect: 'off',
+			style: Object.assign({}, S.own(now !== '', on), canHover ? {} : { fontSize: '16px' }),
+			onCompositionStart: () => { composing.current = true },
+			onCompositionEnd: (event) => {
+				composing.current = false
+				land(field, event.target.value)
+			},
+			onBlur: () => {
+				composing.current = false
+				setGlyph((one) => (one !== null && one.field === field ? null : one))
+			},
+			onChange: (event) => {
+				if (composing.current) return setGlyph({ field, value: event.target.value })
+				land(field, event.target.value)
+			},
+		}),
+		h('div', { key: 'recent', style: S.recent }, recent.map((one) => h('button', {
+			key: `r-${one}`, type: 'button', disabled: !on, title: `用 ${one}`,
+			style: S.chip(now === one, on),
+			onClick: () => {
+				setGlyph({ field, value: one })
+				put(field, one)
+				setRecent(rememberChar(one))
+			},
+		}, one))),
+	])
+
+	/** 图片覆盖：一个上传入口。选完在浏览器里缩成 PNG 再交给 host，见 shrink()。 */
+	const imagePicker = (field, now, color, iconPx = iconSizeFor()) => h('div', { key: 'im', style: S.inline }, [
+		h('span', { key: 'l', style: S.inlineLabel }, '图片'),
+		h('label', {
+			key: 'img',
+			title: `传一张图当节点。png / jpg / webp / svg 都行，会等比缩到 ${ICON_EDGE}×${ICON_EDGE}`,
+			style: S.chip(String(now).startsWith(PICTURE), on),
+		}, [
+			String(now).startsWith(PICTURE)
+				? preview(now, color, 15, false, undefined, undefined, iconPx)
+				// ⚠️ 别放 emoji —— 这里一度是 🖼，在 用户 那台 Windows 上是个豆腐块。
+				//    详情卡里那颗同理，两处要一起改。
+				: h('span', { key: 'p', style: { fontSize: '13px', lineHeight: 1, color: 'var(--dsw-alias-label-secondary)' } }, '+'),
 			h('input', {
-				key: 'own', type: 'text', disabled: !on,
-				value: glyph === null ? (String(now).startsWith(CUSTOM) ? String(now).slice(CUSTOM.length) : '') : glyph,
-				placeholder: 'Unicode / 填字', title: '粘贴一个 Unicode 图标或 emoji；单字符直接画图标，多字符加字框。',
-				autoCapitalize: 'off', autoCorrect: 'off',
-				style: Object.assign({}, S.own(String(now).startsWith(CUSTOM), on), canHover ? {} : { fontSize: '16px' }),
-				onCompositionStart: () => { composing.current = true },
-				onCompositionEnd: (event) => {
-					composing.current = false
-					land(field, event.target.value)
-				},
-				onBlur: () => { composing.current = false; setGlyph(null) },
+				key: 'f', type: 'file', accept: 'image/*', disabled: !on,
+				style: { display: 'none' },
 				onChange: (event) => {
-					if (composing.current) return setGlyph(event.target.value)
-					land(field, event.target.value)
+					const file = event.target.files && event.target.files[0]
+					event.target.value = '' // 同一个文件再传一次也要触发
+					if (file === undefined || file === null) return
+					write(() => upload(file).then((value) => put(field, value)))
 				},
 			}),
-		])
+		]),
+		String(now).startsWith(PICTURE)
+			? h('button', {
+				key: 'rm', type: 'button', disabled: !on, title: '移除图片',
+				style: S.chip(false, on),
+				onClick: () => put(field, ''),
+			}, '×')
+			: null,
+	])
 
 	/**
 	 * 线型选择：下拉 + 一颗小圆的轮廓预览。
@@ -440,10 +475,17 @@ export function SettingsCard(props) {
 				: spot.key === 'favorite' ? valueOf('favoriteColor')
 					: valueOf('normalColor')
 		const override = ICON_OVERRIDES.find((one) => one.key === spot.key)
-		const isIcon = shapeSpec(valueOf(spot.shape)).icon === true
+		const layers = shapeLayersOf(spot, values, user, draft)
+		const isIcon = shapeSpec(layers.effective).icon === true
+		const fields = override === undefined ? [spot.shape, spot.char, spot.image] : [spot.shape, spot.char, spot.image, override.field]
 		return h('div', { key: spot.key, style: S.field }, [
-			head(spot.label, '', override === undefined ? [spot.shape] : [spot.shape, override.field]),
-			shapes(spot.shape, valueOf(spot.shape), tint, spot.key === 'empty', spot.extra, iconSizeFor(spot.key)),
+			head(spot.label, '', fields),
+			h('div', { key: 'sh', style: S.inline }, [
+				h('span', { key: 'l', style: S.inlineLabel }, '形状'),
+				cssShapes(spot.shape, layers.shape, tint, spot.key === 'empty', spot.extra, iconSizeFor(spot.key)),
+			]),
+			charPicker(spot.char, layers.char),
+			imagePicker(spot.image, layers.image, tint, iconSizeFor(spot.key)),
 			iconSizeControl(override, isIcon),
 			h('p', { key: 'p', style: S.hint }, spot.hint),
 		])
@@ -512,7 +554,7 @@ export function SettingsCard(props) {
 			? h('div', { key: 'b', style: S.body }, [
 					...FIELDS.filter((spec) => spec.kind === 'range' && spec.group !== 'iconSize').map(row),
 					...FIELDS.filter((spec) => spec.kind === 'switch').map(flag),
-					group('shape', '压缩与摘要形状', '形状只表达这一轮处于什么压缩 / 摘要状态；自定义字里单个 Unicode / emoji 直接画图标，两个字以上才加框。', SHAPE_ROWS.map(shapeRow)),
+					group('shape', '压缩与摘要形状', '每行三层：CSS 形状打底，Unicode 覆盖优先级更高，图片再盖住前两者；清空覆盖就退回下一层。', SHAPE_ROWS.map(shapeRow)),
 					group('special', '特殊形状', '空节点和收藏不是压缩状态，但同样可以挑形状。', SPECIAL_SHAPE_ROWS.map(shapeRow)),
 					group('ink', '颜色与线型', '颜色和线型画在节点形状的轮廓上；图片形状没有轮廓，线型对它不生效。', INK_ROWS.map(inkRow)),
 					failed === '' ? null : h('p', { key: 'e', style: S.note, role: 'status' }, `保存失败：${failed}`),

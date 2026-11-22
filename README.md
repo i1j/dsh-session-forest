@@ -112,7 +112,7 @@ The rail shows **shapes, colors and line styles only, no labels**. Shape and sta
 | Square with two folded corners | A CA-slim L1 operation fold |
 | Triangle | A native /compact turn |
 | Color + line style | One row each for normal / current / compact / unread / empty / favorite; solid for read, dashed for unread by default |
-| Crease | A topic-switch boundary. No edge is drawn between the two nodes across it; the crease spans only its own branch columns, not parallel branches. Not a node: no click, fork, or favorite |
+| Crease | A topic-switch boundary. No edge is drawn between the two nodes across it; the crease spans only its own branch columns, not parallel branches. Not a node: no click, fork, or favorite. **Show topic boundary** hides it globally |
 
 The hover card explains L2 / L1 / native compaction; the rail itself stays text-free.
 
@@ -137,12 +137,16 @@ geometric shapes are unaffected. When a shape row uses a one-character icon, an
 Normal / L2 / L1 / compact / empty / favorite each have their own override.
 
 **Fold sidebar by conversation** switches the session list back to the host's
-flat layout, one row per branch, when turned off.
+flat layout, one row per branch, when turned off. **Show topic boundary** is on
+by default; turning it off hides the fold mark and restores the cut edge, so the
+tree reads as one continuous chain.
 
 **Compression and summary shapes** are one row per state: normal turn / L2 turn
 summary / L1 operation summary / native compaction. Shape expresses only this
-dimension — the defaults are square / diamond / folded square / triangle, and
-any preset, character or image can be chosen instead.
+dimension — the defaults are square / diamond / folded square / triangle. Each
+row has three layers: CSS shape, Unicode override, then image override; clearing
+a layer falls back to the one below. The last 15 Unicode characters are kept
+globally for quick reuse.
 
 **Colors and line styles** keep the plugin's original rows: normal, current path,
 compact, unread, empty and favorite. Pick a color with the wheel or type a hex

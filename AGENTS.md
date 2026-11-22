@@ -91,6 +91,7 @@ node tests/test-pointer.mjs      # 触摸设备：点按代替悬停、输入法
 node tests/test-card.mjs         # 详情卡：两档、改名锁、输入法、收藏、合并清单、删除的两下确认（组件级）
 node tests/test-delete.mjs       # 删除 = 归档整条支线：删哪些、为什么删不了、先切到哪
 node tests/test-ui-settings.mjs  # 设置卡：每项都在、滑杆 / 开关 / 色值写对字段（组件级）
+node tests/test-marks.mjs        # 图例三层：CSS / Unicode / 图片优先级、旧值兼容、最近 15 个字符、话题开关
 node tests/test-contract.mjs     # 两半契约：设置字段与默认值、路由、SETTINGS_NS、__pure 无 undefined
 node tests/test-icon.mjs         # 自定义节点图片：只收 PNG、内容哈希、清理不误伤
 node tests/test-rewind.mjs       # 撤回：哪些轮该消失、哪些该成废弃支线
@@ -183,7 +184,8 @@ node tests/test-ca-fold.mjs      # CA-slim L2/L1、原生压缩、形状 / 线�
 未读 / 空 / 收藏）只决定颜色和线型（`inkFor` / `lineOf`）。设置卡按这两组分开，
 不再用"折纸模式 / 显示 L1"这种总开关。
 
-话题边界走 ca-op-slim 自己的 sidecar：`reality-topic.js` 在切换时追加
+话题边界走 ca-op-slim 自己的 sidecar：`reality-topic.js` 在切换时追加（设置里「显示话题边界」
+默认开；关掉只停导轨上的折痕和断边，不改 `topicStart` 数据）
 `$DSH_HOME/plugins/ca-op-slim/topics/<base64url>.jsonl`，chat-tree 的 `ca-topics.js`
 只读、只认 `v=1`、坏行忽略，再挂到切换后的第一轮。两边路径算法必须一致。
 `outline.js` 仍保留对旧 `plugin:ca-op-slim/topic` 记录的读取，作为前向兼容。

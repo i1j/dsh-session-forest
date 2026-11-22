@@ -6,7 +6,7 @@
  */
 import { BAND, BRANCH, DOT, ICON, LANE, ROW, ROWS, SETTINGS_NS, WHEEL } from './const.js'
 import { warn } from './net.js'
-import { THEME, favShape, isLine, paletteOf, shapeSpec } from './shapes.js'
+import { CUSTOM, GLYPH_STORE_MAX, PICTURE, THEME, favShape, isLine, paletteOf, shapeSpec } from './shapes.js'
 
 /** 占位带子的档位：0..600px，每档 20。 */
 export const BANDS = Array.from({ length: (BAND.max - BAND.min) / BAND.step + 1 }, (_, i) => BAND.min + i * BAND.step)
@@ -142,20 +142,69 @@ export const isShape = (value) => typeof value === 'string' && shapeSpec(value).
  */
 export const isFavShape = (value) => typeof value === 'string' && favShape(value).value === value
 
+/** 一个值是不是"底座"的 CSS 形状：排除旧的 `char:` / `img:` 覆盖值。 */
+const isBaseShape = (row, value) => {
+	if (typeof value !== 'string' || value.startsWith(CUSTOM) || value.startsWith(PICTURE)) return false
+	return row.key === 'favorite' ? value === 'star' || isShape(value) : isShape(value)
+}
+
+/** 字符覆盖只收非空字符串；长度上限 64 个码点，和旧的填字护栏一致。 */
+export const isCharValue = (value) => typeof value === 'string' && value.trim() !== '' && [...value].length <= GLYPH_STORE_MAX
+
+/** 图片覆盖只收 host 发的 `img:<32 位内容哈希>`；空串 = 没覆盖。 */
+export const isImageValue = (value) => typeof value === 'string' && (value === '' || /^img:[0-9a-f]{32}$/.test(value))
+
+/** 话题边界默认显示；只有用户明确关掉才不画。 */
+export const topicBoundaryOn = (values) => (values || {}).showTopicBoundary !== false
+
+/**
+ * 一行形状的三个层：底座 CSS 形状、Unicode 覆盖、图片覆盖，以及最终生效值。
+ *
+ * 优先级固定 `图片 > Unicode > CSS`。旧版本把 `char:` / `img:` 直接存在
+ * shape 字段里，这里把它们当作对应层的覆盖读出来，**不静默丢掉**；用户清空覆盖
+ * 之后回到 shape 字段里的 CSS 形状。
+ *
+ * @param row - SHAPE_ROWS / SPECIAL_SHAPE_ROWS 的一行
+ * @param values - 设置值
+ * @param user - 哪些字段被用户亲手改过
+ * @param draft - 本地回显（UI 用）；有键就算改过
+ * @returns `{shape, char, image, effective}`
+ */
+export function shapeLayersOf(row, values, user, draft) {
+	const own = (source, field) => source !== null && typeof source === 'object' && Object.prototype.hasOwnProperty.call(source, field)
+	const read = (field) => (own(draft, field) ? draft[field] : (values || {})[field])
+	const touched = (field) => own(draft, field) || (user || {})[field] === true
+	const defaults = paletteOf()
+	const rawShape = read(row.shape)
+	const base = touched(row.shape) && isBaseShape(row, rawShape) ? rawShape : defaults[row.shape]
+	const legacy = typeof rawShape === 'string' && (rawShape.startsWith(CUSTOM) || rawShape.startsWith(PICTURE)) ? rawShape : ''
+	const charTouched = touched(row.char)
+	const imageTouched = touched(row.image)
+	const rawChar = read(row.char)
+	const rawImage = read(row.image)
+	const legacyChar = legacy.startsWith(CUSTOM) ? legacy.slice(CUSTOM.length) : ''
+	const legacyImage = legacy.startsWith(PICTURE) ? legacy : ''
+	const char = charTouched ? (isCharValue(rawChar) ? rawChar : '') : legacyChar
+	const image = imageTouched ? (isImageValue(rawImage) ? rawImage : '') : legacyImage
+	let effective = image !== '' ? image : char !== '' ? CUSTOM + char : base
+	if (legacy !== '' && !charTouched && !imageTouched) effective = legacy
+	return { shape: base, char, image, effective }
+}
+
 /**
  * 压缩 / 摘要状态：**只由形状区分**。一行一档，设置卡上每行只有一个形状选择器。
  */
 export const SHAPE_ROWS = [
-	{ key: 'normal', label: '普通轮', shape: 'plainShape', hint: '没有被压缩或摘要的轮。' },
-	{ key: 'l2', label: 'L2 轮摘要', shape: 'l2Shape', hint: 'CA-slim 把整轮替换成轮摘要；只换形状，不换颜色。' },
-	{ key: 'l1', label: 'L1 操作摘要', shape: 'l1Shape', hint: 'CA-slim 只折叠一轮里的操作块；默认用方形折两角。' },
-	{ key: 'compact', label: '原生压缩', shape: 'nativeShape', hint: '宿主 /compact 压缩掉的那一轮。' },
+	{ key: 'normal', label: '普通轮', shape: 'plainShape', char: 'plainChar', image: 'plainImage', hint: '没有被压缩或摘要的轮。' },
+	{ key: 'l2', label: 'L2 轮摘要', shape: 'l2Shape', char: 'l2Char', image: 'l2Image', hint: 'CA-slim 把整轮替换成轮摘要；只换形状，不换颜色。' },
+	{ key: 'l1', label: 'L1 操作摘要', shape: 'l1Shape', char: 'l1Char', image: 'l1Image', hint: 'CA-slim 只折叠一轮里的操作块；默认用方形折两角。' },
+	{ key: 'compact', label: '原生压缩', shape: 'nativeShape', char: 'nativeChar', image: 'nativeImage', hint: '宿主 /compact 压缩掉的那一轮。' },
 ]
 
 /** 不是压缩状态，但同样有形状的两个特殊节点。 */
 export const SPECIAL_SHAPE_ROWS = [
-	{ key: 'empty', label: '空节点', shape: 'emptyShape', hint: '树根的"新对话"占位节点。' },
-	{ key: 'favorite', label: '收藏图标', shape: 'favoriteShape', extra: ['star'], hint: '盖在任何状态上的收藏记号。' },
+	{ key: 'empty', label: '空节点', shape: 'emptyShape', char: 'emptyChar', image: 'emptyImage', hint: '树根的"新对话"占位节点。' },
+	{ key: 'favorite', label: '收藏图标', shape: 'favoriteShape', char: 'favoriteChar', image: 'favoriteImage', extra: ['star'], hint: '盖在任何状态上的收藏记号。' },
 ]
 
 /**
@@ -217,10 +266,21 @@ export const FIELDS = [
 	// 左侧会话列表按会话森林折叠（sidebar.js）。开关项，默认开。
 	{ field: 'sidebarFold', kind: 'switch', label: '侧栏按对话折叠', fallback: true, accept: (value) => typeof value === 'boolean',
 		hint: '左侧会话列表里，一棵树只占一行，分支收在树头底下，点箭头摊开。关掉就回到宿主原样，每条分支各占一行。' },
-	// 形状：只回答"这一轮处于什么压缩 / 摘要状态"。
-	...SHAPE_ROWS.map((row) => ({ field: row.shape, kind: 'shape', label: `${row.label}形状`, fallback: THEME[row.shape], accept: isShape, hint: '' })),
+	{ field: 'showTopicBoundary', kind: 'switch', label: '显示话题边界', fallback: true, accept: (value) => typeof value === 'boolean',
+		hint: '画话题切换处的折痕和断边；关掉后整棵树按一条连续对话链画。' },
+	// 形状：每行三层，CSS 基准 + Unicode 覆盖 + 图片覆盖。形状选择器只写 CSS 那一层；
+	// char / image 字段留着给设置卡和 themeFrom 读，不混进 range / switch 的通用循环。
+	...SHAPE_ROWS.flatMap((row) => [
+		{ field: row.shape, kind: 'shape', label: `${row.label}形状`, fallback: THEME[row.shape], accept: isShape, hint: '' },
+		{ field: row.char, kind: 'char', label: `${row.label}字符`, fallback: '', accept: (value) => value === '' || isCharValue(value), hint: '' },
+		{ field: row.image, kind: 'image', label: `${row.label}图片`, fallback: '', accept: isImageValue, hint: '' },
+	]),
 	// 空节点 / 收藏不是压缩状态，但形状仍要能挑；它们单独一组，不混进压缩状态。
-	...SPECIAL_SHAPE_ROWS.map((row) => ({ field: row.shape, kind: 'shape', label: `${row.label}形状`, fallback: THEME[row.shape], accept: row.key === 'favorite' ? isFavShape : isShape, hint: '' })),
+	...SPECIAL_SHAPE_ROWS.flatMap((row) => [
+		{ field: row.shape, kind: 'shape', label: `${row.label}形状`, fallback: THEME[row.shape], accept: row.key === 'favorite' ? isFavShape : isShape, hint: '' },
+		{ field: row.char, kind: 'char', label: `${row.label}字符`, fallback: '', accept: (value) => value === '' || isCharValue(value), hint: '' },
+		{ field: row.image, kind: 'image', label: `${row.label}图片`, fallback: '', accept: isImageValue, hint: '' },
+	]),
 	// 颜色 + 线型：原插件那几行原样保留，只回答"这是哪一种节点 / 已阅状态"。
 	...INK_ROWS.flatMap((row) => [
 		{ field: row.color, kind: 'color', label: `${row.label}颜色`, fallback: THEME[row.color], accept: isHex, hint: '' },
@@ -244,10 +304,16 @@ export const FIELDS = [
 export function themeFrom(values, user) {
 	const base = paletteOf()
 	const theme = Object.assign({}, base)
+	// 颜色 / 线型：一行一个值，改过的钉死，没改过的跟着明暗方案。
 	for (const spec of FIELDS) {
-		if (spec.kind !== 'color' && spec.kind !== 'shape' && spec.kind !== 'line') continue
+		if (spec.kind !== 'color' && spec.kind !== 'line') continue
 		const touched = (user || {})[spec.field] === true
 		if (touched && spec.accept((values || {})[spec.field])) theme[spec.field] = values[spec.field]
+	}
+	// 形状：每行的 CSS / Unicode / 图片三层合成一个最终值。Rail 只认这个最终值，
+	// 不需要知道它来自哪一层。
+	for (const row of [...SHAPE_ROWS, ...SPECIAL_SHAPE_ROWS]) {
+		theme[row.shape] = shapeLayersOf(row, values, user).effective
 	}
 	return theme
 }

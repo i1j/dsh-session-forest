@@ -54,12 +54,23 @@ const FIELDS = {
 	favoriteIconSize: Schema.natural().max(32).default(0).description('收藏图标字号；0 = 跟随全局'),
 	railBand: Schema.natural().max(600).default(240).description('聊天区右侧给会话森林留的带子宽度（像素）；0 = 不留'),
 	sidebarFold: Schema.boolean().default(true).description('左侧会话列表按会话森林折叠：一棵树一行，分支收在树头底下'),
+	showTopicBoundary: Schema.boolean().default(true).description('显示话题边界：切换处的折痕与断边；关掉后按连续对话链画'),
 	// 形状一维：只表达压缩 / 摘要状态。
-	plainShape: Schema.string().default('square').description('普通轮形状（没有被压缩或摘要）'),
-	l2Shape: Schema.string().default('diamond').description('CA-slim L2 轮摘要的形状'),
-	l1Shape: Schema.string().default('fold2').description('CA-slim L1 操作摘要的形状；fold2 = 方形折两角'),
-	nativeShape: Schema.string().default('triangle').description('原生压缩轮的形状；也可以填 char:<字> 用任意字符当节点'),
-	emptyShape: Schema.string().default('circle').description('空节点形状'),
+	plainShape: Schema.string().default('square').description('普通轮的 CSS 基准形状（没有被压缩或摘要）'),
+	plainChar: Schema.string().default('').description('普通轮的 Unicode 覆盖；空 = 不用'),
+	plainImage: Schema.string().default('').description('普通轮的图片覆盖（img:<哈希>）；空 = 不用'),
+	l2Shape: Schema.string().default('diamond').description('CA-slim L2 轮摘要的 CSS 基准形状'),
+	l2Char: Schema.string().default('').description('L2 轮摘要的 Unicode 覆盖；空 = 不用'),
+	l2Image: Schema.string().default('').description('L2 轮摘要的图片覆盖；空 = 不用'),
+	l1Shape: Schema.string().default('fold2').description('CA-slim L1 操作摘要的 CSS 基准形状；fold2 = 方形折两角'),
+	l1Char: Schema.string().default('').description('L1 操作摘要的 Unicode 覆盖；空 = 不用'),
+	l1Image: Schema.string().default('').description('L1 操作摘要的图片覆盖；空 = 不用'),
+	nativeShape: Schema.string().default('triangle').description('原生压缩轮的 CSS 基准形状'),
+	nativeChar: Schema.string().default('').description('原生压缩轮的 Unicode 覆盖；空 = 不用'),
+	nativeImage: Schema.string().default('').description('原生压缩轮的图片覆盖；空 = 不用'),
+	emptyShape: Schema.string().default('circle').description('空节点的 CSS 基准形状'),
+	emptyChar: Schema.string().default('').description('空节点的 Unicode 覆盖；空 = 不用'),
+	emptyImage: Schema.string().default('').description('空节点的图片覆盖；空 = 不用'),
 	// 颜色 + 线型一维：只表达已阅 / 未阅 / 当前 / 空节点。
 	// ⚠️ default 只是"存进配置文件时的样子"；真正画树用的是浏览器半的 themeFrom：
 	// 没被用户亲手改过的，按默认值现算。
@@ -75,7 +86,9 @@ const FIELDS = {
 	emptyLine: Schema.string().default('dashed').description('空节点的线型：solid / dashed'),
 	favoriteColor: Schema.string().default('#ffd43b').description('收藏节点的默认颜色；描边和填充都是它，填充只是半透明版'),
 	favoriteLine: Schema.string().default('solid').description('收藏图标的描边线型：solid / dashed'),
-	favoriteShape: Schema.string().default('star').description('收藏节点的默认图标；star = 五角星，也可以填预设形状 / char:<字> / img:<哈希>'),
+	favoriteShape: Schema.string().default('star').description('收藏节点的 CSS 基准图标；star = 五角星'),
+	favoriteChar: Schema.string().default('').description('收藏图标的 Unicode 覆盖；空 = 不用'),
+	favoriteImage: Schema.string().default('').description('收藏图标的图片覆盖；空 = 不用'),
 }
 
 export const SETTINGS_SCHEMA = Schema.object(Object.fromEntries(Object.entries(FIELDS).map(([name, field]) => [name, live(field)])))

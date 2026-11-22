@@ -576,6 +576,59 @@ window.__ModuleLoader__.load({
 		/** 收藏清单存哪。和改名分开存：改名是一张字典，收藏是一个集合，混在一起迟早要判类型。 */
 		const FAVORITES_KEY = 'dsh-session-forest.favorites'
 
+		/** Unicode 图标的最近记录。全局一份，不按节点状态分开。 */
+		const RECENT_CHARS_KEY = 'dsh-session-forest.chars'
+
+		/** 最近记录最多留几个。用户定的下限是 15；再多设置卡会摊成好几行。 */
+		const RECENT_CHARS_MAX = 15
+
+		/**
+		 * 算一条新的最近字符记录：新的在前、去重、最多 `max` 个。
+		 *
+		 * 纯函数，不碰 localStorage —— 淘汰规则可以在 node 里直接测。
+		 * @param current - 现在的记录
+		 * @param char - 刚输入的字符
+		 * @param max - 最多留几个
+		 * @returns 新数组
+		 */
+		function nextRecentChars(current, char, max = RECENT_CHARS_MAX) {
+			const limit = Number.isFinite(max) && max > 0 ? Math.trunc(max) : RECENT_CHARS_MAX
+			const text = typeof char === 'string' ? char.trim() : ''
+			const list = Array.isArray(current) ? current : []
+			if (text === '') return list.filter((item) => typeof item === 'string' && item !== '').slice(0, limit)
+			const out = [text]
+			for (const item of list) {
+				if (out.length >= limit) break
+				if (typeof item === 'string' && item !== '' && item !== text && !out.includes(item)) out.push(item)
+			}
+			return out
+		}
+
+		/**
+		 * 读最近字符记录。坏 JSON / 不是数组都退回空。
+		 * @returns {string[]}
+		 */
+		function readRecentChars() {
+			try {
+				const raw = JSON.parse(localStorage.getItem(RECENT_CHARS_KEY) || '[]')
+				if (!Array.isArray(raw)) return []
+				return nextRecentChars(raw, '')
+			} catch {
+				return []
+			}
+		}
+
+		/**
+		 * 记一个字符，并把结果写回 localStorage。
+		 * @param char - 刚输入的字符
+		 * @returns 新的记录
+		 */
+		function rememberChar(char) {
+			const next = nextRecentChars(readRecentChars(), char)
+			setItem(RECENT_CHARS_KEY, next)
+			return next
+		}
+
 		/** @returns {Record<string,string>} */
 		function readLabels() {
 			try {
@@ -1677,7 +1730,7 @@ window.__ModuleLoader__.load({
 				return right.time - left.time
 			})
 			const keep = new Set()
-			// 没有关键节点的分支不自动画节点，只在分叉点留 ├N；
+			// 没有关键节点的分支不自动画节点，只在分叉点留 -N；
 			// 有关键节点的分支才进入预算，用户手动展开的也保留。
 			let used = 0
 			for (const branch of ranked) {
@@ -1688,7 +1741,7 @@ window.__ModuleLoader__.load({
 				used += 1
 			}
 
-			// 被折掉的分支不画节点，只在分叉节点右侧挂一个 ├N 标识。
+			// 被折掉的分支不画节点，只在分叉节点右侧挂一个 -N 标识。
 			for (const branch of branches) {
 				if (keep.has(branch)) continue
 				const list = branch.parent.branchRoots || []
@@ -5866,20 +5919,69 @@ window.__ModuleLoader__.load({
 		 */
 		const isFavShape = (value) => typeof value === 'string' && favShape(value).value === value
 
+		/** 一个值是不是"底座"的 CSS 形状：排除旧的 `char:` / `img:` 覆盖值。 */
+		const isBaseShape = (row, value) => {
+			if (typeof value !== 'string' || value.startsWith(CUSTOM) || value.startsWith(PICTURE)) return false
+			return row.key === 'favorite' ? value === 'star' || isShape(value) : isShape(value)
+		}
+
+		/** 字符覆盖只收非空字符串；长度上限 64 个码点，和旧的填字护栏一致。 */
+		const isCharValue = (value) => typeof value === 'string' && value.trim() !== '' && [...value].length <= GLYPH_STORE_MAX
+
+		/** 图片覆盖只收 host 发的 `img:<32 位内容哈希>`；空串 = 没覆盖。 */
+		const isImageValue = (value) => typeof value === 'string' && (value === '' || /^img:[0-9a-f]{32}$/.test(value))
+
+		/** 话题边界默认显示；只有用户明确关掉才不画。 */
+		const topicBoundaryOn = (values) => (values || {}).showTopicBoundary !== false
+
+		/**
+		 * 一行形状的三个层：底座 CSS 形状、Unicode 覆盖、图片覆盖，以及最终生效值。
+		 *
+		 * 优先级固定 `图片 > Unicode > CSS`。旧版本把 `char:` / `img:` 直接存在
+		 * shape 字段里，这里把它们当作对应层的覆盖读出来，**不静默丢掉**；用户清空覆盖
+		 * 之后回到 shape 字段里的 CSS 形状。
+		 *
+		 * @param row - SHAPE_ROWS / SPECIAL_SHAPE_ROWS 的一行
+		 * @param values - 设置值
+		 * @param user - 哪些字段被用户亲手改过
+		 * @param draft - 本地回显（UI 用）；有键就算改过
+		 * @returns `{shape, char, image, effective}`
+		 */
+		function shapeLayersOf(row, values, user, draft) {
+			const own = (source, field) => source !== null && typeof source === 'object' && Object.prototype.hasOwnProperty.call(source, field)
+			const read = (field) => (own(draft, field) ? draft[field] : (values || {})[field])
+			const touched = (field) => own(draft, field) || (user || {})[field] === true
+			const defaults = paletteOf()
+			const rawShape = read(row.shape)
+			const base = touched(row.shape) && isBaseShape(row, rawShape) ? rawShape : defaults[row.shape]
+			const legacy = typeof rawShape === 'string' && (rawShape.startsWith(CUSTOM) || rawShape.startsWith(PICTURE)) ? rawShape : ''
+			const charTouched = touched(row.char)
+			const imageTouched = touched(row.image)
+			const rawChar = read(row.char)
+			const rawImage = read(row.image)
+			const legacyChar = legacy.startsWith(CUSTOM) ? legacy.slice(CUSTOM.length) : ''
+			const legacyImage = legacy.startsWith(PICTURE) ? legacy : ''
+			const char = charTouched ? (isCharValue(rawChar) ? rawChar : '') : legacyChar
+			const image = imageTouched ? (isImageValue(rawImage) ? rawImage : '') : legacyImage
+			let effective = image !== '' ? image : char !== '' ? CUSTOM + char : base
+			if (legacy !== '' && !charTouched && !imageTouched) effective = legacy
+			return { shape: base, char, image, effective }
+		}
+
 		/**
 		 * 压缩 / 摘要状态：**只由形状区分**。一行一档，设置卡上每行只有一个形状选择器。
 		 */
 		const SHAPE_ROWS = [
-			{ key: 'normal', label: '普通轮', shape: 'plainShape', hint: '没有被压缩或摘要的轮。' },
-			{ key: 'l2', label: 'L2 轮摘要', shape: 'l2Shape', hint: 'CA-slim 把整轮替换成轮摘要；只换形状，不换颜色。' },
-			{ key: 'l1', label: 'L1 操作摘要', shape: 'l1Shape', hint: 'CA-slim 只折叠一轮里的操作块；默认用方形折两角。' },
-			{ key: 'compact', label: '原生压缩', shape: 'nativeShape', hint: '宿主 /compact 压缩掉的那一轮。' },
+			{ key: 'normal', label: '普通轮', shape: 'plainShape', char: 'plainChar', image: 'plainImage', hint: '没有被压缩或摘要的轮。' },
+			{ key: 'l2', label: 'L2 轮摘要', shape: 'l2Shape', char: 'l2Char', image: 'l2Image', hint: 'CA-slim 把整轮替换成轮摘要；只换形状，不换颜色。' },
+			{ key: 'l1', label: 'L1 操作摘要', shape: 'l1Shape', char: 'l1Char', image: 'l1Image', hint: 'CA-slim 只折叠一轮里的操作块；默认用方形折两角。' },
+			{ key: 'compact', label: '原生压缩', shape: 'nativeShape', char: 'nativeChar', image: 'nativeImage', hint: '宿主 /compact 压缩掉的那一轮。' },
 		]
 
 		/** 不是压缩状态，但同样有形状的两个特殊节点。 */
 		const SPECIAL_SHAPE_ROWS = [
-			{ key: 'empty', label: '空节点', shape: 'emptyShape', hint: '树根的"新对话"占位节点。' },
-			{ key: 'favorite', label: '收藏图标', shape: 'favoriteShape', extra: ['star'], hint: '盖在任何状态上的收藏记号。' },
+			{ key: 'empty', label: '空节点', shape: 'emptyShape', char: 'emptyChar', image: 'emptyImage', hint: '树根的"新对话"占位节点。' },
+			{ key: 'favorite', label: '收藏图标', shape: 'favoriteShape', char: 'favoriteChar', image: 'favoriteImage', extra: ['star'], hint: '盖在任何状态上的收藏记号。' },
 		]
 
 		/**
@@ -5941,10 +6043,21 @@ window.__ModuleLoader__.load({
 			// 左侧会话列表按会话森林折叠（sidebar.js）。开关项，默认开。
 			{ field: 'sidebarFold', kind: 'switch', label: '侧栏按对话折叠', fallback: true, accept: (value) => typeof value === 'boolean',
 				hint: '左侧会话列表里，一棵树只占一行，分支收在树头底下，点箭头摊开。关掉就回到宿主原样，每条分支各占一行。' },
-			// 形状：只回答"这一轮处于什么压缩 / 摘要状态"。
-			...SHAPE_ROWS.map((row) => ({ field: row.shape, kind: 'shape', label: `${row.label}形状`, fallback: THEME[row.shape], accept: isShape, hint: '' })),
+			{ field: 'showTopicBoundary', kind: 'switch', label: '显示话题边界', fallback: true, accept: (value) => typeof value === 'boolean',
+				hint: '画话题切换处的折痕和断边；关掉后整棵树按一条连续对话链画。' },
+			// 形状：每行三层，CSS 基准 + Unicode 覆盖 + 图片覆盖。形状选择器只写 CSS 那一层；
+			// char / image 字段留着给设置卡和 themeFrom 读，不混进 range / switch 的通用循环。
+			...SHAPE_ROWS.flatMap((row) => [
+				{ field: row.shape, kind: 'shape', label: `${row.label}形状`, fallback: THEME[row.shape], accept: isShape, hint: '' },
+				{ field: row.char, kind: 'char', label: `${row.label}字符`, fallback: '', accept: (value) => value === '' || isCharValue(value), hint: '' },
+				{ field: row.image, kind: 'image', label: `${row.label}图片`, fallback: '', accept: isImageValue, hint: '' },
+			]),
 			// 空节点 / 收藏不是压缩状态，但形状仍要能挑；它们单独一组，不混进压缩状态。
-			...SPECIAL_SHAPE_ROWS.map((row) => ({ field: row.shape, kind: 'shape', label: `${row.label}形状`, fallback: THEME[row.shape], accept: row.key === 'favorite' ? isFavShape : isShape, hint: '' })),
+			...SPECIAL_SHAPE_ROWS.flatMap((row) => [
+				{ field: row.shape, kind: 'shape', label: `${row.label}形状`, fallback: THEME[row.shape], accept: row.key === 'favorite' ? isFavShape : isShape, hint: '' },
+				{ field: row.char, kind: 'char', label: `${row.label}字符`, fallback: '', accept: (value) => value === '' || isCharValue(value), hint: '' },
+				{ field: row.image, kind: 'image', label: `${row.label}图片`, fallback: '', accept: isImageValue, hint: '' },
+			]),
 			// 颜色 + 线型：原插件那几行原样保留，只回答"这是哪一种节点 / 已阅状态"。
 			...INK_ROWS.flatMap((row) => [
 				{ field: row.color, kind: 'color', label: `${row.label}颜色`, fallback: THEME[row.color], accept: isHex, hint: '' },
@@ -5968,10 +6081,16 @@ window.__ModuleLoader__.load({
 		function themeFrom(values, user) {
 			const base = paletteOf()
 			const theme = Object.assign({}, base)
+			// 颜色 / 线型：一行一个值，改过的钉死，没改过的跟着明暗方案。
 			for (const spec of FIELDS) {
-				if (spec.kind !== 'color' && spec.kind !== 'shape' && spec.kind !== 'line') continue
+				if (spec.kind !== 'color' && spec.kind !== 'line') continue
 				const touched = (user || {})[spec.field] === true
 				if (touched && spec.accept((values || {})[spec.field])) theme[spec.field] = values[spec.field]
+			}
+			// 形状：每行的 CSS / Unicode / 图片三层合成一个最终值。Rail 只认这个最终值，
+			// 不需要知道它来自哪一层。
+			for (const row of [...SHAPE_ROWS, ...SPECIAL_SHAPE_ROWS]) {
+				theme[row.shape] = shapeLayersOf(row, values, user).effective
 			}
 			return theme
 		}
@@ -7297,6 +7416,8 @@ window.__ModuleLoader__.load({
 			pair: { display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' },
 			swatch: (on) => ({ flex: '0 0 56px', height: '26px', padding: 0, border: 'none', background: 'none', cursor: on ? 'pointer' : 'default' }),
 			picks: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' },
+			// 最近字符可能 15 个：一行横着放，放不下就横向滚，不把卡片撑成好几行。
+			recent: { display: 'flex', alignItems: 'center', gap: '4px', overflowX: 'auto', minWidth: 0, flex: '1 1 120px', paddingBottom: '2px' },
 			// 形状按钮：里面画的就是那个形状本身，所以按钮上不写任何字
 			chip: (picked, on) => ({
 				appearance: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
@@ -7551,13 +7672,17 @@ window.__ModuleLoader__.load({
 			// 「填字」那个框自己拿草稿 + 认拼字，理由见下面那段 ⚠️
 			// ⚠️ 名字别和上面那个色值回显用的 `draft` 撞 —— 两件事，两份状态。
 			const [glyph, setGlyph] = react.useState(null)
+			const [recent, setRecent] = react.useState(() => readRecentChars())
 			const composing = react.useRef(false)
 			/** 拼字落地：按码点裁到上限再写进设置。空了就清掉这一项，回到默认。 */
 			const land = (field, raw) => {
 				const cut = [...String(raw)].slice(0, GLYPH_STORE_MAX).join('').trim()
-				setGlyph(cut)
-				if (cut === '') clear([field])
-				else put(field, CUSTOM + cut)
+				setGlyph({ field, value: cut })
+				if (cut === '') put(field, '')
+				else {
+					put(field, cut)
+					setRecent(rememberChar(cut))
+				}
 			}
 
 			const iconSizeFor = (state) => {
@@ -7565,7 +7690,7 @@ window.__ModuleLoader__.load({
 				for (const one of ICON_OVERRIDES) values[one.field] = valueOf(one.field)
 				return iconSizeOf(values, state)
 			}
-			const shapes = (field, now, color, dashed, extra, iconPx = iconSizeFor()) =>
+			const cssShapes = (field, now, color, dashed, extra, iconPx = iconSizeFor()) =>
 				h('div', { key: 'sp', style: S.picks }, [
 					// 额外那几格：目前只有收藏那一行的五角星。它**故意不在 SHAPES 里**
 					// （进了就会出现在四个角色的选择器里，"哪个是收藏"当场失效），
@@ -7584,53 +7709,81 @@ window.__ModuleLoader__.load({
 							onClick: () => put(field, one.value),
 						}, preview(one.value, color, 13, dashed, undefined, undefined, iconPx)),
 					),
-					// 传图：选完立刻在浏览器里缩成 ICON_EDGE 见方的 PNG 再上传，见 shrink()
-					h('label', {
-						key: 'img',
-						title: `传一张图当节点。png / jpg / webp / svg 都行，会等比缩到 ${ICON_EDGE}×${ICON_EDGE}`,
-						style: S.chip(String(now).startsWith(PICTURE), on),
-					}, [
-						String(now).startsWith(PICTURE)
-							? preview(now, color, 15, dashed, undefined, undefined, iconPx)
-							// ⚠️ 别放 emoji —— 这里一度是 🖼，在 用户 那台 Windows 上是个豆腐块。
-							//    详情卡里那颗同理，两处要一起改。
-							: h('span', { key: 'p', style: { fontSize: '13px', lineHeight: 1, color: 'var(--dsw-alias-label-secondary)' } }, '+'),
-						h('input', {
-							key: 'f', type: 'file', accept: 'image/*', disabled: !on,
-							style: { display: 'none' },
-							onChange: (event) => {
-								const file = event.target.files && event.target.files[0]
-								event.target.value = '' // 同一个文件再传一次也要触发
-								if (file === undefined || file === null) return
-								write(() => upload(file).then((value) => put(field, value)))
-							},
-						}),
-					]),
-					// Unicode 图标 / 填字：单个字符或 emoji 直接画成图标；两个字以上变成带框标签。
-					// ⚠️ 这个框和详情卡里那个「字」框是**同一套规矩**，别只改一边：
-					//    · 不挂 maxLength —— 中文是先把拼音打进框里再换成汉字的，
-					//      "zhongguo" 八个字符才换来两个字，挂上限就永远拼不出来
-					//    · 拼字期间只改草稿，一个字节都不写设置（写一次就整棵树重画，
-					//      那一圈落在拼字中途会把候选冲掉 —— 用户 在详情卡那个框里报过）
-					//    · 上限在**落地之后**按码点裁，见 clampGlyph
+				])
+
+			/** 字符覆盖：一个输入框 + 全局最近 15 个。单字符是图标，多字符是带框标签。 */
+			const charPicker = (field, now) => h('div', { key: 'ch', style: S.inline }, [
+				h('span', { key: 'l', style: S.inlineLabel }, '字符'),
+				// Unicode 图标 / 填字：单个字符或 emoji 直接画成图标；两个字以上变成带框标签。
+				// ⚠️ 这个框和详情卡里那个「字」框是**同一套规矩**，别只改一边：
+				//    · 不挂 maxLength —— 中文是先把拼音打进框里再换成汉字的，
+				//      "zhongguo" 八个字符才换来两个字，挂上限就永远拼不出来
+				//    · 拼字期间只改草稿，一个字节都不写设置（写一次就整棵树重画，
+				//      那一圈落在拼字中途会把候选冲掉 —— 用户 在详情卡那个框里报过）
+				//    · 上限在**落地之后**按码点裁，见 land
+				h('input', {
+					key: 'own', type: 'text', disabled: !on,
+					value: glyph !== null && glyph.field === field ? glyph.value : now,
+					placeholder: 'Unicode / 填字', title: '粘贴一个 Unicode 图标或 emoji；单字符直接画图标，多字符加字框。',
+					autoCapitalize: 'off', autoCorrect: 'off',
+					style: Object.assign({}, S.own(now !== '', on), canHover ? {} : { fontSize: '16px' }),
+					onCompositionStart: () => { composing.current = true },
+					onCompositionEnd: (event) => {
+						composing.current = false
+						land(field, event.target.value)
+					},
+					onBlur: () => {
+						composing.current = false
+						setGlyph((one) => (one !== null && one.field === field ? null : one))
+					},
+					onChange: (event) => {
+						if (composing.current) return setGlyph({ field, value: event.target.value })
+						land(field, event.target.value)
+					},
+				}),
+				h('div', { key: 'recent', style: S.recent }, recent.map((one) => h('button', {
+					key: `r-${one}`, type: 'button', disabled: !on, title: `用 ${one}`,
+					style: S.chip(now === one, on),
+					onClick: () => {
+						setGlyph({ field, value: one })
+						put(field, one)
+						setRecent(rememberChar(one))
+					},
+				}, one))),
+			])
+
+			/** 图片覆盖：一个上传入口。选完在浏览器里缩成 PNG 再交给 host，见 shrink()。 */
+			const imagePicker = (field, now, color, iconPx = iconSizeFor()) => h('div', { key: 'im', style: S.inline }, [
+				h('span', { key: 'l', style: S.inlineLabel }, '图片'),
+				h('label', {
+					key: 'img',
+					title: `传一张图当节点。png / jpg / webp / svg 都行，会等比缩到 ${ICON_EDGE}×${ICON_EDGE}`,
+					style: S.chip(String(now).startsWith(PICTURE), on),
+				}, [
+					String(now).startsWith(PICTURE)
+						? preview(now, color, 15, false, undefined, undefined, iconPx)
+						// ⚠️ 别放 emoji —— 这里一度是 🖼，在 用户 那台 Windows 上是个豆腐块。
+						//    详情卡里那颗同理，两处要一起改。
+						: h('span', { key: 'p', style: { fontSize: '13px', lineHeight: 1, color: 'var(--dsw-alias-label-secondary)' } }, '+'),
 					h('input', {
-						key: 'own', type: 'text', disabled: !on,
-						value: glyph === null ? (String(now).startsWith(CUSTOM) ? String(now).slice(CUSTOM.length) : '') : glyph,
-						placeholder: 'Unicode / 填字', title: '粘贴一个 Unicode 图标或 emoji；单字符直接画图标，多字符加字框。',
-						autoCapitalize: 'off', autoCorrect: 'off',
-						style: Object.assign({}, S.own(String(now).startsWith(CUSTOM), on), canHover ? {} : { fontSize: '16px' }),
-						onCompositionStart: () => { composing.current = true },
-						onCompositionEnd: (event) => {
-							composing.current = false
-							land(field, event.target.value)
-						},
-						onBlur: () => { composing.current = false; setGlyph(null) },
+						key: 'f', type: 'file', accept: 'image/*', disabled: !on,
+						style: { display: 'none' },
 						onChange: (event) => {
-							if (composing.current) return setGlyph(event.target.value)
-							land(field, event.target.value)
+							const file = event.target.files && event.target.files[0]
+							event.target.value = '' // 同一个文件再传一次也要触发
+							if (file === undefined || file === null) return
+							write(() => upload(file).then((value) => put(field, value)))
 						},
 					}),
-				])
+				]),
+				String(now).startsWith(PICTURE)
+					? h('button', {
+						key: 'rm', type: 'button', disabled: !on, title: '移除图片',
+						style: S.chip(false, on),
+						onClick: () => put(field, ''),
+					}, '×')
+					: null,
+			])
 
 			/**
 			 * 线型选择：下拉 + 一颗小圆的轮廓预览。
@@ -7659,10 +7812,17 @@ window.__ModuleLoader__.load({
 						: spot.key === 'favorite' ? valueOf('favoriteColor')
 							: valueOf('normalColor')
 				const override = ICON_OVERRIDES.find((one) => one.key === spot.key)
-				const isIcon = shapeSpec(valueOf(spot.shape)).icon === true
+				const layers = shapeLayersOf(spot, values, user, draft)
+				const isIcon = shapeSpec(layers.effective).icon === true
+				const fields = override === undefined ? [spot.shape, spot.char, spot.image] : [spot.shape, spot.char, spot.image, override.field]
 				return h('div', { key: spot.key, style: S.field }, [
-					head(spot.label, '', override === undefined ? [spot.shape] : [spot.shape, override.field]),
-					shapes(spot.shape, valueOf(spot.shape), tint, spot.key === 'empty', spot.extra, iconSizeFor(spot.key)),
+					head(spot.label, '', fields),
+					h('div', { key: 'sh', style: S.inline }, [
+						h('span', { key: 'l', style: S.inlineLabel }, '形状'),
+						cssShapes(spot.shape, layers.shape, tint, spot.key === 'empty', spot.extra, iconSizeFor(spot.key)),
+					]),
+					charPicker(spot.char, layers.char),
+					imagePicker(spot.image, layers.image, tint, iconSizeFor(spot.key)),
 					iconSizeControl(override, isIcon),
 					h('p', { key: 'p', style: S.hint }, spot.hint),
 				])
@@ -7731,7 +7891,7 @@ window.__ModuleLoader__.load({
 					? h('div', { key: 'b', style: S.body }, [
 							...FIELDS.filter((spec) => spec.kind === 'range' && spec.group !== 'iconSize').map(row),
 							...FIELDS.filter((spec) => spec.kind === 'switch').map(flag),
-							group('shape', '压缩与摘要形状', '形状只表达这一轮处于什么压缩 / 摘要状态；自定义字里单个 Unicode / emoji 直接画图标，两个字以上才加框。', SHAPE_ROWS.map(shapeRow)),
+							group('shape', '压缩与摘要形状', '每行三层：CSS 形状打底，Unicode 覆盖优先级更高，图片再盖住前两者；清空覆盖就退回下一层。', SHAPE_ROWS.map(shapeRow)),
 							group('special', '特殊形状', '空节点和收藏不是压缩状态，但同样可以挑形状。', SPECIAL_SHAPE_ROWS.map(shapeRow)),
 							group('ink', '颜色与线型', '颜色和线型画在节点形状的轮廓上；图片形状没有轮廓，线型对它不生效。', INK_ROWS.map(inkRow)),
 							failed === '' ? null : h('p', { key: 'e', style: S.note, role: 'status' }, `保存失败：${failed}`),
@@ -7763,6 +7923,8 @@ window.__ModuleLoader__.load({
 			// → 换成"点一下开卡片，再点一下才跳"。判据和切换时机见 pointer.js。
 			const canHover = useHover()
 			const tuned = settings.values || {}
+			// 话题边界是纯展示层：关掉后折痕不画，断边也恢复，树读起来是一条连续链。
+			const showTopics = topicBoundaryOn(tuned)
 			// 纵向：固定行高 + 窗口行数。兜底都在 settings-model 里，别在渲染里各写一套。
 			const rowHeight = rowHeightOf(tuned)
 			const wheelStep = Math.max(1, Math.min(20, Number.isFinite(tuned.wheelStep) ? tuned.wheelStep : 3))
@@ -7784,7 +7946,7 @@ window.__ModuleLoader__.load({
 			const [browseSession, setBrowseSession] = react.useState(null)
 			const browsePending = react.useRef(null)
 			const [scrollRow, setScrollRow] = react.useState(0)
-			// 手动展开过的分支（点 ├N 之后）。下一次建图时不再折掉它们。
+			// 手动展开过的分支（点 -N 之后）。下一次建图时不再折掉它们。
 			const [expandedBranches, setExpandedBranches] = react.useState(new Set())
 			// 滚轮进入浏览后，窗口保持 visibleDepth 行，只在完整索引上移动起点。
 			const [wheelMode, setWheelMode] = react.useState(false)
@@ -8255,7 +8417,7 @@ window.__ModuleLoader__.load({
 			// 话题边界：一道折痕式分隔，默认不带文字。它不是节点 —— 不参与点击、fork、收藏。
 			// 话题编号只在悬浮卡里读；导轨上保持干净。
 			for (const node of graph.nodes) {
-				if (!view.shown.has(node) || node.rewound === true) continue
+				if (!showTopics || !view.shown.has(node) || node.rewound === true) continue
 				const topic = node.entry && node.entry.topicStart
 				if (topic === undefined || topic === null) continue
 				const y = yOf(rowOfNode(node))
@@ -8341,7 +8503,7 @@ window.__ModuleLoader__.load({
 				// 看着像线断在框里。只算竖线；横线只在父节点那一行，由上面"拐角"那条管。
 				for (const node of graph.nodes) {
 					if (!itemOf.has(node) || node.parent === undefined || !itemOf.has(node.parent)) continue
-					if (breaksTopic(node)) continue // 这条边不画，也不用给竖线占位
+					if (showTopics && breaksTopic(node)) continue // 这条边不画，也不用给竖线占位
 					const from = rowOfNode(node.parent)
 					const to = rowOfNode(node)
 					for (let row = from + 1; row < to; row += 1) {
@@ -8395,7 +8557,7 @@ window.__ModuleLoader__.load({
 				// 再拖一截"通向空处"的线出来反而是个新的硬边界。
 				if (!view.shown.has(node) || !view.shown.has(node.parent)) return
 				// 话题切开的两个节点之间不画连线。横向折痕仍标出切口，但树不再把两段接回去。
-				if (breaksTopic(node)) return
+				if (showTopics && breaksTopic(node)) return
 				// 省略段不画实线：两截线之间用三个竖点表示"这里跳过了 N 轮"。
 				if (node.synthetic === 'gap') {
 					const x = xOf(node.column)
@@ -8527,19 +8689,19 @@ window.__ModuleLoader__.load({
 					onMouseDown: (event) => { if (event.button === 1) event.preventDefault() },
 					onAuxClick: (event) => { if (event.button === 1) { event.preventDefault(); event.stopPropagation(); openLocal(node) } },
 				}))
-				// 分支标识放在父子节点之间的连接线上：用 `├` 代替竖线，右侧接分叉数。
+				// 分支标识放在父子节点之间的连接线上：用与线段同色的 `-`，右侧接分叉数。
 				const hiddenBranches = node.branchRoots || []
 				if (hiddenBranches.length > 0) {
 					parts.push(h('span', {
 						key: `br${node.key}`,
-						style: { position: 'absolute', left: `${x - 4}px`, top: `${y + rowH / 2 - 7}px`, color: C.muted, font: '12px/14px -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
+						style: { position: 'absolute', left: `${x - 4}px`, top: `${y + rowH / 2 - 7}px`, color: C.line, font: '12px/14px -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
 						TAPPABLE,
 						title: `还有 ${hiddenBranches.length} 条分支，点开`,
 						onClick: (event) => {
 							event.stopPropagation()
 							setExpandedBranches((now) => { const expand = new Set(now); for (const one of hiddenBranches) expand.add(one.key); return expand })
 						},
-					}, '├' + hiddenBranches.length))
+					}, '-' + hiddenBranches.length))
 				}
 				// 导航关键节点：淡绿实心方 = 最后一次提问；细蓝框 = 本次足迹；粗蓝框 = 最后点开。
 				// 三类都用绕节点一圈的方块表达，不再在节点旁边加 A / 圆圈。
@@ -8852,6 +9014,8 @@ window.__ModuleLoader__.load({
 			readLabels, writeLabel, readFavorites, writeFavorite, nextFavorites,
 			readFavIcons, writeFavIcon, nextFavIcons,
 			readFavColors, writeFavColor, nextFavColors, isColor,
+			// Unicode 覆盖的最近记录：新的在前、去重、最多 15 个
+			nextRecentChars, readRecentChars, rememberChar, RECENT_CHARS_KEY, RECENT_CHARS_MAX,
 			// 详情卡里能离线测的那两件事：改没改过、这一下是不是输入法在拼字
 			isDirty, isComposingKey, keepsCard, clampGlyph,
 			// 焦点被宿主抢走时抢不抢回来
@@ -8871,7 +9035,7 @@ window.__ModuleLoader__.load({
 			// 未读节点读过之后的三段式节奏
 			readPhase, readAnimation, nextReadBoundary, READ_ANIM, READ_HOLD_MS, READ_FADE_MS, READ_MELT_MS,
 			// 设置（SETTINGS_NS 同时是 0.2 宿主眼里的 entry id，测试要核它）
-			SETTINGS_NS, settingsStore, scaleZ, DOT_STEPS, LANE_STEPS, ICON_STEPS, ICON_OVERRIDES, dotPxOf, laneWidthOf, iconSizeOf, iconSizeText, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, INK_ROWS, Z, C,
+			SETTINGS_NS, settingsStore, scaleZ, DOT_STEPS, LANE_STEPS, ICON_STEPS, ICON_OVERRIDES, dotPxOf, laneWidthOf, iconSizeOf, iconSizeText, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, INK_ROWS, shapeLayersOf, isCharValue, isImageValue, topicBoundaryOn, Z, C,
 			ROW, ROWS, DOT, LANE, ICON, BRANCH, BRANCH_STEPS, BRANCH_COLUMNS, WHEEL, WHEEL_STEPS, ROW_STEPS, ROW_COUNTS, rowText, rowsText, rowHeightOf, visibleRows,
 			// 给树留的带子：档位、读数、实际宽度的夹法、往宿主 DOM 上垫 padding 的那段样式
 			BAND, BANDS, bandText, bandWidth, installBand,

@@ -93,7 +93,7 @@ function foldBranches(nodes, root, options) {
 		return right.time - left.time
 	})
 	const keep = new Set()
-	// 没有关键节点的分支不自动画节点，只在分叉点留 ├N；
+	// 没有关键节点的分支不自动画节点，只在分叉点留 -N；
 	// 有关键节点的分支才进入预算，用户手动展开的也保留。
 	let used = 0
 	for (const branch of ranked) {
@@ -104,7 +104,7 @@ function foldBranches(nodes, root, options) {
 		used += 1
 	}
 
-	// 被折掉的分支不画节点，只在分叉节点右侧挂一个 ├N 标识。
+	// 被折掉的分支不画节点，只在分叉节点右侧挂一个 -N 标识。
 	for (const branch of branches) {
 		if (keep.has(branch)) continue
 		const list = branch.parent.branchRoots || []
