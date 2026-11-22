@@ -809,7 +809,7 @@ export function Rail(props) {
 		if (hiddenBranches.length > 0) {
 			parts.push(h('span', {
 				key: `br${node.key}`,
-				style: { position: 'absolute', left: `${x - 4}px`, top: `${y + rowH / 2 - 7}px`, color: C.line, font: '12px/14px -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
+				style: { position: 'absolute', left: `${x}px`, top: `${y + rowH / 2 - 7}px`, color: node.active ? fade(theme.currentColor, 0.6) : C.line, font: '12px/14px -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
 				TAPPABLE,
 				title: `还有 ${hiddenBranches.length} 条分支，点开`,
 				onClick: (event) => {
