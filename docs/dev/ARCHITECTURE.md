@@ -25,7 +25,7 @@ host 半是普通 ESM，`index.js` 直接 import `src/host/`，没有构建。
 ```bash
 npm run build     # 重新拼 client.js
 npm run watch     # 改哪个 part 就自动重拼（配合 dsh 的热重载，刷新浏览器即可）
-npm test          # 先构建再跑十个测试脚本
+npm test          # 先构建再跑全部测试脚本
 ```
 
 改了 `src/host/` 或 `index.js` 要**重启 dsh**；只改 `src/client/` 的话
@@ -68,9 +68,9 @@ npm test          # 先构建再跑十个测试脚本
 | `labels.js` | 节点上的用户标注：改名 + 收藏 + 收藏图标 / 颜色（落盘在 host 的 labels.json，localStorage 只是缓存）；Unicode 最近 15 个也在这里，只存 localStorage |
 | `tree.js` | 选树、归组、节点 key、`shapeOps`、节点上能做什么 |
 | `fold.js` | 左侧会话列表怎么折：谁归哪棵树、座位怎么排（纯函数） |
-| `graph.js` | `buildGraph` —— 唯一一处定义"图长什么样" |
+| `graph.js` | `buildGraph` —— 唯一一处定义"图长什么样"；关键节点也在这里写成 `keyNode` / `keyReasons` |
 | `elide.js` | 省略 + 鱼眼淡出 |
-| `window.js` | 纵向行窗口：容量、焦点窗口、窗口内滚动（纯函数） |
+| `window.js` | 纵向行窗口：容量、焦点窗口、固定窗口索引滚动（`indexView`，纯函数） |
 | `shapes.js` | 角色表 `ROLES`、12 个预设形状、配色、`dotStyle`；收藏图标的解析 `favShape` |
 | `geometry.js` | 导轨尺寸 `railLayout`、连线分段、命中测试 |
 | `icon-upload.js` | 传图前在浏览器里光栅化 |
@@ -99,6 +99,8 @@ npm test          # 先构建再跑十个测试脚本
 | 加一种改树形的动作 | `src/client/tree.js` 的 `shapeOps` 加一条 + `src/host/shape.js` 的 `reshape` 认它 |
 | 加一个浏览器半的模块 | 新建 `src/client/xxx.js` + 往 `build.mjs` 的 `PARTS` 里登记（不登记会**直接报错**，不会静默） |
 | 加一个纯函数并想测它 | 写完往 `src/client/pure.js` 的 `__pure` 里加一行 |
+| 改导轨滚动 / 行窗口 | `src/client/window.js` 的 `windowView` / `indexView` + `src/client/rail.js` 的滚轮状态 + `tests/test-window.mjs` |
+| 改分支折叠 / 关键节点 | `src/client/graph.js` 的 `keyNode` 计算与 `foldBranches` + `tests/test-fold-tree.mjs` |
 | 加一个画界面的模块 | 同上建 part；还要登记进 `tools/lint.mjs` 的 `UI_PARTS`（不登记 lint 报错：纯函数文件不许 import react）；组件也挂进 `__pure` 好用 react-lite 测 |
 | 加一个测试文件 | `tests/test-<名字>.mjs`，`tests/run.mjs` 按文件名自动发现，不用登记；以 `report()` 收尾（lint 盯着） |
 

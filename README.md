@@ -96,7 +96,9 @@ A greyed-out button means you can't do it right now — hover it and it will say
 |---|---|
 | Blue outline | This node is part of your current conversation |
 | Solid blue | The turn you're looking at |
-| Bright outer ring / glow | The last node you clicked (kept across session switches) |
+| Pale green solid square | The node of the latest question; moves there on send, before the answer arrives |
+| Thin blue frame | A node visited in this navigation; survives branch switches and resets only on a new turn |
+| Thick blue frame | The last node opened |
 | Orange triangle | This turn was compacted |
 | Green | Another branch finished while you weren't looking. Open it and the node goes back to normal |
 | Faded branch | Turns you rewound — no longer pretending to be part of the conversation |
@@ -122,19 +124,23 @@ The hover card explains L2 / L1 / native compaction; the rail itself stays text-
 
 **Settings → Plugins → Session forest**.
 
-**Row height** is a fixed pixel value. **Visible rows** is the vertical window
-size (default 18; 0 = unlimited). A window smaller than the screen is centered;
-a larger one fills the screen and scrolls with the wheel. Browsing does not snap
-back to the latest turn: clicking a node jumps to that turn, and only the **V**
-button at the bottom-right returns to the latest turn. When the top is cut, a
-faded "N more rows above" line appears. `railBand` is an upper bound and shrinks
-to the tree's actual width.
+**Row height**, **dot size**, **lane width**, **icon size** and **wheel step** are
+independent pixel/step values set with `<` / `>` or by typing a number; there is
+no percentage scaling. **Visible rows** is a fixed window (default 18; 0 =
+unlimited): the wheel moves the window's start through the row index instead of
+enlarging it. Clicking a node jumps to that turn. The **︾** button at the
+bottom-right returns to the latest turn of the **whole tree**; the host's own
+return only goes to the latest turn of the current branch. A cut top keeps the
+fisheye fade, without a text hint. `railBand` is an upper bound and shrinks to the
+tree's actual width.
 
-**Node size** scales dots, lines and spacing together, 50%–250%. **Unicode icon size**
-scales only one-character/emoji icons, 50%–200% (default 120%); labels and
-geometric shapes are unaffected. When a shape row uses a one-character icon, an
-**icon size** dropdown appears right below it; 0 follows the global value.
-Normal / L2 / L1 / compact / empty / favorite each have their own override.
+Branches without key nodes draw no nodes: the fork point keeps a `-N` mark on
+the connecting line, and clicking it expands the branch's first node. The
+mainline from the root to the latest question always stays expanded.
+
+When a shape row uses a one-character icon, an **icon size** dropdown appears
+right below it; 0 follows the global value. Normal / L2 / L1 / compact / empty /
+favorite each have their own override.
 
 **Fold sidebar by conversation** switches the session list back to the host's
 flat layout, one row per branch, when turned off. **Show topic boundary** is on

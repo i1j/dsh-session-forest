@@ -82,8 +82,8 @@ HTTP、生命周期）→ 组件测试（`test-card.mjs` / `test-ui-settings.mjs
 node tests/test.mjs              # 真实会话日志跑整条渲染管线，--print 打印 ASCII 树
 node tests/test-highlight.mjs    # 高亮、hover intent、连线遮挡
 node tests/test-elide.mjs        # 旧 elide 的距离、行号压实、缩放（v1 的 rail 已改用 window.js）
-node tests/test-window.mjs       # 固定行高、屏幕容量、焦点行窗口、窗口内滚动、带子收缩
-node tests/test-fold-tree.mjs    # 折叠树：分支摘要节点、省略段节点、强信号豁免
+node tests/test-window.mjs       # 固定行高、屏幕容量、焦点窗口、固定窗口索引滚动（indexView）
+node tests/test-fold-tree.mjs    # 折叠树：-N 分支标识、省略段数字、keyNode / 主干、强信号
 node tests/test-detail.mjs       # /detail 的焦点前后几轮、L2 摘要 / 回答预览
 node tests/test-local-panel.mjs  # 局部细节视图：整树 + 摘要卡、窄屏上下、点树只改焦点
 node tests/test-layout.mjs       # 列距、贴右缘、横线去重、被浮层盖住时收起
