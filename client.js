@@ -8961,8 +8961,8 @@ window.__ModuleLoader__.load({
 			 */
 			const stateOf = (node) => {
 				if (favorites.has(node.key)) return 'favorite'
-				// 树根是独立形状，但颜色 / 线型继承普通节点；不要跟着空节点的虚线走。
-				if (node.root === true) return 'normal'
+				// 树根是独立形状，但颜色 / 线型继承当前路径；不要跟着空节点的虚线走。
+				if (node.root === true) return 'current'
 				if (node.kind === 'empty') return 'empty'
 				const phase = phaseOf(node)
 				if (phase === 'hold' || phase === 'fade' || node.kind === 'unread') return 'unread'

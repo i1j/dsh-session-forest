@@ -159,7 +159,7 @@ If the window top lands on a branch head's next row, the window lifts one row to
 keep the head and hide the `…n…` instead. `maxBranchColumns` is enforced against real columns; over-budget
 automatic branches fall back to the vertical-connector spur + count, while manual branches and the current
 chain may exceed. Root nodes are their own node type with separate shape/icon
-settings; color and line style follow the normal node.
+settings; color and line style follow the current path.
 
 When a shape row uses a one-character icon, an **icon size** dropdown appears
 right below it; 0 follows the global value. Normal / L2 / L1 / compact / empty /

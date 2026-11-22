@@ -1160,7 +1160,7 @@ Claude 会话也一样：graft 的 `forkTurnOf` 看的是原始事件，合成�
 | CA-slim L1 操作摘要 | 折两角 + 所属角色的颜色 / 线型 | `l1Shape` + 角色字段 |
 | 原生压缩 | 三角 + 压缩色 / 压缩线型 | `nativeShape` + `compactColor` / `compactLine` |
 | 未读 | 所属压缩形状 + 绿色 + 虚线 | `unreadColor` / `unreadLine`；`graph.js` 按 `completed` 标 |
-| 根节点 | 独立形状 + 普通节点色 / 线型 | `treeRootShape` / `normalColor` / `normalLine` |
+| 根节点 | 独立形状 + 当前路径色 / 线型 | `treeRootShape` / `currentColor` / `currentLine` |
 | 普通空节点 | 独立形状 + 空节点色 / 线型 | `emptyShape` / `emptyColor` / `emptyLine` |
 | 收藏 | 固定类别（星形 + 各 CSS 图形 + 图片）+ 默认标记 / 收藏色 / 线型 / 只改颜色 | `favoriteDefault` / `favoriteImage` / `favoriteTintOnly` / `favoriteColor` / `favoriteLine` |
 | 正看着这一轮 | 实心填充 + 外发光 | `focused`（不换色） |
