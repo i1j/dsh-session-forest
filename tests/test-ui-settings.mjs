@@ -22,7 +22,7 @@
 import { check, h, loadClient, mount, report, tick } from './test-kit.mjs'
 
 const { __pure: pure } = await loadClient()
-const { SettingsCard, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, INK_ROWS, DOT_STEPS, LANE_STEPS, ICON_STEPS, BRANCH_COLUMNS, WHEEL_STEPS, ROW_STEPS, ROW_COUNTS, DOT, LANE, ICON, BRANCH, WHEEL, ROW, ROWS } = pure
+const { SettingsCard, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, FAVORITE_CATEGORIES, INK_ROWS, DOT_STEPS, LANE_STEPS, ICON_STEPS, BRANCH_COLUMNS, WHEEL_STEPS, ROW_STEPS, ROW_COUNTS, DOT, LANE, ICON, BRANCH, WHEEL, ROW, ROWS } = pure
 
 // ===== 第 1 步：假 store =====
 
@@ -79,7 +79,7 @@ console.log('用例 2：可写时每一项都在；默认读数是 18 行 / 24px
 	const store = fakeStore()
 	const card = open(store)
 	check(card.find((el) => el.props.role === 'status') === undefined, '可写时不该有"不可写"那行')
-	for (const label of ['行高', '显示行数', '节点直径', '列距', '图标字号', '侧栏按对话折叠', '显示话题边界', '压缩与摘要形状', '特殊形状', '颜色与线型', ...SHAPE_ROWS.map((row) => row.label), ...SPECIAL_SHAPE_ROWS.map((row) => row.label), ...INK_ROWS.map((row) => row.label)]) {
+	for (const label of ['行间距', '显示行数', '节点直径', '列距', '图标字号', '侧栏按对话折叠', '显示话题边界', '压缩与摘要形状', '特殊形状', '颜色与线型', ...SHAPE_ROWS.map((row) => row.label), ...SPECIAL_SHAPE_ROWS.map((row) => row.label), ...INK_ROWS.map((row) => row.label)]) {
 		check(card.byText(label) !== undefined, `设置卡上该有「${label}」这一项`)
 	}
 	// 八个数值框：行高、显示行数、最多分支、滚轮步长、节点直径、列距、图标字号、占位
@@ -106,11 +106,11 @@ console.log('用例 3：滑杆 / 开关写的是对的字段和档位值')
 		await tick()
 	}
 	// 用 `>` 按钮走档位；其余直接填值
-	const plus = card.find((el) => el.props['aria-label'] === '增大行高')
+	const plus = card.find((el) => el.props['aria-label'] === '增大行间距')
 	check(plus !== undefined, '行高该有增大按钮')
 	card.fire(plus, 'onClick')
 	await tick()
-	check(store.writes.some((one) => one[0] === 'set' && one[1] === 'rowHeight' && one[2] === ROW_STEPS[5]), `点增大行高该写 rowHeight=${ROW_STEPS[5]}，实际 ${JSON.stringify(store.writes)}`)
+	check(store.writes.some((one) => one[0] === 'set' && one[1] === 'rowSpacing' && one[2] === ROW_STEPS[7]), `点增大行间距该写 rowSpacing=${ROW_STEPS[7]}，实际 ${JSON.stringify(store.writes)}`)
 
 	store.writes.length = 0
 	await commit(rows, 4)
@@ -169,7 +169,7 @@ console.log('用例 4b：树根 Unicode 只写 treeRootChar，不串到其它节
 	const store = fakeStore()
 	const card = open(store)
 	const chars = card.findAll((el) => el.tag === 'input' && el.props.placeholder === 'Unicode / 填字')
-	check(chars.length === SHAPE_ROWS.length + SPECIAL_SHAPE_ROWS.length, `每个形状行一个字符框，实际 ${chars.length}`)
+	check(chars.length === SHAPE_ROWS.length + SPECIAL_SHAPE_ROWS.length + FAVORITE_CATEGORIES.length, `每个形状行一个字符框，实际 ${chars.length}`)
 	const rootInput = chars[SHAPE_ROWS.length + SPECIAL_SHAPE_ROWS.findIndex((row) => row.key === 'treeRoot')]
 	rootInput.value = 'X'
 	card.fire(rootInput, 'onChange', { target: rootInput })
@@ -181,6 +181,21 @@ console.log('用例 4b：树根 Unicode 只写 treeRootChar，不串到其它节
 }
 
 // ===== 第 6 步：用例 5 =====
+
+console.log('用例 4c：收藏类别与默认类别')
+{
+	const store = fakeStore()
+	const card = open(store)
+	check(card.byText('默认收藏类别') !== undefined, '收藏类别组该有默认类别选择')
+	for (const cat of FAVORITE_CATEGORIES) check(card.byText('收藏类别：' + cat.label) !== undefined, `收藏类别组该有 ${cat.label}`)
+	const pick = card.find((el) => el.tag === 'select' && el.props['aria-label'] === '默认收藏类别')
+	check(pick !== undefined, '默认收藏类别该是下拉框')
+	pick.value = 'circle'
+	card.fire(pick, 'onChange', { target: pick })
+	await tick()
+	check(store.writes.some((one) => one[1] === 'favoriteDefault' && one[2] === 'circle'), `默认类别该写 favoriteDefault=circle，实际 ${JSON.stringify(store.writes)}`)
+	card.unmount()
+}
 
 console.log('用例 5：颜色 / 线型 / 形状分属两组，各写各的字段')
 {

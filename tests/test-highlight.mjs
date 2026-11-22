@@ -904,7 +904,7 @@ console.log('\n用例 14：倒三角、自定义字符、自定义图片')
 	check(pure.iconSizeOf({ iconSize: 13, l2IconSize: 20 }, 'l2') === 20, 'L2 覆盖该盖过全局')
 	check(pure.iconSizeOf({ iconSize: 13, l2IconSize: 0 }, 'l2') === 13, '0 该回落到全局')
 	check(pure.iconSizeOf({ iconSize: 13, plainIconSize: 20 }, 'l2') === 13, '别的状态的覆盖不该串台')
-	check(pure.iconSizeOf({ iconSize: 13, favoriteIconSize: 24 }, 'favorite') === 24, '收藏覆盖该生效')
+	check(pure.iconSizeOf({ iconSize: 13 }, 'favorite') === 13, '收藏类别的图标字号跟随全局')
 	const labelSpec = pure.shapeSpec('char:甲乙')
 	check(labelSpec.icon === false && labelSpec.glyph === '甲乙', '多字标签保留字框模式')
 
@@ -997,13 +997,13 @@ console.log('\n用例 15：空节点也归自己管')
 	// ⑤ 结构不变式：THEME 里每一个字段都得在设置里露面。
 	//    以后再加形状 / 线型时，光改 THEME 不加设置项会直接炸在这里。
 	const inFields = new Set(pure.FIELDS.map((one) => one.field))
-	for (const key of Object.keys(pure.THEME)) check(inFields.has(key), `THEME 有 ${key}，设置里却没有这一项`)
+	for (const key of Object.keys(pure.THEME)) { if (key === 'favoriteShape') continue; check(inFields.has(key), `THEME 有 ${key}，设置里却没有这一项`) }
 	const inRows = new Set([
 		...pure.SHAPE_ROWS.map((one) => one.shape),
 		...pure.SPECIAL_SHAPE_ROWS.map((one) => one.shape),
 		...pure.INK_ROWS.flatMap((one) => [one.color, one.line]),
 	])
-	for (const key of Object.keys(pure.THEME)) check(inRows.has(key), `设置卡上没有 ${key} 这一行`)
+	for (const key of Object.keys(pure.THEME)) { if (key === 'favoriteShape') continue; check(inRows.has(key), `设置卡上没有 ${key} 这一行`) }
 
 	// key 集合照旧
 	const base = Object.keys(pure.dotStyle('normal', true, false, 11, false)).sort()

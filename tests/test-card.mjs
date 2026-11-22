@@ -92,7 +92,7 @@ function openCard(node, extra) {
 }
 
 const FORK = '从这之后新开分支'
-const STAR = '收藏这个节点（树上变成黄色五角星）'
+const STAR = '收藏这个节点（使用默认收藏类别）'
 const DETACH = '把这条支线拆成独立的一棵树'
 const BLOCKED = '先保存或放弃这次改名'
 const DELETE = '删除这条支线：归档它和底下的全部分支（可在宿主的归档列表里恢复）'
@@ -228,6 +228,24 @@ console.log('用例 6：收藏按钮带节点 key；树根节点用 graph 给的
 }
 
 // ===== 第 9 步：用例 7 =====
+console.log('用例 6b：悬停星标列出取消收藏与收藏类别')
+{
+	const cats = [{ id: 'star', label: '星形' }, { id: 'circle', label: '圆形' }]
+	const { card, log, props } = openCard(a2, { favorites: new Set(['A:2']), favIcons: { 'A:2': 'star' }, favoriteCategories: cats, favoriteDefault: 'star', favCategoryStyle: (id) => id })
+	card.fire(card.byTitle('收藏类别 / 取消收藏'), 'onMouseEnter')
+	await tick()
+	check(card.byText('取消收藏') !== undefined && card.byText('圆形') !== undefined, '悬停星标该弹出取消收藏和类别列表')
+	card.fire(card.byText('圆形'), 'onClick')
+	await tick()
+	check(log.some((one) => one[0] === 'onFavorite' && one[1] === 'A:2' && one[2] === true && one[3] === 'circle'), `切类别该叫 onFavorite(key, true, circle)，实际 ${JSON.stringify(log)}`)
+	card.fire(card.byTitle('收藏类别 / 取消收藏'), 'onMouseEnter')
+	await tick()
+	card.fire(card.byText('取消收藏'), 'onClick')
+	check(log.some((one) => one[0] === 'onFavorite' && one[1] === 'A:2' && one[2] === false), '取消收藏该叫 onFavorite(key, false)')
+	void props
+	card.unmount()
+}
+
 console.log('用例 7：合并清单只在树根、展开、且有目标时露面')
 {
 	const targets = [{ tree: 2, root: 'Z', title: '另一棵', turns: 5, joined: false }]

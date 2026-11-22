@@ -82,16 +82,16 @@ HTTP、生命周期）→ 组件测试（`test-card.mjs` / `test-ui-settings.mjs
 node tests/test.mjs              # 真实会话日志跑整条渲染管线，--print 打印 ASCII 树
 node tests/test-highlight.mjs    # 高亮、hover intent、连线遮挡
 node tests/test-elide.mjs        # 旧 elide 的距离、行号压实、缩放（v1 的 rail 已改用 window.js）
-node tests/test-window.mjs       # 固定行高、屏幕容量、焦点窗口、固定窗口索引滚动（indexView）
-node tests/test-fold-tree.mjs    # 折叠树：-N、省略段、最后提问窗口、focusMode 焦点窗口、真实列预算、树根、折回分支
+node tests/test-window.mjs       # 行间距 + 节点直径、屏幕容量、焦点窗口、固定窗口索引滚动（indexView）
+node tests/test-fold-tree.mjs    # 折叠树：-N、省略段、最后提问窗口、focusMode 焦点窗口、真实列预算、根节点、折回分支
 node tests/test-detail.mjs       # /detail 的焦点前后几轮、L2 摘要 / 回答预览
 node tests/test-local-panel.mjs  # 局部细节视图：整树 + 摘要卡、窄屏上下、点树只改焦点
 node tests/test-layout.mjs       # 列距、贴右缘、横线去重、被浮层盖住时收起
 node tests/test-pointer.mjs      # 触摸设备：点按代替悬停、输入法、焦点守卫
-node tests/test-card.mjs         # 详情卡：两档、改名锁、输入法、收藏、合并清单、删除的两下确认（组件级）
+node tests/test-card.mjs         # 详情卡：两档、改名锁、输入法、收藏类别菜单、合并清单、删除确认（组件级）
 node tests/test-delete.mjs       # 删除 = 归档整条支线：删哪些、为什么删不了、先切到哪
-node tests/test-ui-settings.mjs  # 设置卡：每项都在、滑杆 / 开关 / 色值写对字段（组件级）
-node tests/test-marks.mjs        # 图例三层：CSS / Unicode / 图片优先级、旧值兼容、最近 15 个字符、话题开关、标识字号 / 分支大写 -N
+node tests/test-ui-settings.mjs  # 设置卡：每项 / 收藏类别都在，开关与字段写对（组件级）
+node tests/test-marks.mjs        # 图例三层、最近字符分节点、收藏类别样式、话题开关、分支标识
 node tests/test-contract.mjs     # 两半契约：设置字段与默认值、路由、SETTINGS_NS、__pure 无 undefined
 node tests/test-icon.mjs         # 自定义节点图片：只收 PNG、内容哈希、清理不误伤
 node tests/test-rewind.mjs       # 撤回：哪些轮该消失、哪些该成废弃支线

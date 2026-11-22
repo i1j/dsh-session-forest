@@ -44,19 +44,20 @@ console.log('用例 2：默认值 —— schema 的 default 和 FIELDS 的 fallb
 		const field = SETTINGS_SCHEMA.dict[spec.field]
 		if (field === undefined) continue
 		const hostDefault = field.meta.default
-		check(Object.is(hostDefault, spec.fallback), `${spec.field}：host 默认 ${JSON.stringify(hostDefault)}，浏览器默认 ${JSON.stringify(spec.fallback)} —— 两边要一起改（src/host/settings.js ↔ src/client/const.js / shapes.js PALETTE）`)
+		const same = hostDefault !== null && typeof hostDefault === 'object' ? JSON.stringify(hostDefault) === JSON.stringify(spec.fallback) : Object.is(hostDefault, spec.fallback)
+		check(same, `${spec.field}：host 默认 ${JSON.stringify(hostDefault)}，浏览器默认 ${JSON.stringify(spec.fallback)} —— 两边要一起改（src/host/settings.js ↔ src/client/const.js / shapes.js PALETTE）`)
 	}
 }
 
 console.log('用例 3：上下限 —— 滑杆的档位表不许超出 schema 认的范围，也不许比它窄')
 {
-	const row = SETTINGS_SCHEMA.dict.rowHeight.meta
+	const row = SETTINGS_SCHEMA.dict.rowSpacing.meta
 	const depth = SETTINGS_SCHEMA.dict.visibleDepth.meta
 	const dot = SETTINGS_SCHEMA.dict.dotSize.meta
 	const lane = SETTINGS_SCHEMA.dict.laneWidth.meta
 	const icon = SETTINGS_SCHEMA.dict.iconSize.meta
 	const columns = SETTINGS_SCHEMA.dict.maxBranchColumns.meta
-	check(row.min === pure.ROW.min && row.max === pure.ROW.max, `rowHeight：host ${row.min}..${row.max}，浏览器 ROW ${pure.ROW.min}..${pure.ROW.max}`)
+	check(row.min === pure.ROW.min && row.max === pure.ROW.max, `rowSpacing：host ${row.min}..${row.max}，浏览器 ROW ${pure.ROW.min}..${pure.ROW.max}`)
 	check(depth.max === pure.ROWS.max, `visibleDepth：host max ${depth.max}，浏览器 ROWS.max ${pure.ROWS.max}`)
 	check(dot.min === pure.DOT.min && dot.max === pure.DOT.max, `dotSize：host ${dot.min}..${dot.max}，浏览器 DOT ${pure.DOT.min}..${pure.DOT.max}`)
 	check(lane.min === pure.LANE.min && lane.max === pure.LANE.max, `laneWidth：host ${lane.min}..${lane.max}，浏览器 LANE ${pure.LANE.min}..${pure.LANE.max}`)

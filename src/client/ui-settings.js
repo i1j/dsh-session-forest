@@ -4,14 +4,14 @@
  * 容器归我们自己画：宿主只铺一个 `<ul>` 再按 namespace 派发，所以根元素**必须是 `<li>`**。
  */
 import { h, react } from './runtime.js'
-import { GLYPH_STORE_MAX, ICON_EDGE, LINES, PICK_SHAPES, PICTURE, favShape, preview, shapeSpec } from './shapes.js'
+import { CUSTOM, GLYPH_STORE_MAX, ICON_EDGE, LINES, PICK_SHAPES, PICTURE, favShape, preview, shapeSpec } from './shapes.js'
 import { upload } from './icon-upload.js'
 import { readRecentChars, rememberChar } from './labels.js'
 import { HexField } from './ui-detail.js'
 import { useObservable } from './hooks.js'
 import { useColorScheme } from './theme.js'
 import { useHover } from './pointer.js'
-import { FIELDS, ICON_OVERRIDES, ICON_STEPS, INK_ROWS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, iconSizeOf, shapeLayersOf, themeFrom } from './settings-model.js'
+import { FAVORITE_CATEGORIES, FIELDS, ICON_OVERRIDES, ICON_STEPS, INK_ROWS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, favoriteDefaultOf, favoriteStyleOf, iconSizeOf, shapeLayersOf, themeFrom } from './settings-model.js'
 
 /**
  * 宿主设置卡片的设计令牌，照抄 ui-settings-plugins 的 PluginCard / fields。
@@ -339,18 +339,19 @@ export function SettingsCard(props) {
 	const [recent, setRecent] = react.useState(() => {
 		const out = {}
 		for (const row of [...SHAPE_ROWS, ...SPECIAL_SHAPE_ROWS]) out[row.char] = readRecentChars(row.char)
+		for (const cat of FAVORITE_CATEGORIES) { const field = 'favoriteStyles.' + cat.id; out[field] = readRecentChars(field) }
 		return out
 	})
 	const recentOf = (field) => (Array.isArray(recent[field]) ? recent[field] : [])
 	const remember = (field, one) => setRecent((now) => Object.assign({}, now, { [field]: rememberChar(field, one) }))
 	const composing = react.useRef(false)
 	/** 拼字落地：按码点裁到上限再写进设置。空了就清掉这一项，回到默认。 */
-	const land = (field, raw) => {
+	const land = (field, raw, commit = put) => {
 		const cut = [...String(raw)].slice(0, GLYPH_STORE_MAX).join('').trim()
 		setGlyph({ field, value: cut })
-		if (cut === '') put(field, '')
+		if (cut === '') commit(field, '')
 		else {
-			put(field, cut)
+			commit(field, cut)
 			remember(field, cut)
 		}
 	}
@@ -360,7 +361,7 @@ export function SettingsCard(props) {
 		for (const one of ICON_OVERRIDES) values[one.field] = valueOf(one.field)
 		return iconSizeOf(values, state)
 	}
-	const cssShapes = (field, now, color, dashed, extra, iconPx = iconSizeFor()) =>
+	const cssShapes = (field, now, color, dashed, extra, iconPx = iconSizeFor(), pick = put) =>
 		h('div', { key: 'sp', style: S.picks }, [
 			// 额外那几格：目前只有收藏那一行的五角星。它**故意不在 SHAPES 里**
 			// （进了就会出现在四个角色的选择器里，"哪个是收藏"当场失效），
@@ -369,20 +370,20 @@ export function SettingsCard(props) {
 				h('button', {
 					key: one, type: 'button', disabled: !on, title: one,
 					style: S.chip(now === one, on),
-					onClick: () => put(field, one),
+					onClick: () => pick(field, one),
 				}, preview(one, color, 13, dashed, favShape(one), undefined, iconPx)),
 			),
 			...PICK_SHAPES.map((one) =>
 				h('button', {
 					key: one.value, type: 'button', disabled: !on, title: one.value,
 					style: S.chip(now === one.value, on),
-					onClick: () => put(field, one.value),
+					onClick: () => pick(field, one.value),
 				}, preview(one.value, color, 13, dashed, undefined, undefined, iconPx)),
 			),
 		])
 
 	/** 字符覆盖：一个输入框 + 全局最近 15 个。单字符是图标，多字符是带框标签。 */
-	const charPicker = (field, now) => h('div', { key: 'ch', style: S.inline }, [
+	const charPicker = (field, now, commit = put) => h('div', { key: 'ch', style: S.inline }, [
 		h('span', { key: 'l', style: S.inlineLabel }, '字符'),
 		// Unicode 图标 / 填字：单个字符或 emoji 直接画成图标；两个字以上变成带框标签。
 		// ⚠️ 这个框和详情卡里那个「字」框是**同一套规矩**，别只改一边：
@@ -400,7 +401,7 @@ export function SettingsCard(props) {
 			onCompositionStart: () => { composing.current = true },
 			onCompositionEnd: (event) => {
 				composing.current = false
-				land(field, event.target.value)
+				land(field, event.target.value, commit)
 			},
 			onBlur: () => {
 				composing.current = false
@@ -408,7 +409,7 @@ export function SettingsCard(props) {
 			},
 			onChange: (event) => {
 				if (composing.current) return setGlyph({ field, value: event.target.value })
-				land(field, event.target.value)
+				land(field, event.target.value, commit)
 			},
 		}),
 		h('div', { key: 'recent', style: S.recent }, recentOf(field).map((one) => h('button', {
@@ -416,14 +417,14 @@ export function SettingsCard(props) {
 			style: S.chip(now === one, on),
 			onClick: () => {
 				setGlyph({ field, value: one })
-				put(field, one)
+				commit(field, one)
 				remember(field, one)
 			},
 		}, one))),
 	])
 
 	/** 图片覆盖：一个上传入口。选完在浏览器里缩成 PNG 再交给 host，见 shrink()。 */
-	const imagePicker = (field, now, color, iconPx = iconSizeFor()) => h('div', { key: 'im', style: S.inline }, [
+	const imagePicker = (field, now, color, iconPx = iconSizeFor(), commit = put) => h('div', { key: 'im', style: S.inline }, [
 		h('span', { key: 'l', style: S.inlineLabel }, '图片'),
 		h('label', {
 			key: 'img',
@@ -442,7 +443,7 @@ export function SettingsCard(props) {
 					const file = event.target.files && event.target.files[0]
 					event.target.value = '' // 同一个文件再传一次也要触发
 					if (file === undefined || file === null) return
-					write(() => upload(file).then((value) => put(field, value)))
+					write(() => upload(file).then((value) => commit(field, value)))
 				},
 			}),
 		]),
@@ -450,7 +451,7 @@ export function SettingsCard(props) {
 			? h('button', {
 				key: 'rm', type: 'button', disabled: !on, title: '移除图片',
 				style: S.chip(false, on),
-				onClick: () => put(field, ''),
+				onClick: () => commit(field, ''),
 			}, '×')
 			: null,
 	])
@@ -538,6 +539,50 @@ export function SettingsCard(props) {
 		])
 	}
 
+	// ===== 收藏类别 =====
+	// 类别 id 就是它默认代表的形状；每个类别可以单独换 CSS / Unicode / 图片。
+	// 这不会重写收藏点本身：点上的 favoriteIcon 存的是类别 id，换样式时整类一起换。
+	const categoryStyles = () => {
+		const raw = valueOf('favoriteStyles')
+		return raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+	}
+	const categoryStyle = (id) => favoriteStyleOf({ favoriteStyles: categoryStyles(), favoriteDefault: valueOf('favoriteDefault') }, id)
+	const categoryChar = (style) => (typeof style === 'string' && style.startsWith(CUSTOM) ? style.slice(CUSTOM.length) : '')
+	const categoryImage = (style) => (typeof style === 'string' && style.startsWith(PICTURE) ? style : '')
+	const setCategoryStyle = (id, value) => {
+		const next = Object.assign({}, categoryStyles())
+		if (value === '' || value === id) delete next[id]
+		else next[id] = value
+		put('favoriteStyles', next)
+	}
+	const favoriteCategoryRow = (cat) => {
+		const field = 'favoriteStyles.' + cat.id
+		const style = categoryStyle(cat.id)
+		const commit = (_field, value) => setCategoryStyle(cat.id, value)
+		const tint = valueOf('favoriteColor')
+		return h('div', { key: 'fav-' + cat.id, style: S.field }, [
+			head('收藏类别：' + cat.label, '', []),
+			h('div', { key: 'sh', style: S.inline }, [
+				h('span', { key: 'l', style: S.inlineLabel }, '图标'),
+				cssShapes(field, style, tint, false, cat.id === 'star' ? ['star'] : [], undefined, commit),
+			]),
+			charPicker(field, categoryChar(style), commit),
+			imagePicker(field, categoryImage(style), tint, undefined, commit),
+		])
+	}
+	const favoriteDefaultRow = () => {
+		const now = valueOf('favoriteDefault')
+		return h('div', { key: 'fav-default', style: S.field }, [
+			h('div', { key: 'hd', style: S.fieldLine }, [
+				h('label', { key: 'l', style: S.label }, '默认收藏类别'),
+				h('select', {
+					key: 'v', value: now, disabled: !on, style: S.select(on), 'aria-label': '默认收藏类别',
+					onChange: (event) => put('favoriteDefault', event.target.value),
+				}, FAVORITE_CATEGORIES.map((cat) => h('option', { key: cat.id, value: cat.id }, cat.label))),
+			]),
+		])
+	}
+
 	/** 一组设置：标题 + 一句解释 + 若干行。 */
 	const group = (key, title, hint, rows) => h('div', { key: `g-${key}`, style: S.group }, [
 		h('p', { key: 't', style: S.groupTitle }, title),
@@ -562,7 +607,8 @@ export function SettingsCard(props) {
 					...FIELDS.filter((spec) => spec.kind === 'range' && spec.group !== 'iconSize').map(row),
 					...FIELDS.filter((spec) => spec.kind === 'switch').map(flag),
 					group('shape', '压缩与摘要形状', '每行三层：CSS 形状打底，Unicode 覆盖优先级更高，图片再盖住前两者；清空覆盖就退回下一层。', SHAPE_ROWS.map(shapeRow)),
-					group('special', '特殊形状', '空节点和收藏不是压缩状态，但同样可以挑形状。', SPECIAL_SHAPE_ROWS.map(shapeRow)),
+					group('special', '特殊形状', '空节点和根节点不是压缩状态，但同样可以挑形状。', SPECIAL_SHAPE_ROWS.map(shapeRow)),
+					group('favorite', '收藏类别', '每个 CSS 图形就是一个收藏类别；也可以给类别填 Unicode 或图片。点击收藏使用默认类别，悬停星标可切换。', [favoriteDefaultRow(), ...FAVORITE_CATEGORIES.map(favoriteCategoryRow)]),
 					group('ink', '颜色与线型', '颜色和线型画在节点形状的轮廓上；图片形状没有轮廓，线型对它不生效。', INK_ROWS.map(inkRow)),
 					failed === '' ? null : h('p', { key: 'e', style: S.note, role: 'status' }, `保存失败：${failed}`),
 					on ? null : h('p', { key: 'w', style: S.note, role: 'status' }, `设置暂时不可写（状态 ${state.status || '未连接'}，模式 ${state.mode || '未知'}）。树按默认值画。`),

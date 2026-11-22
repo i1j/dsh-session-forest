@@ -29,7 +29,7 @@ export function installDiagnostics(facts) {
 			藏起几行: `上 ${view.topHidden} / 下 ${view.bottomHidden}`,
 			淡出几个: [...view.shown].filter((node) => view.dimOf.get(node) > 0).length,
 			尺寸: `点 ${dotBase}px / 列 ${laneBase}px`,
-			设置: `行高=${tuned.rowHeight} 行数=${tuned.visibleDepth} 点=${tuned.dotSize} 列=${tuned.laneWidth} 图标=${tuned.iconSize} 可写=${settings.writable} 状态=${settings.status} 模式=${settings.mode}`,
+			设置: `行间距=${tuned.rowSpacing} 行数=${tuned.visibleDepth} 点=${tuned.dotSize} 列=${tuned.laneWidth} 图标=${tuned.iconSize} 可写=${settings.writable} 状态=${settings.status} 模式=${settings.mode}`,
 			分支: picked.map(
 				(item) =>
 					`${shortId(item.id)} ← ${item.parentId ? shortId(item.parentId) : '根'} 岔路点=${item.forkTurn} 自有轮=${(item.turns || [])

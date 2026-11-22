@@ -531,7 +531,7 @@ function isChainHead(node) {
  *   有没有正在跑的；删不了就是 `{blocked: 原因}`
  */
 export function deletePlan(node) {
-	if (!node || node.entry === undefined) return { blocked: '树根空节点不是哪一轮，删不了；要清掉整棵树，逐条删它底下的分支' }
+	if (!node || node.entry === undefined) return { blocked: '根节点不是哪一轮，删不了；要清掉整棵树，逐条删它底下的分支' }
 	if (!isChainHead(node)) return { blocked: '只能删整条支线（从分支头那一轮起），日志删不了半截；要撤掉这几轮，用消息行上的撤回' }
 	const sessions = []
 	const seen = new Set()

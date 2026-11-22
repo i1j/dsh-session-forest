@@ -42,7 +42,8 @@ export function railLayout(box, scale, rows, maxColumn, widestOf, room, rowHeigh
 	const rowH = fixed ? rowHeight : Math.max(z.rowMin, Math.min(z.row, available / Math.max(1, rows)))
 	// 行高很小时，上下留白也要跟着夹：否则 8px 行高 + 6px pad 会把点算得比行还高。
 	const padY = Math.min(z.dotPad, rowH * 0.25)
-	const dotSize = Math.max(Math.min(z.dotMin, rowH * 0.8), Math.min(z.dot, rowH - padY))
+	// 行高 = 行间距 + 节点直径；给了固定行高时点径不再被行高二次压缩。
+	const dotSize = fixed && Number.isFinite(z.dot) && rowH >= z.dot + 2 ? z.dot : Math.max(Math.min(z.dotMin, rowH * 0.8), Math.min(z.dot, rowH - padY))
 	// ⚠️ 列距按**这棵树上真画出来最宽的那个形状**留，不能按点的直径留。
 	//    `Z.lane` 是圆点时代定的，只够放下 11px 的圆；收藏的五角星要 18.4px，
 	//    四角星（sparkle）更要 19.9px —— 硬塞进 17px 的列里，相邻两列就贴在一起。

@@ -6,7 +6,7 @@
  */
 import { BAND, BRANCH, DOT, ICON, LANE, ROW, ROWS, SETTINGS_NS, WHEEL } from './const.js'
 import { warn } from './net.js'
-import { CUSTOM, GLYPH_STORE_MAX, PICTURE, THEME, favShape, isLine, paletteOf, shapeSpec } from './shapes.js'
+import { CUSTOM, GLYPH_STORE_MAX, PICK_SHAPES, PICTURE, THEME, favShape, isLine, paletteOf, shapeSpec } from './shapes.js'
 
 /** 占位带子的档位：0..600px，每档 20。 */
 export const BANDS = Array.from({ length: (BAND.max - BAND.min) / BAND.step + 1 }, (_, i) => BAND.min + i * BAND.step)
@@ -30,7 +30,7 @@ export function rowsText(step) {
 }
 
 /** 固定行高的档位：8..48，每档 4。 */
-export const ROW_STEPS = [8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48]
+export const ROW_STEPS = [...new Set([...Array.from({ length: (ROW.max - ROW.min) / 2 + 1 }, (_, i) => ROW.min + i * 2), ROW.fallback])].sort((left, right) => left - right)
 
 /** 显示行数的档位：6..80，最后一格是"不限制"。 */
 export const ROW_COUNTS = Array.from({ length: ROWS.max - ROWS.min + 1 }, (_, i) => ROWS.min + i).concat([ROWS.off])
@@ -62,8 +62,7 @@ export const ICON_OVERRIDES = [
 	{ key: 'l1', field: 'l1IconSize', label: 'L1 操作', shape: 'l1Shape' },
 	{ key: 'compact', field: 'nativeIconSize', label: '原生压缩', shape: 'nativeShape' },
 	{ key: 'empty', field: 'emptyIconSize', label: '空节点', shape: 'emptyShape' },
-	{ key: 'treeRoot', field: 'treeRootIconSize', label: '树根', shape: 'treeRootShape' },
-	{ key: 'favorite', field: 'favoriteIconSize', label: '收藏', shape: 'favoriteShape' },
+	{ key: 'treeRoot', field: 'treeRootIconSize', label: '根节点', shape: 'treeRootShape' },
 ]
 
 /** 圆点直径：缺省 / 脏值都回到 11px。 */
@@ -101,9 +100,14 @@ export function iconSizeText(step) {
 }
 
 /** 固定行高：缺省 / 脏值都回到 24px。 */
-export function rowHeightOf(values) {
-	const raw = values === undefined || values === null ? undefined : values.rowHeight
+export function rowSpacingOf(values) {
+	const raw = values === undefined || values === null ? undefined : values.rowSpacing
 	return Math.max(ROW.min, Math.min(ROW.max, Number.isFinite(raw) ? raw : ROW.fallback))
+}
+
+/** 实际行高：行间距 + 节点直径。 */
+export function rowPitchOf(values) {
+	return rowSpacingOf(values) + dotPxOf(values)
 }
 
 /** 窗口行数：缺省 / 脏值都回到 18 行；0 = 不限制。 */
@@ -141,6 +145,33 @@ export const isShape = (value) => typeof value === 'string' && shapeSpec(value).
  *    于是"收藏默认形状"存成 star 之后读出来不合法，设置里改了跟没改一样。
  */
 export const isFavShape = (value) => typeof value === 'string' && favShape(value).value === value
+
+export const FAVORITE_CATEGORY_IDS = ['star', ...PICK_SHAPES.map((one) => one.value)]
+
+/** 收藏类别：类别 id 就是它默认代表的形状；样式可以另行覆盖。 */
+export const FAVORITE_CATEGORIES = FAVORITE_CATEGORY_IDS.map((id) => ({ id, label: id === 'star' ? '星形' : id }))
+
+/** 默认收藏类别。 */
+export function favoriteDefaultOf(values) {
+	const raw = values === undefined || values === null ? undefined : values.favoriteDefault
+	return FAVORITE_CATEGORY_IDS.includes(raw) ? raw : 'star'
+}
+
+/** 某个收藏类别当前用的图标样式。 */
+export function favoriteStyleOf(values, category) {
+	const id = FAVORITE_CATEGORY_IDS.includes(category) ? category : favoriteDefaultOf(values)
+	const styles = values === undefined || values === null ? undefined : values.favoriteStyles
+	const raw = styles && typeof styles === 'object' && !Array.isArray(styles) ? styles[id] : undefined
+	return isFavShape(raw) ? raw : id
+}
+
+/** 收藏类别样式表是否合法：对象，值只收形状 / char: / img:。 */
+export function isFavoriteStyles(value) {
+	if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+	for (const [key, one] of Object.entries(value)) if (!FAVORITE_CATEGORY_IDS.includes(key) || !isFavShape(one)) return false
+	return true
+}
+
 
 /** 一个值是不是"底座"的 CSS 形状：排除旧的 `char:` / `img:` 覆盖值。 */
 const isBaseShape = (row, value) => {
@@ -228,8 +259,7 @@ export const SHAPE_ROWS = [
 /** 不是压缩状态，但同样有形状的两个特殊节点。 */
 export const SPECIAL_SHAPE_ROWS = [
 	{ key: 'empty', label: '空节点', shape: 'emptyShape', char: 'emptyChar', image: 'emptyImage', hint: '空节点占位。' },
-	{ key: 'treeRoot', label: '树根', shape: 'treeRootShape', char: 'treeRootChar', image: 'treeRootImage', hint: '一棵树的起点；和空节点分开配置。' },
-	{ key: 'favorite', label: '收藏图标', shape: 'favoriteShape', char: 'favoriteChar', image: 'favoriteImage', extra: ['star'], hint: '盖在任何状态上的收藏记号。' },
+	{ key: 'treeRoot', label: '根节点', shape: 'treeRootShape', char: 'treeRootChar', image: 'treeRootImage', hint: '一棵树的起点；和空节点分开配置。' },
 ]
 
 /**
@@ -243,7 +273,7 @@ export const INK_ROWS = [
 	{ key: 'current', label: '当前路径', color: 'currentColor', line: 'currentLine', hint: '当前分支上的节点与连线；颜色和线型仍由这一行决定。' },
 	{ key: 'compact', label: '压缩节点', color: 'compactColor', line: 'compactLine', hint: '原生 /compact 压缩掉的那一轮。' },
 	{ key: 'unread', label: '未读节点', color: 'unreadColor', line: 'unreadLine', hint: '别的分支跑完了、你还没去看的那一轮。' },
-	{ key: 'empty', label: '空节点', color: 'emptyColor', line: 'emptyLine', hint: '树根的"新对话"占位节点。' },
+	{ key: 'empty', label: '空节点', color: 'emptyColor', line: 'emptyLine', hint: '根节点的"新对话"占位节点。' },
 	{ key: 'favorite', label: '收藏', color: 'favoriteColor', line: 'favoriteLine', hint: '收藏节点的默认颜色与描边线型。' },
 ]
 
@@ -255,9 +285,9 @@ export const INK_ROWS = [
  */
 export const FIELDS = [
 	// 固定行高和窗口行数是两个独立的纵向参数：行高管密度，行数管一次看多远。
-	{ field: 'rowHeight', kind: 'range', label: '行高', steps: ROW_STEPS, text: rowText, fallback: ROW.fallback,
+	{ field: 'rowSpacing', kind: 'range', label: '行间距', steps: ROW_STEPS, text: rowText, fallback: ROW.fallback,
 		accept: (value) => Number.isFinite(value) && value >= ROW.min && value <= ROW.max,
-		hint: '固定像素高；8px 很挤，24px 是默认，48px 很松。' },
+		hint: '相邻节点之间的距离；实际行高 = 行间距 + 节点直径。' },
 	{ field: 'visibleDepth', kind: 'range', label: '显示行数', steps: ROW_COUNTS, text: rowsText, fallback: ROWS.fallback,
 		accept: (value) => Number.isFinite(value) && value >= 0 && value <= ROWS.max,
 		hint: '窗口最多显示几行；屏幕放不下时在窗口内用滚轮移动，0 = 不限制。' },
@@ -290,6 +320,14 @@ export const FIELDS = [
 		hint: '左侧会话列表里，一棵树只占一行，分支收在树头底下，点箭头摊开。关掉就回到宿主原样，每条分支各占一行。' },
 	{ field: 'showTopicBoundary', kind: 'switch', label: '显示话题边界', fallback: true, accept: (value) => typeof value === 'boolean',
 		hint: '画话题切换处的折痕和断边；关掉后整棵树按一条连续对话链画。' },
+	// 旧字段只占 schema 位置，不参与 UI；避免旧 profile 让宿主因未知字段拒绝加载。
+	{ field: 'rowHeight', kind: 'legacy', fallback: 13, accept: (value) => Number.isFinite(value), hint: '' },
+	{ field: 'favoriteIconSize', kind: 'legacy', fallback: 0, accept: (value) => Number.isFinite(value), hint: '' },
+	{ field: 'favoriteShape', kind: 'legacy', fallback: 'star', accept: (value) => typeof value === 'string', hint: '' },
+	{ field: 'favoriteChar', kind: 'legacy', fallback: '', accept: (value) => typeof value === 'string', hint: '' },
+	{ field: 'favoriteImage', kind: 'legacy', fallback: '', accept: (value) => typeof value === 'string', hint: '' },
+	{ field: 'favoriteDefault', kind: 'favoriteDefault', fallback: 'star', accept: (value) => FAVORITE_CATEGORY_IDS.includes(value), hint: '' },
+	{ field: 'favoriteStyles', kind: 'favoriteStyles', fallback: {}, accept: isFavoriteStyles, hint: '' },
 	// 形状：每行三层，CSS 基准 + Unicode 覆盖 + 图片覆盖。形状选择器只写 CSS 那一层；
 	// char / image 字段留着给设置卡和 themeFrom 读，不混进 range / switch 的通用循环。
 	...SHAPE_ROWS.flatMap((row) => [

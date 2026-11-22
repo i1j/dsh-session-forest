@@ -105,8 +105,9 @@ console.log('用例 7：随机扫不变式')
 
 console.log('用例 8：行高 / 行数设置——缺省、边界、0 = 不限制')
 {
-	check(pure.rowHeightOf({}) === 24, `缺省行高该是 24，实际 ${pure.rowHeightOf({})}`)
-	check(pure.rowHeightOf({ rowHeight: 2 }) === 8 && pure.rowHeightOf({ rowHeight: 99 }) === 48, '行高该夹到 8..48')
+	check(pure.rowSpacingOf({}) === 13, `缺省行间距该是 13，实际 ${pure.rowSpacingOf({})}`)
+	check(pure.rowSpacingOf({ rowSpacing: 0 }) === 2 && pure.rowSpacingOf({ rowSpacing: 99 }) === 40, '行间距该夹到 2..40')
+	check(pure.rowPitchOf({ rowSpacing: 13, dotSize: 11 }) === 24, '行高 = 行间距 + 节点直径')
 	check(pure.visibleRows({}) === 18, `缺省行数该是 18，实际 ${pure.visibleRows({})}`)
 	check(pure.visibleRows({ visibleDepth: 0 }) === 0, '0 表示不限制')
 	check(pure.visibleRows({ visibleDepth: 999 }) === 80, '行数上限 80')

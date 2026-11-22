@@ -92,7 +92,7 @@ console.log('用例 2：会话中间 / 末尾的一轮、树根空节点 —— 
 	const last = deletePlan(nodeOf('B:4'))
 	check(typeof last.blocked === 'string' && last.blocked !== '', 'B:4 是 B 的末尾一轮，删不了')
 	const empty = deletePlan(root)
-	check(typeof empty.blocked === 'string' && empty.blocked.includes('空节点'), `树根空节点删不了，理由要说它是空节点，实际「${empty.blocked}」`)
+	check(typeof empty.blocked === 'string' && empty.blocked.includes('根节点'), `根节点删不了，理由要说它没有轮次，实际「${empty.blocked}」`)
 	check(deleteBlockedWhy(nodeOf('A:2')) === mid.blocked, 'deleteBlockedWhy 给的就是 plan.blocked')
 	check(typeof deletePlan(undefined).blocked === 'string' && typeof deletePlan(null).blocked === 'string', '没有节点也不许炸')
 }

@@ -109,9 +109,9 @@ marker 写在冷却 / 索引 / 拣选之前，所以索引为空或冷却中也�
 测试：`test-layout` 用例 9（8 组断言，变异过：去掉来回扫 / 横段不看第 7 参 / 核心不留 / 恒居中各红至少一条），
 用例 7 照旧绿。改了 `shapes.js` 的 `glyphBoxStyle`（卡上没列，挪框必须改它）。
 
-### ✅ T1  收藏 / 改名树根空节点时，所有树的空节点一起变                （2026-10-04）
+### ✅ T1  收藏 / 改名根节点空节点时，所有树的空节点一起变                （2026-10-04）
 
-树根空节点的 key 从常量 `root` 改成 `rootKeyOf(树 id)` = `root:<树根会话 id>`；`ROOT_KEY` 只剩前缀，
+根节点空节点的 key 从常量 `root` 改成 `rootKeyOf(树 id)` = `root:<根节点会话 id>`；`ROOT_KEY` 只剩前缀，
 判别走 `isRootKey`。**树 id 取 `treeOf` 的结果**（Rail 把 `treeOfSession(picked, groupOf, current)` 作为
 `buildGraph` 的第 5 个参数传进来），没有用卡上说的 `ordered[0]` / 最早 createdAt —— 原因：把一棵**更早**
 建的树并进来时，最早的那条是被并进来的那棵的根，空节点 key 会跟着变，原来起的名字就丢了；`treeOf` 给的

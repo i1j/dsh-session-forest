@@ -611,6 +611,8 @@ export function Detail(props) {
 	const text = labels[key] || fallback
 	const dirty = isDirty(draft, text)
 	const starred = shown && (props.favorites || new Set()).has(key)
+	const [favMenu, setFavMenu] = react.useState(false)
+	react.useEffect(() => { if (!shown) setFavMenu(false) }, [shown])
 
 	// 正在改名时，**整张卡锁住**：鼠标走开不关、换点不换。
 	// 否则手一滑划过别的点，刚敲的名字就没了 —— 而它连个"没保存"的提示都来不及给。
@@ -651,12 +653,12 @@ export function Detail(props) {
 		setDraft(null)
 	}
 
-	const button = (glyph, title, action, color) =>
-		h('span', {
+	const button = (glyph, title, action, color, extra) =>
+		h('span', Object.assign({
 			key: glyph, title,
 			style: Object.assign({ flex: '0 0 auto', cursor: 'pointer', color: color || C.muted, padding: '0 4px', fontSize: '13px' }, TAPPABLE),
 			onClick: (event) => { event.stopPropagation(); action() },
-		}, glyph)
+		}, extra || {}), glyph)
 
 	// 按不了的按钮**留在原地**灰掉，鼠标停上去说原因 —— 和合并单子里被拦下的那几行
 	// 同一套语言。直接藏起来的话，用户只会觉得"按钮怎么没了"，比看到理由更慌。
@@ -790,9 +792,13 @@ export function Detail(props) {
 			? blocked(starred ? '★' : '☆', '先保存或放弃这次改名')
 			: button(
 				starred ? '★' : '☆',
-				starred ? '取消收藏' : '收藏这个节点（树上变成黄色五角星）',
-				() => props.onFavorite(key, !starred),
+				starred ? '收藏类别 / 取消收藏' : '收藏这个节点（使用默认收藏类别）',
+				() => {
+					if (starred) setFavMenu((open) => !open)
+					else { setFavMenu(false); props.onFavorite(key, true, props.favoriteDefault) }
+				},
 				starred ? props.starInk : C.muted,
+				{ onMouseEnter: () => setFavMenu(true) },
 			),
 		// 删除：只在展开档，排最右、红色。能不能删、删哪些由 tree.js 的 deletePlan 定
 		// （只有支线头一个节点能删，删的是整条支线 = 归档）。**第一下不删**，摊开下面那行确认，
@@ -807,22 +813,7 @@ export function Detail(props) {
 					: button('✕', DELETE_TITLE, () => setConfirming(!confirming), DANGER),
 	])
 
-	// 收藏图标那一排。**只在收藏过的点上露面** —— 没收藏的话它改的是个看不见的东西。
-	// 改名改到一半时也收起来：那会儿只剩"保存 / 不保存"两条出路（见下面那段注释）。
-	const favIcons = props.favIcons || {}
-	const iconRow = !starred || dirty || !expanded ? null : h(FavIconRow, {
-		key: 'favicon',
-		value: favIcons[key],
-		color: props.starInk || C.muted,
-		// 「恢复默认」那一格要画出默认色本身，而 starInk 已经是"这个点自己的色"了
-		defaultInk: props.defaultInk,
-		ownColor: (props.favColors || {})[key],
-		onColor: (want) => props.onFavColor(key, want),
-		onHold: () => setTyping(true),
-		onDrop: () => setTyping(false),
-		onPick: (want) => props.onFavIcon(key, want),
-		onFail: (why) => setNote(`图标没换成：${why}`),
-	})
+	// 收藏图标由类别决定；这里不再给单个点单独挑图标。
 
 	// ===== 展开档：名字框 + 收藏图标 =====
 	//
@@ -853,7 +844,6 @@ export function Detail(props) {
 			word('不保存', '丢掉这次改名', () => { setDraft(null); setTyping(false); setExpanded(false) }),
 			word('保存', '保存这个名字（回车也行）', () => { commit(draft); setTyping(false); setExpanded(false) }, true),
 		]),
-		iconRow,
 	]
 
 	// ===== 删除的确认行 =====
@@ -871,6 +861,22 @@ export function Detail(props) {
 			setExpanded(false)
 			if (typeof props.onDelete === 'function') props.onDelete(node, plan)
 		}, DANGER),
+	])
+
+	// 收藏类别菜单：悬停星标时列出“取消收藏 + 各收藏类别”。
+	const favCategories = Array.isArray(props.favoriteCategories) ? props.favoriteCategories : []
+	const favMenuNode = !shown || !favMenu ? null : h('div', {
+		key: 'favmenu',
+		style: Object.assign({ position: 'absolute', right: 0, top: '100%', marginTop: '4px', width: '100%', maxHeight: '40vh', overflowY: 'auto', background: C.card, border: `1px solid ${C.line}`, borderRadius: '7px', boxShadow: '0 6px 20px rgba(0,0,0,.45)', padding: '4px', zIndex: 4, overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch' }, NO_ZOOM),
+		onMouseEnter: () => setFavMenu(true),
+		onClick: (event) => event.stopPropagation(),
+	}, [
+		starred ? h('button', { key: 'off', type: 'button', onClick: () => { setFavMenu(false); props.onFavorite(key, false) }, style: { display: 'block', width: '100%', padding: '4px 6px', border: 0, borderRadius: '4px', background: 'transparent', color: C.text, textAlign: 'left', font: '12.5px/1.5 inherit', cursor: 'pointer' } }, '取消收藏') : null,
+		...favCategories.map((cat) => h('button', {
+			key: cat.id, type: 'button', title: cat.label,
+			onClick: () => { setFavMenu(false); props.onFavorite(key, true, cat.id) },
+			style: { display: 'flex', alignItems: 'center', gap: '7px', width: '100%', padding: '3px 6px', border: 0, borderRadius: '4px', background: 'transparent', color: C.text, textAlign: 'left', font: '12.5px/1.5 inherit', cursor: 'pointer' },
+		}, [preview(props.favCategoryStyle ? props.favCategoryStyle(cat.id) : cat.id, props.starInk || C.muted, 16, false, favShape(props.favCategoryStyle ? props.favCategoryStyle(cat.id) : cat.id, 1)), h('span', { key: 't' }, cat.label)])),
 	])
 
 	return h(
@@ -913,6 +919,7 @@ export function Detail(props) {
 		head,
 		noteLine,
 		body,
+		favMenuNode,
 		confirmLine,
 		!shown || !expanded || !merging || dirty ? null : h(MergeList, {
 			key: 'merge',

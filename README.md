@@ -55,7 +55,12 @@ In the session list on the left, a tree takes up one row: branches tuck under
 the root, and a chevron at the front of the row unfolds them. While folded, the
 row shows how many conversations the tree holds; a blue dot on the chevron means
 a branch inside is still running, a green one means it finished while you
-weren't looking. Prefer the flat list? Turn off **Fold sidebar by conversation**
+weren't looking. Prefer the flat list? Turn off **Favorite categories:** every CSS shape is a category, and each category can
+use its own Unicode or image. Pick a default category; clicking ☆ files the node
+under it. Hover a starred ★ to get “remove favorite + category list” and switch
+or clear the category.
+
+**Fold sidebar by conversation**
 in settings.
 
 ## Every node has a card
@@ -134,6 +139,7 @@ return only goes to the latest turn of the current branch. A cut top keeps the
 fisheye fade, without a text hint. `railBand` is an upper bound and shrinks to the
 tree's actual width.
 
+The setting is **row spacing**: effective row height = row spacing + node diameter.
 The whole tree now uses one display window: the five nodes before the latest
 question, plus three nodes either side of an explicit click. Everything else
 shows only key nodes; hidden runs collapse to a count (`7`, or lowercase `n`
@@ -143,12 +149,12 @@ mark (`-3`; uppercase `-N` beyond nine). Open branches make the corner itself a 
 (tooltip: fold branch), with no extra glyph; it overrides unread/favorite
 signals. `maxBranchColumns` is enforced against real columns; over-budget
 automatic branches fall back to `-N`, while manual branches and the current
-chain may exceed. Tree roots are their own node type with separate shape/icon
+chain may exceed. Root nodes are their own node type with separate shape/icon
 settings.
 
 When a shape row uses a one-character icon, an **icon size** dropdown appears
 right below it; 0 follows the global value. Normal / L2 / L1 / compact / empty /
-favorite each have their own override.
+root each have their own override.
 
 **Fold sidebar by conversation** switches the session list back to the host's
 flat layout, one row per branch, when turned off. **Show topic boundary** is on

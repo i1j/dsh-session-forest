@@ -35,8 +35,13 @@ console.log('用例 1：三层优先级与清空回退')
 	const clearImage = shapeLayersOf(row, { plainShape: 'diamond', plainChar: '◆', plainImage: '' }, { plainShape: true, plainChar: true, plainImage: true })
 	check(clearImage.effective === 'char:◆', `清空图片该退回 Unicode，实际 ${clearImage.effective}`)
 
-	const favorite = shapeLayersOf(SPECIAL_SHAPE_ROWS.find((row) => row.key === 'favorite'), { favoriteShape: 'star' }, { favoriteShape: true })
-	check(favorite.shape === 'star' && favorite.effective === 'star', `收藏默认该是 star，实际 ${JSON.stringify(favorite)}`)
+	const categories = pure.FAVORITE_CATEGORIES
+	check(categories.some((cat) => cat.id === 'star') && categories.length > 1, '收藏类别要有 star 和各个 CSS 图形')
+	check(pure.favoriteDefaultOf({}) === 'star' && pure.favoriteStyleOf({ favoriteStyles: { star: 'char:X' } }, 'star') === 'char:X', '默认类别 / 类别样式要能分别取到')
+	check(pure.FAVORITE_CATEGORY_IDS.includes('circle') && pure.FAVORITE_CATEGORY_IDS.includes('fold2'), 'CSS 图形都该成为收藏类别')
+	check(pure.favoriteDefaultOf({ favoriteDefault: 'circle' }) === 'circle' && pure.favoriteDefaultOf({ favoriteDefault: 'nope' }) === 'star', '默认收藏类别该夹回 star')
+	check(pure.favoriteStyleOf({ favoriteStyles: { circle: image } }, 'circle') === image && pure.favoriteStyleOf({ favoriteStyles: { circle: 'char:○' } }, 'square') === 'square', '类别样式独立，认不得的类别回到默认')
+	check(pure.isFavoriteStyles({ circle: 'char:○', star: image }) && !pure.isFavoriteStyles({ circle: 'nope' }), '类别样式表只收合法形状 / char / img')
 	console.log('  CSS / Unicode / 图片按优先级合成；清空上层退回下层')
 }
 
@@ -57,7 +62,7 @@ console.log('用例 2：旧值兼容与 Rail 的最终形状')
 	const rootOnly = themeFrom({ treeRootChar: 'X' }, { treeRootChar: true })
 	check(rootOnly.treeRootShape === 'char:X', `树根 Unicode 只该改 treeRootShape，实际 ${rootOnly.treeRootShape}`)
 	const untouched = themeFrom({}, {})
-	for (const field of ['plainShape', 'l2Shape', 'l1Shape', 'nativeShape', 'emptyShape', 'favoriteShape']) {
+	for (const field of ['plainShape', 'l2Shape', 'l1Shape', 'nativeShape', 'emptyShape']) {
 		check(rootOnly[field] === untouched[field], `树根 Unicode 不能污染 ${field}，实际 ${rootOnly[field]}`)
 	}
 	const pictured = themeFrom({ plainImage: image }, { plainImage: true })

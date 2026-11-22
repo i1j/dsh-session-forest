@@ -15,7 +15,7 @@ export const SETTINGS_NS = 'dsh-session-forest'
 export const BAND = { min: 0, max: 600, step: 20, fallback: 240 }
 
 /** 固定行高（像素）。8 = 很挤，48 = 很松。 */
-export const ROW = { min: 8, max: 48, fallback: 24 }
+export const ROW = { min: 2, max: 40, fallback: 13 }
 
 /** 窗口最多显示几行；0 = 不限制。 */
 export const ROWS = { min: 6, max: 80, fallback: 18, off: 0 }

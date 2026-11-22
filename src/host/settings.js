@@ -37,7 +37,9 @@ const live = (schema) => schema.extra('volatile', true)
  */
 const FIELDS = {
 	// ⚠️ 上限 / 默认值和浏览器半 const.js 的 ROWS / ROW 必须一致（test-contract.mjs 逐项核对）
-	rowHeight: Schema.natural().min(8).max(48).default(24).description('导轨固定行高（像素）；8 = 很挤，48 = 很松'),
+	// 旧版字段：只为了让已经写进 profile 的旧配置还能通过 schema，运行时完全忽略。
+	rowHeight: Schema.natural().min(2).max(48).default(13).description('旧版行高（已废弃，忽略）'),
+	rowSpacing: Schema.natural().min(2).max(40).default(13).description('相邻节点之间的行间距（像素）；实际行高 = 行间距 + 节点直径'),
 	visibleDepth: Schema.natural().max(80).default(18).description('窗口最多显示几行；0 = 不限制，超出屏幕容量时用滚轮在窗口内移动'),
 	maxBranchColumns: Schema.natural().max(20).default(5).description('最多展开几列；超出的自动分支折成 -N，0 = 不限制'),
 	wheelStep: Schema.natural().min(1).max(20).default(3).description('导轨滚轮一次移动几行'),
@@ -50,8 +52,7 @@ const FIELDS = {
 	l1IconSize: Schema.natural().max(32).default(0).description('L1 操作摘要 Unicode 图标字号；0 = 跟随全局'),
 	nativeIconSize: Schema.natural().max(32).default(0).description('原生压缩 Unicode 图标字号；0 = 跟随全局'),
 	emptyIconSize: Schema.natural().max(32).default(0).description('空节点 Unicode 图标字号；0 = 跟随全局'),
-	treeRootIconSize: Schema.natural().max(32).default(0).description('树根 Unicode 图标字号；0 = 跟随全局'),
-	favoriteIconSize: Schema.natural().max(32).default(0).description('收藏图标字号；0 = 跟随全局'),
+	treeRootIconSize: Schema.natural().max(32).default(0).description('根节点 Unicode 图标字号；0 = 跟随全局'),
 	railBand: Schema.natural().max(600).default(240).description('聊天区右侧给会话森林留的带子宽度（像素）；0 = 不留'),
 	sidebarFold: Schema.boolean().default(true).description('左侧会话列表按会话森林折叠：一棵树一行，分支收在树头底下'),
 	showTopicBoundary: Schema.boolean().default(true).description('显示话题边界：切换处的折痕与断边；关掉后按连续对话链画'),
@@ -71,9 +72,9 @@ const FIELDS = {
 	emptyShape: Schema.string().default('circle').description('空节点的 CSS 基准形状'),
 	emptyChar: Schema.string().default('').description('空节点的 Unicode 覆盖；空 = 不用'),
 	emptyImage: Schema.string().default('').description('空节点的图片覆盖；空 = 不用'),
-	treeRootShape: Schema.string().default('hexagon').description('树根的 CSS 基准形状'),
-	treeRootChar: Schema.string().default('').description('树根的 Unicode 覆盖；空 = 不用'),
-	treeRootImage: Schema.string().default('').description('树根的图片覆盖；空 = 不用'),
+	treeRootShape: Schema.string().default('hexagon').description('根节点的 CSS 基准形状'),
+	treeRootChar: Schema.string().default('').description('根节点的 Unicode 覆盖；空 = 不用'),
+	treeRootImage: Schema.string().default('').description('根节点的图片覆盖；空 = 不用'),
 	// 颜色 + 线型一维：只表达已阅 / 未阅 / 当前 / 空节点。
 	// ⚠️ default 只是"存进配置文件时的样子"；真正画树用的是浏览器半的 themeFrom：
 	// 没被用户亲手改过的，按默认值现算。
@@ -85,13 +86,17 @@ const FIELDS = {
 	compactLine: Schema.string().default('solid').description('压缩节点的线型：solid / dashed'),
 	unreadColor: Schema.string().default('#3fb950').description('未读节点的颜色：别的分支跑完了你还没看的那一轮'),
 	unreadLine: Schema.string().default('dashed').description('未读节点的线型：solid / dashed'),
-	emptyColor: Schema.string().default('#58a6ff').description('树根那个"新对话"空节点的颜色'),
+	emptyColor: Schema.string().default('#58a6ff').description('根节点那个"新对话"空节点的颜色'),
 	emptyLine: Schema.string().default('dashed').description('空节点的线型：solid / dashed'),
 	favoriteColor: Schema.string().default('#ffd43b').description('收藏节点的默认颜色；描边和填充都是它，填充只是半透明版'),
 	favoriteLine: Schema.string().default('solid').description('收藏图标的描边线型：solid / dashed'),
-	favoriteShape: Schema.string().default('star').description('收藏节点的 CSS 基准图标；star = 五角星'),
-	favoriteChar: Schema.string().default('').description('收藏图标的 Unicode 覆盖；空 = 不用'),
-	favoriteImage: Schema.string().default('').description('收藏图标的图片覆盖；空 = 不用'),
+	// 旧版收藏单图标字段：保留 schema 兼容，运行时忽略。
+	favoriteIconSize: Schema.natural().max(32).default(0).description('旧版收藏图标字号（已废弃，忽略）'),
+	favoriteShape: Schema.string().default('star').description('旧版收藏图标形状（已废弃，忽略）'),
+	favoriteChar: Schema.string().default('').description('旧版收藏 Unicode（已废弃，忽略）'),
+	favoriteImage: Schema.string().default('').description('旧版收藏图片（已废弃，忽略）'),
+	favoriteDefault: Schema.string().default('star').description('默认收藏类别 id'),
+	favoriteStyles: Schema.dict(Schema.string()).default({}).description('每个收藏类别自己的图标样式：形状 id / char:<字> / img:<id>'),
 }
 
 export const SETTINGS_SCHEMA = Schema.object(Object.fromEntries(Object.entries(FIELDS).map(([name, field]) => [name, live(field)])))
