@@ -1215,7 +1215,7 @@ export function dotStyle(kind, active, hover, size, focused, theme, alpha, star,
 	// 要分明暗两版，而 dotStyle 手里只有 theme、不知道现在是明是暗。
 	// 收藏的形状由 `starSkin` 一起带过来（用户能在详情卡里换图标）；
 	// 老调用方只传 `{accent, ink, fill}` 的话退回五角星。
-	const shape = star === undefined ? shapeOf(kind, active, theme, undefined, shapeOverride) : star.shape || STAR
+	const shape = star === undefined ? shapeOf(kind, active, theme, undefined, shapeOverride) : star.keepShape === true ? shapeOf(kind, active, theme, undefined, shapeOverride) : star.shape || STAR
 	const skin = star === undefined ? (ink || inkOf(kind, active, focused, theme)) : star
 	const { accent, ink: inkColor, fill } = skin
 	// 多边形 / 字 / 图片都不靠这个 <span> 的 border+background 成形：

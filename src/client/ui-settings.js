@@ -4,6 +4,7 @@
  * 容器归我们自己画：宿主只铺一个 `<ul>` 再按 namespace 派发，所以根元素**必须是 `<li>`**。
  */
 import { h, react } from './runtime.js'
+import { C } from './const.js'
 import { CUSTOM, GLYPH_STORE_MAX, ICON_EDGE, LINES, PICK_SHAPES, PICTURE, favShape, preview, shapeSpec } from './shapes.js'
 import { upload } from './icon-upload.js'
 import { readRecentChars, rememberChar } from './labels.js'
@@ -541,15 +542,29 @@ export function SettingsCard(props) {
 	// ===== 收藏类别 =====
 	// 类别固定：星形 + 所有 CSS 形状 + 最后一个图片类。没有每类单独的图标设置。
 	const favoriteDefaultRow = () => {
-		const now = valueOf('favoriteDefault')
+		const current = valueOf('favoriteDefault')
+		const image = valueOf('favoriteImage')
+		const tint = valueOf('favoriteColor')
+		const values = { favoriteDefault: current, favoriteImage: image }
 		return h('div', { key: 'fav-default', style: S.field }, [
-			h('div', { key: 'hd', style: S.fieldLine }, [
-				h('label', { key: 'l', style: S.label }, '默认收藏类别'),
-				h('select', {
-					key: 'v', value: now, disabled: !on, style: S.select(on), 'aria-label': '默认收藏类别',
-					onChange: (event) => put('favoriteDefault', event.target.value),
-				}, FAVORITE_CATEGORIES.map((cat) => h('option', { key: cat.id, value: cat.id }, cat.label))),
-			]),
+			head('默认收藏标记', '', []),
+			h('div', { key: 'markers', style: { display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '4px' } },
+				FAVORITE_CATEGORIES.map((cat) => {
+					const style = favoriteStyleOf(values, cat.id)
+					const picked = current === cat.id
+					return h('button', {
+						key: cat.id, type: 'button', title: cat.label, 'aria-label': '默认收藏标记：' + cat.label,
+						style: {
+							display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+							width: '26px', height: '26px', padding: 0, cursor: 'pointer',
+							background: 'transparent', borderWidth: '1px', borderStyle: 'solid',
+							borderColor: picked ? tint : C.line, borderRadius: '5px',
+							boxSizing: 'border-box',
+						},
+						onClick: () => put('favoriteDefault', cat.id),
+					}, preview(style, tint, 18, false, favShape(style)))
+				}),
+			),
 		])
 	}
 	const favoriteImageRow = () => {

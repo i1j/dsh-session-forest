@@ -144,10 +144,10 @@ The whole tree now uses one display window: the five nodes before the latest
 question, plus three nodes either side of an explicit click. Everything else
 shows only key nodes; hidden runs collapse to a count (`7`, or lowercase `n`
 beyond nine). Hovering a count opens the fold list immediately; touch devices
-tap it. Branches without key nodes draw no nodes: a horizontal line and a bold count sit on the branch node row (`3`; uppercase `N` beyond nine). Open branches make the corner itself a transparent fold-back click target
+tap it. Branches without key nodes draw no nodes: a hollow circle, a horizontal line in the trunk colour, and a bold count sit on the branch node row (`3`; uppercase `N` beyond nine). Open branches make the corner itself a transparent fold-back click target
 (tooltip: fold branch), with no extra glyph; it overrides unread/favorite
 signals. `maxBranchColumns` is enforced against real columns; over-budget
-automatic branches fall back to a horizontal line and count, while manual branches and the current
+automatic branches fall back to a circle + line + count, while manual branches and the current
 chain may exceed. Root nodes are their own node type with separate shape/icon
 settings.
 

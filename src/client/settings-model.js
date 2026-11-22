@@ -319,6 +319,7 @@ export const FIELDS = [
 	{ field: 'favoriteShape', kind: 'legacy', fallback: 'star', accept: (value) => typeof value === 'string', hint: '' },
 	{ field: 'favoriteChar', kind: 'legacy', fallback: '', accept: (value) => typeof value === 'string', hint: '' },
 	{ field: 'favoriteDefault', kind: 'favoriteDefault', fallback: 'star', accept: (value) => FAVORITE_CATEGORY_IDS.includes(value), hint: '' },
+	{ field: 'favoriteTintOnly', kind: 'switch', label: '收藏只改颜色', fallback: false, accept: (value) => typeof value === 'boolean', hint: '沿用节点原形状，只套收藏色；关掉才用收藏标记形状。' },
 	{ field: 'favoriteImage', kind: 'image', fallback: '', accept: isImageValue, hint: '' },
 	{ field: 'favoriteStyles', kind: 'legacy', fallback: {}, accept: (value) => value !== null && typeof value === 'object', hint: '' },
 	// 形状：每行三层，CSS 基准 + Unicode 覆盖 + 图片覆盖。形状选择器只写 CSS 那一层；

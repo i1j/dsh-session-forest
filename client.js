@@ -3874,7 +3874,7 @@ window.__ModuleLoader__.load({
 			// 要分明暗两版，而 dotStyle 手里只有 theme、不知道现在是明是暗。
 			// 收藏的形状由 `starSkin` 一起带过来（用户能在详情卡里换图标）；
 			// 老调用方只传 `{accent, ink, fill}` 的话退回五角星。
-			const shape = star === undefined ? shapeOf(kind, active, theme, undefined, shapeOverride) : star.shape || STAR
+			const shape = star === undefined ? shapeOf(kind, active, theme, undefined, shapeOverride) : star.keepShape === true ? shapeOf(kind, active, theme, undefined, shapeOverride) : star.shape || STAR
 			const skin = star === undefined ? (ink || inkOf(kind, active, focused, theme)) : star
 			const { accent, ink: inkColor, fill } = skin
 			// 多边形 / 字 / 图片都不靠这个 <span> 的 border+background 成形：
@@ -6295,6 +6295,7 @@ window.__ModuleLoader__.load({
 			{ field: 'favoriteShape', kind: 'legacy', fallback: 'star', accept: (value) => typeof value === 'string', hint: '' },
 			{ field: 'favoriteChar', kind: 'legacy', fallback: '', accept: (value) => typeof value === 'string', hint: '' },
 			{ field: 'favoriteDefault', kind: 'favoriteDefault', fallback: 'star', accept: (value) => FAVORITE_CATEGORY_IDS.includes(value), hint: '' },
+			{ field: 'favoriteTintOnly', kind: 'switch', label: '收藏只改颜色', fallback: false, accept: (value) => typeof value === 'boolean', hint: '沿用节点原形状，只套收藏色；关掉才用收藏标记形状。' },
 			{ field: 'favoriteImage', kind: 'image', fallback: '', accept: isImageValue, hint: '' },
 			{ field: 'favoriteStyles', kind: 'legacy', fallback: {}, accept: (value) => value !== null && typeof value === 'object', hint: '' },
 			// 形状：每行三层，CSS 基准 + Unicode 覆盖 + 图片覆盖。形状选择器只写 CSS 那一层；
@@ -8137,15 +8138,29 @@ window.__ModuleLoader__.load({
 			// ===== 收藏类别 =====
 			// 类别固定：星形 + 所有 CSS 形状 + 最后一个图片类。没有每类单独的图标设置。
 			const favoriteDefaultRow = () => {
-				const now = valueOf('favoriteDefault')
+				const current = valueOf('favoriteDefault')
+				const image = valueOf('favoriteImage')
+				const tint = valueOf('favoriteColor')
+				const values = { favoriteDefault: current, favoriteImage: image }
 				return h('div', { key: 'fav-default', style: S.field }, [
-					h('div', { key: 'hd', style: S.fieldLine }, [
-						h('label', { key: 'l', style: S.label }, '默认收藏类别'),
-						h('select', {
-							key: 'v', value: now, disabled: !on, style: S.select(on), 'aria-label': '默认收藏类别',
-							onChange: (event) => put('favoriteDefault', event.target.value),
-						}, FAVORITE_CATEGORIES.map((cat) => h('option', { key: cat.id, value: cat.id }, cat.label))),
-					]),
+					head('默认收藏标记', '', []),
+					h('div', { key: 'markers', style: { display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '4px' } },
+						FAVORITE_CATEGORIES.map((cat) => {
+							const style = favoriteStyleOf(values, cat.id)
+							const picked = current === cat.id
+							return h('button', {
+								key: cat.id, type: 'button', title: cat.label, 'aria-label': '默认收藏标记：' + cat.label,
+								style: {
+									display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+									width: '26px', height: '26px', padding: 0, cursor: 'pointer',
+									background: 'transparent', borderWidth: '1px', borderStyle: 'solid',
+									borderColor: picked ? tint : C.line, borderRadius: '5px',
+									boxSizing: 'border-box',
+								},
+								onClick: () => put('favoriteDefault', cat.id),
+							}, preview(style, tint, 18, false, favShape(style)))
+						}),
+					),
 				])
 			}
 			const favoriteImageRow = () => {
@@ -8361,6 +8376,7 @@ window.__ModuleLoader__.load({
 			const favCategoryStyle = (key) => favoriteStyleOf(tuned, favIcons[key])
 			const categoryStyleOf = (category) => favoriteStyleOf(tuned, category)
 			const favoriteDefault = favoriteDefaultOf(tuned)
+			const favoriteTintOnly = tuned.favoriteTintOnly === true
 			// 刚被点的那颗星，用来播一次性动画（见 hooks.js 的 starAnimation）
 			const [flash, setFlash] = react.useState(null)
 			// 未读节点读过之后的三段式（hooks.js 的 readPhase）：上一帧哪些点是未读、哪些点什么时候变成了读过。
@@ -9011,7 +9027,7 @@ window.__ModuleLoader__.load({
 				}
 				// 收藏过的点整个换成黄色五角星。收藏和"角色"（普通/当前/压缩/空）正交，
 				// 所以这里是**盖在上面**的一层：形状和颜色都让给 star，别的一概不动。
-				const star = favorites.has(node.key) ? starSkin(isFocused, favCategoryStyle(node.key), favColors[node.key], theme, spanFor(node, size)) : undefined
+				const star = favorites.has(node.key) ? Object.assign(starSkin(isFocused, favCategoryStyle(node.key), favColors[node.key], theme, spanFor(node, size)), { keepShape: favoriteTintOnly }) : undefined
 				// 三角这类多边形、以及自定义的字，方框画不出来，得往里放东西
 				const state = stateOf(node)
 				const compression = compressionStateOf(node)
@@ -9053,27 +9069,31 @@ window.__ModuleLoader__.load({
 					onMouseDown: (event) => { if (event.button === 1) event.preventDefault() },
 					onAuxClick: (event) => { if (event.button === 1) { event.preventDefault(); event.stopPropagation(); openLocal(node) } },
 				}))
-				// 分支标识：画在分支节点同一行，横线 + 粗体数字；不再用 -N 文本贴在分叉点下方。
+				// 分支标识：分支节点同一行，右侧“○—数字”。圆代表被折的分支节点，横线和数字同色。
 				const hiddenBranches = node.branchRoots || []
 				if (hiddenBranches.length > 0) {
 					const branchRoot = hiddenBranches[0]
-					const branchChild = (node.children || []).find((child) => view.shown.has(child) && child.column === node.column)
-					const branchInk = lineInk(branchChild === undefined ? node.active : branchChild.active === true)
-					const branchLine = Math.max(1, Math.round(markerPx * 1.25))
 					const branchRow = rowOfNode(branchRoot)
 					const branchY = Number.isFinite(branchRow) ? yOf(branchRow) : y
 					const branchX = xOf(branchRoot.column)
+					const branchInk = lineInk(node.active === true)
+					const branchLine = Math.max(1, Math.round(markerPx * 1.25))
+					const radius = Math.max(3, Math.round(dotSize * 0.55))
 					const text = branchMarkText(hiddenBranches.length)
 					const textW = Math.max(7, Math.round(markerPx * (text === 'N' ? 0.9 : 0.62)))
 					const lineW = Math.max(6, Math.round(markerPx * 0.8))
-					const left = branchX - lineW - textW - 3
+					const lineStart = branchX + radius + 2
+					parts.push(h('span', {
+						key: 'brdot' + node.key,
+						style: { position: 'absolute', left: (branchX - radius) + 'px', top: (branchY - radius) + 'px', width: (radius * 2) + 'px', height: (radius * 2) + 'px', boxSizing: 'border-box', border: '1px solid ' + branchInk, borderRadius: '50%', pointerEvents: 'none', zIndex: 1 },
+					}))
 					parts.push(h('span', {
 						key: 'brline' + node.key,
-						style: { position: 'absolute', left: left + 'px', top: (branchY - 0.5) + 'px', width: lineW + 'px', height: '1px', background: branchInk, pointerEvents: 'none', zIndex: 1 },
+						style: { position: 'absolute', left: lineStart + 'px', top: (branchY - 0.5) + 'px', width: lineW + 'px', height: '1px', background: branchInk, pointerEvents: 'none', zIndex: 1 },
 					}))
 					parts.push(h('span', {
 						key: 'br' + node.key,
-						style: { position: 'absolute', left: (left + lineW + 3) + 'px', top: (branchY - branchLine / 2) + 'px', color: branchInk, font: '700 ' + markerPx + 'px/' + branchLine + 'px -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
+						style: { position: 'absolute', left: (lineStart + lineW + 3) + 'px', top: (branchY - branchLine / 2) + 'px', color: branchInk, font: '700 ' + markerPx + 'px/' + branchLine + 'px -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
 						TAPPABLE,
 						title: '还有 ' + hiddenBranches.length + ' 条分支，点开',
 						onClick: (event) => {

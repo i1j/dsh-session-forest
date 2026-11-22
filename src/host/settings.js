@@ -96,6 +96,7 @@ const FIELDS = {
 	favoriteChar: Schema.string().default('').description('旧版收藏 Unicode（已废弃，忽略）'),
 	favoriteImage: Schema.string().default('').description('图片收藏类别使用的图片'),
 	favoriteDefault: Schema.string().default('star').description('默认收藏类别 id'),
+	favoriteTintOnly: Schema.boolean().default(false).description('收藏只改颜色：沿用节点原形状，只套收藏色'),
 	favoriteStyles: Schema.dict(Schema.string()).default({}).description('旧版收藏类别样式（已废弃，忽略）'),
 }
 

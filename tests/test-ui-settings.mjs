@@ -22,7 +22,7 @@
 import { check, h, loadClient, mount, report, tick } from './test-kit.mjs'
 
 const { __pure: pure } = await loadClient()
-const { SettingsCard, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, INK_ROWS, DOT_STEPS, LANE_STEPS, ICON_STEPS, BRANCH_COLUMNS, WHEEL_STEPS, ROW_STEPS, ROW_COUNTS, DOT, LANE, ICON, BRANCH, WHEEL, ROW, ROWS } = pure
+const { SettingsCard, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, FAVORITE_CATEGORIES, INK_ROWS, DOT_STEPS, LANE_STEPS, ICON_STEPS, BRANCH_COLUMNS, WHEEL_STEPS, ROW_STEPS, ROW_COUNTS, DOT, LANE, ICON, BRANCH, WHEEL, ROW, ROWS } = pure
 
 // ===== 第 1 步：假 store =====
 
@@ -186,12 +186,13 @@ console.log('用例 4c：收藏类别与默认类别')
 {
 	const store = fakeStore()
 	const card = open(store)
-	check(card.byText('默认收藏类别') !== undefined, '收藏类别组该有默认类别选择')
+	check(card.byText('默认收藏标记') !== undefined, '收藏类别组该有默认标记选择')
 	check(card.byText('收藏类别：图片（最后一个）') !== undefined, '最后一个类别该是图片类')
-	const pick = card.find((el) => el.tag === 'select' && el.props['aria-label'] === '默认收藏类别')
-	check(pick !== undefined, '默认收藏类别该是下拉框')
-	pick.value = 'circle'
-	card.fire(pick, 'onChange', { target: pick })
+	const markers = card.findAll((el) => el.tag === 'button' && String(el.props['aria-label'] || '').startsWith('默认收藏标记：'))
+	check(markers.length === FAVORITE_CATEGORIES.length, `固定类别每个都该有一个选择格，实际 ${markers.length}`)
+	const pick = card.find((el) => el.tag === 'button' && el.props['aria-label'] === '默认收藏标记：circle')
+	check(pick !== undefined, '默认收藏标记该能直接点选')
+	card.fire(pick, 'onClick')
 	await tick()
 	check(store.writes.some((one) => one[1] === 'favoriteDefault' && one[2] === 'circle'), `默认类别该写 favoriteDefault=circle，实际 ${JSON.stringify(store.writes)}`)
 	card.unmount()

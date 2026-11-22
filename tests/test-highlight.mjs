@@ -844,6 +844,7 @@ console.log('\n用例 14：倒三角、自定义字符、自定义图片')
 	// 默认收藏色**不分明暗**，就是 PALETTE 里那一个（用户：「不需要明暗不一样了，全调成一样的」）
 	check(pure.starSkin(true).ink === pure.STAR_COLOR, '默认收藏色不该被换掉')
 	check(pure.starSkin(true).ink === pure.paletteOf().favoriteColor, '默认收藏色没走 PALETTE')
+	check((() => { const normal = pure.dotStyle('normal', false, false, 11, false, pure.THEME); const starred = pure.starSkin(false, 'star', undefined, pure.THEME); const tinted = pure.dotStyle('normal', false, false, 11, false, pure.THEME, undefined, Object.assign({}, starred, { keepShape: true })); return normal.borderWidth === tinted.borderWidth && normal.borderRadius === tinted.borderRadius })(), '收藏只改颜色时不该换掉节点形状')
 	// ⚠️ 但**用户亲手挑的色一个像素不动**，两种明暗都一样
 	for (const dark of [true, false]) {
 		check(pure.starSkin(true, undefined, '#56d364').ink === '#56d364',

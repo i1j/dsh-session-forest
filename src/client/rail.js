@@ -187,6 +187,7 @@ export function Rail(props) {
 	const favCategoryStyle = (key) => favoriteStyleOf(tuned, favIcons[key])
 	const categoryStyleOf = (category) => favoriteStyleOf(tuned, category)
 	const favoriteDefault = favoriteDefaultOf(tuned)
+	const favoriteTintOnly = tuned.favoriteTintOnly === true
 	// 刚被点的那颗星，用来播一次性动画（见 hooks.js 的 starAnimation）
 	const [flash, setFlash] = react.useState(null)
 	// 未读节点读过之后的三段式（hooks.js 的 readPhase）：上一帧哪些点是未读、哪些点什么时候变成了读过。
@@ -837,7 +838,7 @@ export function Rail(props) {
 		}
 		// 收藏过的点整个换成黄色五角星。收藏和"角色"（普通/当前/压缩/空）正交，
 		// 所以这里是**盖在上面**的一层：形状和颜色都让给 star，别的一概不动。
-		const star = favorites.has(node.key) ? starSkin(isFocused, favCategoryStyle(node.key), favColors[node.key], theme, spanFor(node, size)) : undefined
+		const star = favorites.has(node.key) ? Object.assign(starSkin(isFocused, favCategoryStyle(node.key), favColors[node.key], theme, spanFor(node, size)), { keepShape: favoriteTintOnly }) : undefined
 		// 三角这类多边形、以及自定义的字，方框画不出来，得往里放东西
 		const state = stateOf(node)
 		const compression = compressionStateOf(node)
@@ -879,27 +880,31 @@ export function Rail(props) {
 			onMouseDown: (event) => { if (event.button === 1) event.preventDefault() },
 			onAuxClick: (event) => { if (event.button === 1) { event.preventDefault(); event.stopPropagation(); openLocal(node) } },
 		}))
-		// 分支标识：画在分支节点同一行，横线 + 粗体数字；不再用 -N 文本贴在分叉点下方。
+		// 分支标识：分支节点同一行，右侧“○—数字”。圆代表被折的分支节点，横线和数字同色。
 		const hiddenBranches = node.branchRoots || []
 		if (hiddenBranches.length > 0) {
 			const branchRoot = hiddenBranches[0]
-			const branchChild = (node.children || []).find((child) => view.shown.has(child) && child.column === node.column)
-			const branchInk = lineInk(branchChild === undefined ? node.active : branchChild.active === true)
-			const branchLine = Math.max(1, Math.round(markerPx * 1.25))
 			const branchRow = rowOfNode(branchRoot)
 			const branchY = Number.isFinite(branchRow) ? yOf(branchRow) : y
 			const branchX = xOf(branchRoot.column)
+			const branchInk = lineInk(node.active === true)
+			const branchLine = Math.max(1, Math.round(markerPx * 1.25))
+			const radius = Math.max(3, Math.round(dotSize * 0.55))
 			const text = branchMarkText(hiddenBranches.length)
 			const textW = Math.max(7, Math.round(markerPx * (text === 'N' ? 0.9 : 0.62)))
 			const lineW = Math.max(6, Math.round(markerPx * 0.8))
-			const left = branchX - lineW - textW - 3
+			const lineStart = branchX + radius + 2
+			parts.push(h('span', {
+				key: 'brdot' + node.key,
+				style: { position: 'absolute', left: (branchX - radius) + 'px', top: (branchY - radius) + 'px', width: (radius * 2) + 'px', height: (radius * 2) + 'px', boxSizing: 'border-box', border: '1px solid ' + branchInk, borderRadius: '50%', pointerEvents: 'none', zIndex: 1 },
+			}))
 			parts.push(h('span', {
 				key: 'brline' + node.key,
-				style: { position: 'absolute', left: left + 'px', top: (branchY - 0.5) + 'px', width: lineW + 'px', height: '1px', background: branchInk, pointerEvents: 'none', zIndex: 1 },
+				style: { position: 'absolute', left: lineStart + 'px', top: (branchY - 0.5) + 'px', width: lineW + 'px', height: '1px', background: branchInk, pointerEvents: 'none', zIndex: 1 },
 			}))
 			parts.push(h('span', {
 				key: 'br' + node.key,
-				style: { position: 'absolute', left: (left + lineW + 3) + 'px', top: (branchY - branchLine / 2) + 'px', color: branchInk, font: '700 ' + markerPx + 'px/' + branchLine + 'px -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
+				style: { position: 'absolute', left: (lineStart + lineW + 3) + 'px', top: (branchY - branchLine / 2) + 'px', color: branchInk, font: '700 ' + markerPx + 'px/' + branchLine + 'px -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
 				TAPPABLE,
 				title: '还有 ' + hiddenBranches.length + ' 条分支，点开',
 				onClick: (event) => {
