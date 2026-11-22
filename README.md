@@ -139,8 +139,8 @@ question, plus three nodes either side of an explicit click. Everything else
 shows only key nodes; hidden runs collapse to a count (`7`, or lowercase `n`
 beyond nine). Hovering a count opens the fold list immediately; touch devices
 tap it. Branches without key nodes draw no nodes: the fork point keeps a `-N`
-mark (`-3`; uppercase `-N` beyond nine). Open branches get a small “−” fold-back
-control at the corner (tooltip: fold branch), which overrides unread/favorite
+mark (`-3`; uppercase `-N` beyond nine). Open branches make the corner itself a transparent fold-back click target
+(tooltip: fold branch), with no extra glyph; it overrides unread/favorite
 signals. `maxBranchColumns` is enforced against real columns; over-budget
 automatic branches fall back to `-N`, while manual branches and the current
 chain may exceed. Tree roots are their own node type with separate shape/icon

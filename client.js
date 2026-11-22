@@ -8143,6 +8143,12 @@ window.__ModuleLoader__.load({
 			}
 			// 折叠摘要节点点开后列出的隐藏分支 / 省略段。更重型的局部侧栏是 P2，这里先用一个轻量浮层。
 			const [foldList, setFoldList] = react.useState(null)
+			// 折叠列表用 hover 打开：离开数字和列表后自动收起，不再有“返回 / ×”表头。
+			const foldTimer = react.useRef(null)
+			const keepFold = () => { if (foldTimer.current !== null) { clearTimeout(foldTimer.current); foldTimer.current = null } }
+			const closeFoldSoon = () => { keepFold(); foldTimer.current = setTimeout(() => { foldTimer.current = null; setFoldList(null) }, 180) }
+			const openFold = (node, x, y) => { keepFold(); setFoldList({ node, x, y }) }
+			react.useEffect(() => () => { if (foldTimer.current !== null) clearTimeout(foldTimer.current) }, [])
 			// 局部细节视图：中键节点后打开。focus 是图节点，不是聊天轮次 —— 面板有自己的焦点。
 			const [local, setLocal] = react.useState(null)
 			const openLocal = (node) => {
@@ -8811,7 +8817,7 @@ window.__ModuleLoader__.load({
 				const isHover = hover !== null && hover.node === node
 				// 折叠摘要 / 省略段：不是真实轮次，不画点、不能跳转，点开列隐藏内容。
 				if (node.synthetic !== undefined) {
-					const open = () => setFoldList({ node, x, y })
+					const open = () => openFold(node, x, y)
 					const gap = node.synthetic === 'gap'
 					// 标识坐在哪条线上，就用哪条线的颜色：父节点在路径上，或它下面还有路径上的孩子。
 					const syntheticInk = gap
@@ -8827,6 +8833,7 @@ window.__ModuleLoader__.load({
 							: { position: 'absolute', left: `${x - 13}px`, top: `${markTop}px`, minWidth: '26px', height: `${markLine}px`, boxSizing: 'border-box', padding: '0 2px', borderRadius: '4px', border: `1px solid ${syntheticInk}`, background: C.card, color: syntheticInk, font: `${markerPx}px/${markLine}px -apple-system,"Segoe UI","PingFang SC",sans-serif`, textAlign: 'center', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto' },
 						TAPPABLE,
 						onMouseEnter: open,
+						onMouseLeave: closeFoldSoon,
 						onClick: open,
 						title: node.synthetic === 'branches' ? `还有 ${node.count} 条分支，点开列表` : `省略了 ${node.count} 轮，点开列表`,
 					}, label))
@@ -8834,6 +8841,8 @@ window.__ModuleLoader__.load({
 						key: `hit${node.key}`,
 						style: { position: 'absolute', left: `${x - hitW / 2}px`, top: `${y - rowH / 2}px`, width: `${hitW}px`, height: `${rowH}px`, cursor: 'pointer' },
 						TAPPABLE,
+						onMouseEnter: open,
+						onMouseLeave: closeFoldSoon,
 						onClick: open,
 					}))
 					continue
@@ -8942,13 +8951,13 @@ window.__ModuleLoader__.load({
 						},
 					}, branchText))
 				}
-				// 已展开分支的“折回”点击区：放在该分支拐角处，和 -N 同一层。
+				// 已展开分支的“折回”点击区：不画额外字符，只让分支拐角本身变成可点区域。
+				// 拐角在子列与父行中心的交点（┌ / ┬ 所在的位置），透明命中区盖住这个接缝。
 				for (const open of (node.openBranches || [])) {
 					const openX = xOf(open.root.column)
-					const openLine = Math.max(1, Math.round(markerPx * 1.25))
 					parts.push(h('span', {
 						key: `foldback${node.key}:${open.root.key}`,
-						style: { position: 'absolute', left: `${openX}px`, top: `${y + rowH / 2 - openLine / 2}px`, color: lineInk(open.root.active === true), font: `${markerPx}px/${openLine}px -apple-system,"Segoe UI","PingFang SC",sans-serif`, cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
+						style: { position: 'absolute', left: `${openX - 5}px`, top: `${y - 5}px`, width: '10px', height: '10px', background: 'transparent', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
 						TAPPABLE,
 						title: '折叠分支',
 						onClick: (event) => {
@@ -8957,7 +8966,7 @@ window.__ModuleLoader__.load({
 							setExpandedBranches((now) => { const next = new Set(now); next.delete(open.root.key); return next })
 							setCollapsedBranches((now) => new Set(now).add(open.root.key))
 						},
-					}, '−'))
+					}))
 				}
 				// 导航关键节点：淡绿实心方 = 最后一次提问；细蓝框 = 本次足迹；粗蓝框 = 最后点开。
 				// 三类都用绕节点一圈的方块表达，不再在节点旁边加 A / 圆圈。
@@ -9035,15 +9044,11 @@ window.__ModuleLoader__.load({
 				return h('div', {
 					style: { position: 'absolute', left: 'auto', right: (railWidth + 8) + 'px', top: popTop + 'px', width: '236px', maxHeight: maxHeight + 'px', overflowY: 'auto', zIndex: 3, pointerEvents: 'auto', border: '1px solid ' + C.line, borderRadius: '7px', background: C.card, boxShadow: '0 4px 16px rgba(0,0,0,.25)' },
 					onClick: (event) => event.stopPropagation(),
-				}, [
-					h('div', { key: 't', style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '5px 7px', borderBottom: '1px solid ' + C.line } }, [
-						h('button', { key: 'b', type: 'button', onClick: () => setFoldList(null), style: { border: 0, background: 'transparent', color: C.muted, cursor: 'pointer', font: '11px/1.4 -apple-system,"Segoe UI","PingFang SC",sans-serif' } }, '返回'),
-						h('button', { key: 'x', type: 'button', 'aria-label': '关闭列表', onClick: () => setFoldList(null), style: { border: 0, background: 'transparent', color: C.muted, cursor: 'pointer', font: '13px/1' } }, '×'),
-					]),
-					...targets.map(item),
-				])
+					onMouseEnter: keepFold,
+					onMouseLeave: closeFoldSoon,
+				}, targets.map(item))
 			})()
-			const foldBackdrop = foldList === null ? null : h('div', {
+			const foldBackdrop = foldList === null || canHover ? null : h('div', {
 				style: { position: 'fixed', inset: 0, zIndex: 2, pointerEvents: 'auto' },
 				onClick: () => setFoldList(null),
 			})
