@@ -819,7 +819,7 @@ export function Detail(props) {
 					if (starred) setFavMenu((open) => !open)
 					else { setFavMenu(false); props.onFavorite(key, true) }
 				},
-			}, preview(currentStyle, ink, 14, false, favShape(currentStyle)))
+			}, preview(currentStyle, ink, Number.isFinite(props.favoriteIconPx) ? props.favoriteIconPx : 11, false, favShape(currentStyle)))
 			})(),
 		// 删除：只在展开档，排最右、红色。能不能删、删哪些由 tree.js 的 deletePlan 定
 		// （只有支线头一个节点能删，删的是整条支线 = 归档）。**第一下不删**，摊开下面那行确认，
@@ -907,7 +907,7 @@ export function Detail(props) {
 			borderWidth: '1px', borderStyle: 'solid', borderColor: selected ? (props.starInk || C.text) : C.line,
 			borderRadius: '4px', background: 'transparent', cursor: 'pointer',
 		},
-	}, preview(style, props.starInk || C.muted, 15, false, favShape(style)))
+	}, preview(style, props.starInk || C.muted, Number.isFinite(props.favoriteIconPx) ? props.favoriteIconPx : 11, false, favShape(style)))
 	const favMenuNode = !shown || !favMenu ? null : h('div', {
 		key: 'favmenu',
 		style: Object.assign({ position: 'absolute', right: 0, top: '100%', marginTop: '4px', width: 'auto', maxWidth: '180px', background: tipBg, border: '1px solid ' + C.line, borderRadius: '7px', boxShadow: 'none', padding: '4px', zIndex: 4, display: 'grid', gridTemplateColumns: 'repeat(5, 20px)', gap: '3px', overscrollBehavior: 'contain' }, NO_ZOOM),

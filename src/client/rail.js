@@ -1478,7 +1478,7 @@ export function Rail(props) {
 				// 卡片贴着那个点放，不贴整棵树的左边 —— 岔路一多，主干那列的卡片会被甩出去老远
 				anchor: hover ? cardAnchor(railWidth, hover.x, dotSize / 2) : railWidth + CARD_GAP,
 				railWidth, labels, hold, release, onLock, onDismiss: dismiss,
-				favorites, favIcons, favColors, favoriteDefault, favoriteChars: readRecentChars('favoriteChar').slice(0, 5), favoriteImage: tuned.favoriteImage || '',
+				favorites, favIcons, favColors, favoriteDefault, favoriteIconPx: dotSize, favoriteChars: readRecentChars('favoriteChar').slice(0, 5), favoriteImage: tuned.favoriteImage || '',
 				// 卡片上那颗 ☆ 用**这个点自己的**颜色，不是全局那个黄 ——
 				// 不然改完颜色，树上变了、卡片上没变，看着像没生效。
 				starInk: starSkin(false, undefined, hover === null ? undefined : favColors[hover.node.key], theme).ink,
