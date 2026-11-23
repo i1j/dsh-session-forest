@@ -4728,25 +4728,27 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
-		 * 分叉支线离开竖连接线的位置：靠近顶端，节点下沿只留 `stub` 像素，最晚半行。
-		 * 折叠标识的横线和展开分支的拐点共用它，保证两者同高。
+		 * 分叉支线离开竖连接线的位置：靠近顶端，节点圆点下沿只留 `stub` 像素，最晚半行。
+		 * 只看圆点半径、不看节点形状，折叠标识、展开分支和各层级因此同高；
+		 * 大形状（星 / 字框）会盖住线段，但不会再让某个层级的横线掉回半行。
 		 */
-		function branchTop(y, reach, rowH, stub) {
+		function branchTop(y, dotRadius, rowH, stub) {
 			const keep = Number.isFinite(stub) ? Math.max(0, stub) : 2
-			return Math.min(y + rowH / 2, y + reach + keep)
+			return Math.min(y + rowH / 2, y + dotRadius + keep)
 		}
 
 		/**
 		 * 展开分支的支线：从父节点下方的竖向连接线拐出，但拐点靠近连接线**顶端**，
 		 * 只在节点下沿留一小截竖茎。左侧分支画出来是 `┤`，右侧是 `├`。
 		 *
-		 * 三段各自返回：父节点下沿到拐点的短竖茎、拐点处的横段、再到子节点上沿的
-		 * 竖段。拐点默认在父节点下沿 + `stub` 像素，最晚不超过半行，避免支线压到下一行。
+		 * 三段各自返回：父节点圆点下沿到拐点的短竖茎、拐点处的横段、再到子节点上沿的
+		 * 竖段。拐点默认在父节点圆点下沿 + `stub` 像素，最晚不超过半行；只看圆点半径，
+		 * 各层级分支因此同高。
 		 * @param xFrom - 父节点列心
 		 * @param xTo - 子节点列心
 		 * @param yFrom - 父节点行心
 		 * @param yTo - 子节点行心
-		 * @param parentReach - 父节点形状让出的半径
+		 * @param parentReach - 父节点圆点半径（不按星形 / 字框放大）
 		 * @param childReach - 子节点形状让出的半径
 		 * @param rowH - 固定行高
 		 * @param stub - 顶端保留多长一截竖茎，默认 2px
@@ -9543,7 +9545,7 @@ window.__ModuleLoader__.load({
 				// 展开分支从父节点下方**靠近顶端**的竖线拐出去：只在节点下沿留一小截
 				// 竖茎就横拐（2px），比半行高、更容易点到；左侧 `┤`，右侧 `├`。
 				if (xFrom !== xTo) {
-					const bus = branchBus(xFrom, xTo, yFrom, yTo, reachOf(node.parent), reachOf(node), rowH, 2)
+					const bus = branchBus(xFrom, xTo, yFrom, yTo, dotSize / 2, reachOf(node), rowH, 2)
 					if (bus.stem !== undefined && !branchStems.has(node.parent.key)) {
 						parts.push(bar(Object.assign({ key: 'brstem' + node.parent.key, color, alpha }, bus.stem), 'brstem' + node.parent.key))
 						branchStems.add(node.parent.key)
@@ -9754,7 +9756,7 @@ window.__ModuleLoader__.load({
 					const lineW = Math.max(3, Math.round(markerPx * 0.35))
 					// 横线跟展开分支一样靠近连接线顶端；N 本身仍留在半行处不动。
 					const labelY = y + rowH / 2
-					const lineY = branchTop(y, reachOf(node), rowH, 2)
+					const lineY = branchTop(y, dotSize / 2, rowH, 2)
 					const text = branchMarkText(hiddenBranches.length)
 					const textW = Math.max(7, Math.round(markerPx * (text === 'N' ? 0.9 : 0.62)))
 					const textLeft = x + lineW + 1
@@ -9763,7 +9765,7 @@ window.__ModuleLoader__.load({
 					// 竖短杈：节点下沿到高位横线，只留顶端一小截。
 					parts.push(h('span', {
 						key: 'brstem' + node.key,
-						style: { position: 'absolute', left: (x - 0.5) + 'px', top: (y + reachOf(node)) + 'px', width: '1px', height: Math.max(1, lineY - y - reachOf(node)) + 'px', background: branchInk, pointerEvents: 'none', zIndex: 1 },
+						style: { position: 'absolute', left: (x - 0.5) + 'px', top: (y + dotSize / 2) + 'px', width: '1px', height: Math.max(1, lineY - y - dotSize / 2) + 'px', background: branchInk, pointerEvents: 'none', zIndex: 1 },
 					}))
 					// 横短杈：从列心向右伸；N 仍在半行处，不跟着横线上移。
 					parts.push(h('span', {
@@ -9787,7 +9789,7 @@ window.__ModuleLoader__.load({
 				// 不加额外符号。子列那头和分叉点这头都挂，点哪个都算数。
 				const openBranches = node.openBranches || []
 				if (openBranches.length > 0) {
-					const busY = branchTop(y, reachOf(node), rowH, 2)
+					const busY = branchTop(y, dotSize / 2, rowH, 2)
 					const foldOne = foldOpen
 					for (const open of openBranches) {
 						if (!view.shown.has(open.root)) continue

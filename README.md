@@ -156,8 +156,8 @@ it is clicked itself. Its line leaves the top of the connector at the same
 height as an open branch, while the count stays at the half-row position; the
 spur keeps only its lead-in and the count sits in the gap between adjacent
 node columns. Open branches always keep their head node;
-their spur leaves the top of the vertical connector (about 2px below the node,
-`┤` left / `├` right), and the fold-back targets sit on that high seam and the
+their spur leaves the top of the vertical connector (about 2px below the dot,
+all levels at the same height; `┤` left / `├` right), and the fold-back targets sit on that high seam and the
 child column (tooltip: fold branch), or the branch head node itself when the
 fork row is clipped by the window. Each click folds one branch, so multiple
 open branches are folded one at a time, with no extra `−` glyph; folding also removes the subtree's omission segments instead

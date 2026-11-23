@@ -582,17 +582,17 @@ console.log('用例 展开分支：从竖连接线顶端拐出，左侧 ┤ / �
 {
 	const yFrom = 100
 	const yTo = 128
-	const top = branchBus(60, 20, yFrom, yTo, 6, 6, 28, 2)
-	check(branchTop(100, 6, 28, 2) === 108, '分支横线该在父节点下沿 + 2px')
-	check(top.branchY === 108, `拐点该在父节点下沿 + 2px（108），实际 ${top.branchY}`)
-	check(top.stem !== undefined && Math.abs(top.stem.top - 106) < 1e-9 && Math.abs(top.stem.height - 2) < 1e-9, '顶端该只留 2px 竖茎')
+	const top = branchBus(60, 20, yFrom, yTo, 4, 6, 28, 2)
+	check(branchTop(100, 4, 28, 2) === 106, '分支横线该在圆点下沿 + 2px')
+	check(top.branchY === 106, `拐点该在圆点下沿 + 2px（106），实际 ${top.branchY}`)
+	check(top.stem !== undefined && Math.abs(top.stem.top - 104) < 1e-9 && Math.abs(top.stem.height - 2) < 1e-9, '顶端该只留 2px 竖茎')
 	check(top.hz !== undefined && top.hz.left === 19.5 && top.hz.width === 41, '左分支该从竖线横向拐到子列')
-	check(top.hz !== undefined && Math.abs(top.hz.top - 107.5) < 1e-9, '横段该贴在高拐点上')
-	check(top.down !== undefined && Math.abs(top.down.top - 108) < 1e-9 && Math.abs(top.down.top + top.down.height - 122) < 1e-9, '拐下后的竖段该接到子节点上沿')
-	const right = branchBus(60, 100, yFrom, yTo, 6, 6, 28, 2)
+	check(top.hz !== undefined && Math.abs(top.hz.top - 105.5) < 1e-9, '横段该贴在高拐点上')
+	check(top.down !== undefined && Math.abs(top.down.top - 106) < 1e-9 && Math.abs(top.down.top + top.down.height - 122) < 1e-9, '拐下后的竖段该接到子节点上沿')
+	const right = branchBus(60, 100, yFrom, yTo, 4, 6, 28, 2)
 	check(right.hz !== undefined && right.hz.left === 59.5 && right.hz.width === 41, '右分支该从竖线向右拐')
 	check(right.down !== undefined && Math.abs(right.down.left - 99.5) < 1e-9, '右分支的竖段该落在子列')
-	const tight = branchBus(60, 20, 100, 108, 6, 6, 8, 2)
+	const tight = branchBus(60, 20, 100, 108, 4, 6, 8, 2)
 	check(tight.branchY === 104, `行高很紧时拐点不许超过半行（104），实际 ${tight.branchY}`)
 	console.log(`  父行 ${yFrom}，子行 ${yTo}：拐点 ${top.branchY}；顶端竖茎 ${top.stem.height}px；左支 ${top.hz.left}..${top.hz.left + top.hz.width}`)
 }

@@ -422,25 +422,27 @@ export function segments(xFrom, xTo, yFrom, yTo, gapFrom, gapTo, sideFrom) {
 }
 
 /**
- * 分叉支线离开竖连接线的位置：靠近顶端，节点下沿只留 `stub` 像素，最晚半行。
- * 折叠标识的横线和展开分支的拐点共用它，保证两者同高。
+ * 分叉支线离开竖连接线的位置：靠近顶端，节点圆点下沿只留 `stub` 像素，最晚半行。
+ * 只看圆点半径、不看节点形状，折叠标识、展开分支和各层级因此同高；
+ * 大形状（星 / 字框）会盖住线段，但不会再让某个层级的横线掉回半行。
  */
-export function branchTop(y, reach, rowH, stub) {
+export function branchTop(y, dotRadius, rowH, stub) {
 	const keep = Number.isFinite(stub) ? Math.max(0, stub) : 2
-	return Math.min(y + rowH / 2, y + reach + keep)
+	return Math.min(y + rowH / 2, y + dotRadius + keep)
 }
 
 /**
  * 展开分支的支线：从父节点下方的竖向连接线拐出，但拐点靠近连接线**顶端**，
  * 只在节点下沿留一小截竖茎。左侧分支画出来是 `┤`，右侧是 `├`。
  *
- * 三段各自返回：父节点下沿到拐点的短竖茎、拐点处的横段、再到子节点上沿的
- * 竖段。拐点默认在父节点下沿 + `stub` 像素，最晚不超过半行，避免支线压到下一行。
+ * 三段各自返回：父节点圆点下沿到拐点的短竖茎、拐点处的横段、再到子节点上沿的
+ * 竖段。拐点默认在父节点圆点下沿 + `stub` 像素，最晚不超过半行；只看圆点半径，
+ * 各层级分支因此同高。
  * @param xFrom - 父节点列心
  * @param xTo - 子节点列心
  * @param yFrom - 父节点行心
  * @param yTo - 子节点行心
- * @param parentReach - 父节点形状让出的半径
+ * @param parentReach - 父节点圆点半径（不按星形 / 字框放大）
  * @param childReach - 子节点形状让出的半径
  * @param rowH - 固定行高
  * @param stub - 顶端保留多长一截竖茎，默认 2px

@@ -880,7 +880,7 @@ export function Rail(props) {
 		// 展开分支从父节点下方**靠近顶端**的竖线拐出去：只在节点下沿留一小截
 		// 竖茎就横拐（2px），比半行高、更容易点到；左侧 `┤`，右侧 `├`。
 		if (xFrom !== xTo) {
-			const bus = branchBus(xFrom, xTo, yFrom, yTo, reachOf(node.parent), reachOf(node), rowH, 2)
+			const bus = branchBus(xFrom, xTo, yFrom, yTo, dotSize / 2, reachOf(node), rowH, 2)
 			if (bus.stem !== undefined && !branchStems.has(node.parent.key)) {
 				parts.push(bar(Object.assign({ key: 'brstem' + node.parent.key, color, alpha }, bus.stem), 'brstem' + node.parent.key))
 				branchStems.add(node.parent.key)
@@ -1091,7 +1091,7 @@ export function Rail(props) {
 			const lineW = Math.max(3, Math.round(markerPx * 0.35))
 			// 横线跟展开分支一样靠近连接线顶端；N 本身仍留在半行处不动。
 			const labelY = y + rowH / 2
-			const lineY = branchTop(y, reachOf(node), rowH, 2)
+			const lineY = branchTop(y, dotSize / 2, rowH, 2)
 			const text = branchMarkText(hiddenBranches.length)
 			const textW = Math.max(7, Math.round(markerPx * (text === 'N' ? 0.9 : 0.62)))
 			const textLeft = x + lineW + 1
@@ -1100,7 +1100,7 @@ export function Rail(props) {
 			// 竖短杈：节点下沿到高位横线，只留顶端一小截。
 			parts.push(h('span', {
 				key: 'brstem' + node.key,
-				style: { position: 'absolute', left: (x - 0.5) + 'px', top: (y + reachOf(node)) + 'px', width: '1px', height: Math.max(1, lineY - y - reachOf(node)) + 'px', background: branchInk, pointerEvents: 'none', zIndex: 1 },
+				style: { position: 'absolute', left: (x - 0.5) + 'px', top: (y + dotSize / 2) + 'px', width: '1px', height: Math.max(1, lineY - y - dotSize / 2) + 'px', background: branchInk, pointerEvents: 'none', zIndex: 1 },
 			}))
 			// 横短杈：从列心向右伸；N 仍在半行处，不跟着横线上移。
 			parts.push(h('span', {
@@ -1124,7 +1124,7 @@ export function Rail(props) {
 		// 不加额外符号。子列那头和分叉点这头都挂，点哪个都算数。
 		const openBranches = node.openBranches || []
 		if (openBranches.length > 0) {
-			const busY = branchTop(y, reachOf(node), rowH, 2)
+			const busY = branchTop(y, dotSize / 2, rowH, 2)
 			const foldOne = foldOpen
 			for (const open of openBranches) {
 				if (!view.shown.has(open.root)) continue
