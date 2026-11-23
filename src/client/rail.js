@@ -20,7 +20,22 @@ import { TAPPABLE, overRail, tapNext, useHover } from './pointer.js'
 import { FAVORITE_CATEGORIES, branchMarkText, dotPxOf, favoriteDefaultOf, favoriteStyleOf, iconSizeOf, laneWidthOf, rowPitchOf, rowSpacingOf, summaryFontOf, themeFrom, tipBackgroundOf, tipDelayOf, topicBoundaryOn, visibleRows } from './settings-model.js'
 import { CARD_MARK, Detail } from './ui-detail.js'
 import { LocalPanel, cardHeaderText } from './local-panel.js'
-import { publishPanelFocus, publishPanelState, subscribePanelHover } from './panel-bridge.js'
+import { panelHoverLabel, publishPanelFocus, publishPanelState, subscribePanelHover } from './panel-bridge.js'
+
+/**
+ * 折叠 / 省略段节点列表的一行文字：`#编号 + 摘要`。
+ * 不把 L1 / L2 / 压缩 / 话题状态塞进来；那些在导轨形状和详情卡里表达。
+ * @param entry - 轮次大纲
+ * @param no - 全局节点编号；缺省用 turn
+ * @returns 单行文本
+ */
+export function foldItemText(entry, no) {
+	const source = entry === undefined || entry === null ? {} : entry
+	const label = typeof source.turnHdl === 'string' && source.turnHdl.trim() !== ''
+		? source.turnHdl.trim()
+		: (source.prompt || '（没有提问摘要）')
+	return '#' + (no === undefined ? source.turn : no) + ' ' + label
+}
 
 /** 树本体。 */
 export function Rail(props) {
@@ -90,36 +105,84 @@ export function Rail(props) {
 	}
 	// 折叠摘要节点点开后列出的隐藏分支 / 省略段。更重型的局部侧栏是 P2，这里先用一个轻量浮层。
 	const [foldList, setFoldList] = react.useState(null)
+	// 点一下折叠数字后固定列表；只有点空白处才关。
+	const [foldPinned, setFoldPinned] = react.useState(false)
+	// 折叠 / 展开热区的说明 tip。和详情卡、折叠列表共用热座，三者只出现一个。
+	const [actionTip, setActionTip] = react.useState(null)
 	// 折叠列表用 hover 打开：离开数字和列表后自动收起，不再有“返回 / ×”表头。
 	const foldTimer = react.useRef(null)
 	// 折叠列表和节点详情卡共用一套 hover intent：先停够 restMs，再离开 tipLeaveMs 后关。
 	const foldOpenTimer = react.useRef(null)
+	// 折叠 / 展开热区的说明 tip 计时器。和 fold 计时器分开，互不抢。
+	const actionTimer = react.useRef(null)
 	const keepFold = () => { if (foldTimer.current !== null) { clearTimeout(foldTimer.current); foldTimer.current = null } }
 	const keepFoldOpen = () => { if (foldOpenTimer.current !== null) { clearTimeout(foldOpenTimer.current); foldOpenTimer.current = null } }
+	const keepAction = () => { if (actionTimer.current !== null) { clearTimeout(actionTimer.current); actionTimer.current = null } }
+	// 说明 tip 离开热区就收，不做 tipLeaveMs 的悬挂：它只解释这一下要做什么。
+	const closeAction = () => { keepAction(); setActionTip(null) }
+	const openAction = (text, x, y) => {
+		keepAction()
+		dismiss()
+		setFoldList(null)
+		setFoldPinned(false)
+		setActionTip({ text, x, y })
+	}
+	const openActionSoon = (text, x, y) => {
+		// 固定住的折叠列表是热座，鼠标滑到别的热区也不许换走。
+		if (foldPinned) return
+		keepAction()
+		actionTimer.current = setTimeout(() => { actionTimer.current = null; openAction(text, x, y) }, tipDelay)
+	}
 	const closeFoldSoon = () => {
+		// 点过数字之后列表是固定的：只有点空白处 / 点别的控件才关。
+		if (foldPinned) return
 		keepFoldOpen()
 		keepFold()
 		foldTimer.current = setTimeout(() => { foldTimer.current = null; setFoldList(null) }, Z.tipLeaveMs)
 	}
-	const openFold = (node, x, y) => { keepFoldOpen(); keepFold(); dismiss(); setFoldList({ node, x, y }) }
+	const openFold = (node, x, y, pin) => {
+		keepFoldOpen()
+		keepFold()
+		closeAction()
+		dismiss()
+		setFoldPinned(pin === true)
+		setFoldList({ node, x, y })
+	}
 	const openFoldSoon = (node, x, y) => {
 		// 已经开在同一个标识上就保持；换一个标识同样要停够 restMs 才切，
 		// 和节点详情卡共用 restMs / tipLeaveMs。
+		if (foldPinned) return
 		if (foldList !== null && foldList.node === node) return
 		keepFold()
 		keepFoldOpen()
+		closeAction()
 		dismiss()
-		foldOpenTimer.current = setTimeout(() => { foldOpenTimer.current = null; setFoldList({ node, x, y }) }, tipDelay)
+		foldOpenTimer.current = setTimeout(() => { foldOpenTimer.current = null; setFoldPinned(false); setFoldList({ node, x, y }) }, tipDelay)
 	}
 	react.useEffect(() => () => {
 		if (foldTimer.current !== null) clearTimeout(foldTimer.current)
 		if (foldOpenTimer.current !== null) clearTimeout(foldOpenTimer.current)
+		if (actionTimer.current !== null) clearTimeout(actionTimer.current)
 	}, [])
+	// 固定住的折叠列表只在点空白 / 点别的控件时关；点列表内部和数字本身不算。
+	react.useEffect(() => {
+		if (!foldPinned) return undefined
+		const onDown = (event) => {
+			const target = event.target
+			if (target && typeof target.closest === 'function' && (target.closest('[data-fold-pinned]') !== null || target.closest('[data-fold-tip]') !== null)) return
+			setFoldList(null)
+			setFoldPinned(false)
+		}
+		document.addEventListener('pointerdown', onDown, true)
+		return () => document.removeEventListener('pointerdown', onDown, true)
+	}, [foldPinned])
 	// 局部细节视图：中键节点后打开。focus 是图节点，不是聊天轮次 —— 面板有自己的焦点。
 	const [local, setLocal] = react.useState(null)
 	const openLocal = (node) => {
 		if (node === undefined || node === null || node.entry === undefined) return
+		closeAction()
 		setFoldList(null)
+		setFoldPinned(false)
 		// 把当前 cards 一并带过去：右侧栏一开，rail 可能被盖上而停止发布，
 		// tab 恢复时也不能只等 panel-bridge。cards 是纯描述，可安全放进 params。
 		if (typeof api.localView === 'function' && api.localView({ session: node.session.id, turn: node.entry.turn, key: node.key, cards: panelCardsRef.current })) return
@@ -274,8 +337,10 @@ export function Rail(props) {
 	const dismiss = react.useCallback(() => {
 		clearTimeout(closeTimer.current)
 		clearTimeout(restTimer.current)
+		if (actionTimer.current !== null) { clearTimeout(actionTimer.current); actionTimer.current = null }
 		locked.current = false
 		setHover(null)
+		setActionTip(null)
 	}, [])
 	// ===== 给树留的那条带子（BAND）=====
 	// 宿主把正文栏居中在聊天区里，两边各空一条；树只能挤在右边那条里。这里往聊天区右侧
@@ -440,6 +505,7 @@ export function Rail(props) {
 			const node = byKey.get(foldList.node.key)
 			if (node === undefined || !view.shown.has(node)) {
 				setFoldList(null)
+				setFoldPinned(false)
 			} else {
 				const x = tipXOf.current(node.column)
 				const y = tipYOf.current(tipRowOf.current(node))
@@ -576,6 +642,7 @@ export function Rail(props) {
 		if (node.entry === undefined) return ''
 		const topic = node.entry.topicStart
 		return cardHeaderText({
+			no: node.no,
 			turn: node.entry.turn,
 			compression: compressionStateOf(node),
 			topicId: topic !== undefined && topic !== null && Number.isInteger(topic.id) ? topic.id : undefined,
@@ -902,7 +969,9 @@ export function Rail(props) {
 	for (const owner of graph.nodes) for (const open of owner.openBranches || []) openOfRoot.set(open.root, { owner, open })
 	const foldOpen = (open) => (event) => {
 		event.stopPropagation()
+		closeAction()
 		setFoldList(null)
+		setFoldPinned(false)
 		setAllMode(null)
 		setExpandedBranches((now) => { const next = new Set(now); next.delete(open.root.key); return next })
 		setCollapsedBranches((now) => new Set(now).add(open.root.key))
@@ -917,7 +986,7 @@ export function Rail(props) {
 		const isHover = hover !== null && hover.node === node
 		// 折叠摘要 / 省略段：不是真实轮次，不画点、不能跳转，点开列隐藏内容。
 		if (node.synthetic !== undefined) {
-			const open = () => openFold(node, x, y)
+			const open = (event) => { if (event !== undefined && typeof event.stopPropagation === 'function') event.stopPropagation(); openFold(node, x, y, true) }
 			const openSoon = () => openFoldSoon(node, x, y)
 			const gap = node.synthetic === 'gap'
 			// 标识坐在哪条线上，就用哪条线的颜色：父节点在路径上，或它下面还有路径上的孩子。
@@ -961,6 +1030,7 @@ export function Rail(props) {
 		const enterBrowse = () => {
 			if (node.entry === undefined) {
 				setFoldList(null)
+				setFoldPinned(false)
 				setBrowse(false)
 				setClickFocus(false)
 				setBrowseKey(null)
@@ -979,6 +1049,7 @@ export function Rail(props) {
 			// 根节点是整棵会话森林的总开关：第一次点完全展开，再点完全收起。
 			if (node.root === true) {
 				setFoldList(null)
+				setFoldPinned(false)
 				// 展开 = 把每个分叉的分支头一次性加进 expanded，之后走和手动逐条展开
 				// 完全相同的折叠 / 列布局路径；这样再点任何一个分支折回，不会把其它
 				// 分支一起丢掉。收起才使用 collapseAll。
@@ -994,6 +1065,7 @@ export function Rail(props) {
 				return
 			}
 			setFoldList(null)
+			setFoldPinned(false)
 			markVisited(node.key)
 			if (canHover || tapNext(hover === null ? null : hover.node, node) === 'go') {
 				enterBrowse()
@@ -1030,7 +1102,8 @@ export function Rail(props) {
 				key: `panelring${node.key}`,
 				style: { position: 'absolute', boxSizing: 'border-box', left: `${x - ring / 2}px`, top: `${y - ring / 2}px`, width: `${ring}px`, height: `${ring}px`, border: '1.5px solid ' + C.accent, borderRadius: '50%', pointerEvents: 'none', zIndex: 2 },
 			}))
-			const tip = panelTipOf(node)
+			// 编号以卡片为准：悬停时发布的就是这张卡自己的 #turn 标签。
+			const tip = panelHoverLabel() || panelTipOf(node)
 			if (tip !== '') {
 				parts.push(h('span', {
 					key: `paneltip${node.key}`,
@@ -1075,7 +1148,10 @@ export function Rail(props) {
 				key: `foldnode${node.key}`,
 				style: { position: 'absolute', left: (x - 8) + 'px', top: (y - 8) + 'px', width: '16px', height: '16px', background: 'transparent', cursor: 'pointer', pointerEvents: 'auto', zIndex: 3 },
 				TAPPABLE,
-				title: '折叠分支',
+				'data-action-tip': '1',
+				'aria-label': '折叠分支',
+				onMouseEnter: () => openActionSoon('折叠分支', x, y),
+				onMouseLeave: closeAction,
 				onClick: foldOpen(openEntry.open),
 			}))
 		}
@@ -1111,9 +1187,13 @@ export function Rail(props) {
 				key: 'brcount' + node.key,
 				style: { position: 'absolute', left: textLeft + 'px', top: hitTop + 'px', width: textW + 'px', height: markerH + 'px', color: branchInk, font, textAlign: 'left', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
 				TAPPABLE,
-				title: '还有 ' + hiddenBranches.length + ' 条分支，点开',
+				'data-action-tip': '1',
+				'aria-label': '还有 ' + hiddenBranches.length + ' 条分支，点击展开',
+				onMouseEnter: () => openActionSoon('还有 ' + hiddenBranches.length + ' 条分支，点击展开', textLeft + textW, labelY),
+				onMouseLeave: closeAction,
 				onClick: (event) => {
 					event.stopPropagation()
+					closeAction()
 					setAllMode(null)
 					setExpandedBranches((now) => { const expand = new Set(now); for (const one of hiddenBranches) expand.add(one.key); return expand })
 					setCollapsedBranches((now) => { const next = new Set(now); for (const one of hiddenBranches) next.delete(one.key); return next })
@@ -1136,7 +1216,10 @@ export function Rail(props) {
 					key: `foldhead${node.key}:${open.root.key}`,
 					style: { position: 'absolute', left: (headX - 6) + 'px', top: (busY - 6) + 'px', width: '12px', height: '12px', background: 'transparent', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
 					TAPPABLE,
-					title: '折叠分支',
+					'data-action-tip': '1',
+					'aria-label': '折叠分支',
+					onMouseEnter: () => openActionSoon('折叠分支', headX, busY),
+					onMouseLeave: closeAction,
 					onClick: foldOne(open),
 				}))
 			}
@@ -1148,7 +1231,10 @@ export function Rail(props) {
 					key: 'foldfork' + node.key,
 					style: { position: 'absolute', left: (x - 5) + 'px', top: (busY - 5) + 'px', width: '10px', height: '10px', background: 'transparent', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
 					TAPPABLE,
-					title: '折叠这一条展开分支',
+					'data-action-tip': '1',
+					'aria-label': '折叠这一条展开分支',
+					onMouseEnter: () => openActionSoon('折叠这一条展开分支', x, busY),
+					onMouseLeave: closeAction,
 					onClick: foldOne(first),
 				}))
 			}
@@ -1171,6 +1257,13 @@ export function Rail(props) {
 			}))
 		}
 	}
+	// 折叠 / 展开热区的说明 tip：贴在该热区左侧，和详情卡、折叠列表共用热座。
+	if (actionTip !== null) {
+		parts.push(h('span', {
+			key: 'actiontip',
+			style: { position: 'absolute', right: Math.max(0, railWidth - actionTip.x + 10) + 'px', top: (actionTip.y - 10) + 'px', maxWidth: '260px', padding: '3px 7px', border: '1px solid ' + C.line, borderRadius: '5px', background: tipBackground, color: C.text, font: '11px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', pointerEvents: 'none', zIndex: 6, boxShadow: 'none' },
+		}, actionTip.text))
+	}
 
 	// 能合并进来的 / 已经合进来的别的对话。整棵树对整棵树，所以这里按树列。
 	const all = visibleTree((outlines && outlines.sessions) || [], visible)
@@ -1192,6 +1285,7 @@ export function Rail(props) {
 		const targets = node.synthetic === 'branches' ? (node.hiddenBranches || []) : (node.hiddenNodes || [])
 		const openTarget = (one) => {
 			setFoldList(null)
+			setFoldPinned(false)
 			markVisited(one.key)
 			if (one.session !== undefined) setCollapsedBranches((now) => { const next = new Set(now); for (const key of next) if (key.startsWith(one.session.id + ':')) next.delete(key); return next })
 			if (one.entry === undefined) { api.open(one.session.id); return }
@@ -1209,14 +1303,9 @@ export function Rail(props) {
 				const text = one.session.title || one.session.id
 				return h('button', { key: 'f' + index, type: 'button', style: { display: 'block', width: '100%', padding: '4px 6px', border: 0, borderTop: index === 0 ? 0 : '1px solid ' + C.line, background: 'transparent', color: C.text, textAlign: 'left', font: '11px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, onClick: () => openTarget(one), title: text }, text)
 			}
-			const tags = []
-			if (one.rewound === true) tags.push('撤回')
-			if (entry.folded !== undefined) tags.push(entry.folded.level === 'l2' ? 'L2' : 'L1')
-			if (entry.l1Folds > 0) tags.push('L1×' + entry.l1Folds)
-			if (entry.compacted !== undefined) tags.push('压缩')
-			if (entry.topicStart !== undefined) tags.push('T' + entry.topicStart.id)
-			const prefix = '#' + (one.no === undefined ? entry.turn : one.no) + (tags.length > 0 ? ' ' + tags.join(' ') : '') + ' '
-			const text = prefix + (entry.prompt || '（没有提问预览）')
+			// 节点列表只留「编号 + 摘要」；L1 / L2 / 压缩 / 话题这些状态牌
+			// 在导轨形状和详情卡里已经表达过，列表里再塞一遍只会挤掉摘要。
+			const text = foldItemText(entry, one.no)
 			return h('button', {
 				key: 'f' + index, type: 'button',
 				style: { display: 'block', width: '100%', padding: '4px 6px', border: 0, borderTop: index === 0 ? 0 : '1px solid ' + C.line, background: 'transparent', color: C.text, textAlign: 'left', font: '11px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
@@ -1232,7 +1321,8 @@ export function Rail(props) {
 		const popTop = Math.max(8, Math.min(window.innerHeight - 190, anchorTop))
 		const maxHeight = Math.max(120, Math.min(420, window.innerHeight - popTop - 8))
 		return h('div', {
-			style: { position: 'fixed', left: 'auto', right: foldAnchor(right, railWidth, foldList.x, dotSize / 2) + 'px', top: popTop + 'px', width: '236px', maxHeight: maxHeight + 'px', overflowY: 'auto', zIndex: 5, pointerEvents: 'auto', border: '1px solid ' + C.line, borderRadius: '7px', background: tipBackground, boxShadow: 'none' },
+			'data-fold-pinned': '1',
+			style: { position: 'fixed', left: 'auto', right: foldAnchor(right, railWidth, foldList.x, dotSize / 2) + 'px', top: popTop + 'px', width: '280px', maxHeight: maxHeight + 'px', overflowY: 'auto', zIndex: 5, pointerEvents: 'auto', border: '1px solid ' + C.line, borderRadius: '7px', background: tipBackground, boxShadow: 'none' },
 			onClick: (event) => event.stopPropagation(),
 			// 进入列表 = 停在这个提示上，节点那边的切换表也要撤。
 			onMouseEnter: () => { keepFold(); clearTimeout(restTimer.current) },
@@ -1241,7 +1331,7 @@ export function Rail(props) {
 	})()
 	const foldBackdrop = foldList === null || canHover ? null : h('div', {
 		style: { position: 'fixed', inset: 0, zIndex: 2, pointerEvents: 'auto' },
-		onClick: () => setFoldList(null),
+		onClick: () => { setFoldList(null); setFoldPinned(false) },
 	})
 	const localPanel = local === null ? null : h(LocalPanel, {
 		api,
@@ -1327,7 +1417,11 @@ export function Rail(props) {
 					// 指针在 n / 省略段标识上时，交给同一套折叠列表 hover intent；
 					// 不许底下的节点详情 tip 同时起来抢热座。
 					const target = event.target
-					if (target && typeof target.closest === 'function' && target.closest('[data-fold-tip]') !== null) return
+					if (target && typeof target.closest === 'function' && (target.closest('[data-fold-tip]') !== null || target.closest('[data-action-tip]') !== null)) return
+					// 固定住的折叠列表是热座：别的 tip 都不许起来。
+					if (foldPinned) return
+					// 指针离开说明热区，这个说明 tip 就收；它不参与详情卡的悬停计时。
+					if (actionTip !== null) closeAction()
 					// 卡片锁住时谁都别想换点，但计时器还是要按住（不然它自己会关）
 					if (locked.current) return hold()
 					const rect = event.currentTarget.getBoundingClientRect()
@@ -1340,7 +1434,9 @@ export function Rail(props) {
 					if (want === 'keep') return
 					// ⚠️ x 也要记：详情卡锚在**这个点**上，不是锚在整条导轨的左缘（见 cardAnchor）
 					const seat = (node) => {
+						closeAction()
 						setFoldList(null)
+						setFoldPinned(false)
 						setHover({ node, x: xOf(node.column), y: yOf(rowOfNode(node)) })
 					}
 					if (want === 'now') seat(at)

@@ -46,13 +46,24 @@ export function fitCardText(value, max = CARD_TEXT_MAX) {
  * @returns 例如 #71 L2 T2
  */
 export function cardHeaderText(card) {
-	const bits = ['#' + card.turn]
+	// 编号跟 rail 节点走（node.no），不是 turn；多会话树上两者经常不同。
+	const bits = ['#' + (card.no === undefined || card.no === null ? card.turn : card.no)]
 	if (card.compression === 'l2') bits.push('L2')
 	else if (card.compression === 'l1') bits.push('L1')
 	else if (card.compression === 'compact') bits.push('压缩')
 	if (card.topicId !== undefined && card.topicId !== null) bits.push('T' + card.topicId)
 	if (card.rewound === true) bits.push('撤回')
 	return bits.join(' ')
+}
+
+/**
+ * 卡片按节点编号排；没有 node.no 的旧数据退回 turn。
+ * @param cards - rail 发布的卡片
+ * @returns 排好序的新数组
+ */
+export function sortPanelCards(cards) {
+	const noOf = (card) => (Number.isFinite(card.no) ? card.no : card.turn)
+	return [...cards].sort((left, right) => noOf(left) - noOf(right) || String(left.key).localeCompare(String(right.key)))
 }
 
 /**
@@ -76,9 +87,10 @@ function LocalCard(props) {
 	}, [card.sessionId, card.turn])
 
 	const entry = data !== null && data.loading !== true && Array.isArray(data.turns)
-		? data.turns.find((one) => one.turn === card.turn) || data.turns[0]
+		? data.turns.find((one) => Number(one.turn) === Number(card.turn))
 		: undefined
 	// 卡片预览和全文都不按字数截断；紧凑态只靠行数收起来。
+	// 提问行永远显示用户原文；turn_hdl 是摘要，不能冒充提问。
 	const question = fitCardText(entry === undefined ? '' : entry.prompt, Infinity)
 	const replyText = entry === undefined ? '' : (entry.answer || entry.summary || '')
 	const reply = fitCardText(replyText, Infinity)
@@ -90,19 +102,24 @@ function LocalCard(props) {
 	const textBlock = (fit, fallback, bold, key, limit, size) => h('div', {
 		key,
 		style: Object.assign({
-			minWidth: 0, color: fit.text ? C.text : C.muted,
+			flex: '1 1 auto', minWidth: 0, color: fit.text ? C.text : C.muted,
 			// 全文两段同字号；紧凑态提问 12、回答 11。
 			fontSize: (full ? bodySize : size) + 'px', lineHeight: '1.45',
 			whiteSpace: 'pre-wrap', fontWeight: bold ? 600 : 400,
 		}, full ? {} : { display: '-webkit-box', WebkitLineClamp: limit, WebkitBoxOrient: 'vertical', overflow: 'hidden' }),
 	}, fit.text || fallback)
 
+	const number = h('span', {
+		key: 'num',
+		style: { flex: '0 0 auto', color: C.muted, font: '700 11px/1.45 ' + FONT, marginTop: '1px' },
+	}, '#' + (card.no === undefined || card.no === null ? card.turn : card.no))
+
 	return h('button', {
 		type: 'button',
 		'data-local-card': card.key,
 		'data-local-selected': selected === true ? '1' : '0',
 		onClick: () => onJump(card),
-		onMouseEnter: () => { setHovered(true); publishPanelHover(card.key) },
+		onMouseEnter: () => { setHovered(true); publishPanelHover(card.key, cardHeaderText(card)) },
 		onMouseLeave: () => { setHovered(false); publishPanelHover(undefined) },
 		title: cardHeaderText(card),
 		style: Object.assign({
@@ -111,9 +128,16 @@ function LocalCard(props) {
 			background: selected === true ? 'rgba(88,166,255,.10)' : active ? 'rgba(88,166,255,.05)' : 'transparent', color: C.text, overflow: 'hidden',
 		}, selected === true ? { outline: '2px solid #58a6ff', outlineOffset: '-2px' } : {}),
 	}, loading || error
-		? h('div', { style: { color: C.muted, font: '12px/1.45 ' + FONT } }, placeholder)
+		? h('div', { key: 'msg', style: { display: 'flex', gap: '4px', alignItems: 'flex-start' } }, [
+			number,
+			h('div', { style: { color: C.muted, font: '12px/1.45 ' + FONT } }, placeholder),
+		])
 		: [
-			textBlock(question, '（没有提问）', true, 'q', 2, CARD_FONT_MAX),
+			// 编号只占提问首行；回答不再给编号列让位，整行用满卡片宽度。
+			h('div', { key: 'qrow', style: { display: 'flex', gap: '4px', alignItems: 'flex-start' } }, [
+				number,
+				textBlock(question, '（没有提问）', true, 'q', 2, CARD_FONT_MAX),
+			]),
 			h('div', { key: 'sep', style: { borderTop: '1px solid ' + C.line, margin: '2px 0' } }),
 			textBlock(reply, '（没有回答预览）', false, 'a', 1, CARD_FONT_MAX - 1),
 		])
@@ -130,12 +154,12 @@ export function LocalPanel(props) {
 	const listRef = react.useRef(null)
 	// 关闭 / 切走时不能把 rail 的环留在那儿。
 	react.useEffect(() => () => publishPanelHover(undefined), [])
-	const list = Array.isArray(cards) ? cards : []
+	const list = Array.isArray(cards) ? sortPanelCards(cards) : []
 	const active = list.find((card) => card.key === activeKey)
 	const focused = list.find((card) => card.key === focusKey)
 	const shown = focused || active
 	const heading = title || (shown && shown.sessionTitle) || (list[0] && list[0].sessionTitle) || '局部详情'
-	const suffix = shown === undefined ? '' : ' · #' + shown.turn
+	const suffix = shown === undefined ? '' : ' · #' + (shown.no === undefined || shown.no === null ? shown.turn : shown.no)
 
 	// rail 指到哪个节点，就把那张卡滚到第四张的位置：它前面留三张，
 	// 这样不用把视线从 rail 上移太远。卡片比视口少时只能停在顶部，不硬造空白。

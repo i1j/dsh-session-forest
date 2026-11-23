@@ -33,6 +33,7 @@ import { iconDir } from './src/host/paths.js'
 import { SIDECAR_QUIET_MS, markRewound, rewindStateOf, statusProbe, turnHidden } from './src/host/rewind.js'
 import { readShape, reshape } from './src/host/shape.js'
 import { SETTINGS_NS, SETTINGS_SCHEMA } from './src/host/settings.js'
+import { readTurnHdls, withTurnHdl } from './src/host/turn-hdl.js'
 
 /** cordis 插件名。 */
 export const name = 'tree'
@@ -151,7 +152,9 @@ export function apply(ctx) {
 			const snapshot = snapshots.find((one) => one.header && one.header.id === id)
 			if (snapshot === undefined) throw new HttpError(404, '没有这条会话')
 			const outline = await outlineOf(ctx, snapshot)
-			const body = detailOf(outline, turn, radius)
+			// 局部卡也要 L2 轮要旨；和 /outlines 共用同一条只读查询。
+			const hdls = readTurnHdls(id, { log: ctx.logger })
+			const body = detailOf({ ...outline, turns: withTurnHdl(outline.turns, hdls) }, turn, radius)
 			return { session: id, ...body }
 		},
 	})

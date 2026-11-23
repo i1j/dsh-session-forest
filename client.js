@@ -7386,7 +7386,11 @@ window.__ModuleLoader__.load({
 			const isEmpty = shown && node.kind === 'empty'
 			// 节点 key 只从 node 上拿（树根那个的 key 由 graph.js 用 ROOT_KEY 造），这里不许再手写字面量
 			const key = !shown ? '' : node.key
-			const fallback = !shown ? '' : isEmpty ? node.session.title || '未命名对话' : node.entry.prompt || `第 ${node.entry.turn} 轮`
+			// 只要有 CA 的轮要旨（turn_hdl）就用它代替原提问：不再限定 L2，
+			// 普通轮 / L1 / 压缩轮只要生成了轮要旨都显示。没有才退回原提问。
+			const turnHdl = shown && !isEmpty && node.entry !== undefined && typeof node.entry.turnHdl === 'string'
+				? node.entry.turnHdl.trim() : ''
+			const fallback = !shown ? '' : isEmpty ? node.session.title || '未命名对话' : turnHdl || node.entry.prompt || `第 ${node.entry.turn} 轮`
 			const text = labels[key] || fallback
 			const dirty = isDirty(draft, text)
 			const starred = shown && (props.favorites || new Set()).has(key)
@@ -7496,6 +7500,17 @@ window.__ModuleLoader__.load({
 			//    收起档是鼠标划过导轨时跟着走的那一档，手还在动，按钮又小又挨着 ——
 			//    这时候摆出"把这条支线拆出去"这种改结构的动作，迟早点错。
 			//    展开是一次明确的双击，相当于"我确实要动这个节点"。
+			// 标题独占一行：轮要旨通常 ≤24 字，两行足够；长提问会截到两行，
+			// 但完整文本仍挂在原生 title 上。
+			const titleLine = !shown ? null : h('div', {
+				key: 'title',
+				title: text,
+				style: {
+					width: '100%', minWidth: 0, marginBottom: '3px', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+					fontWeight: isEmpty ? 600 : 400, lineHeight: 1.4, opacity: expanded ? 0.45 : 1,
+					display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
+				},
+			}, text)
 			const head = !shown ? null : h('div', {
 				key: 'head',
 				style: { display: 'flex', alignItems: 'center', gap: '6px', width: '100%' },
@@ -7532,14 +7547,10 @@ window.__ModuleLoader__.load({
 				node.session.contextMissing !== true || !isBranchHead(node)
 					? null
 					: tag('c', '无上下文', '开这条分支时没能继承 Claude 那边的记忆，所以它不记得岔路点之前的对话。\n（多半是开分支那一刻父对话正在运行 —— 读它的记录会打断那一轮。）'),
-				// 展开档里名字搬进了下面那个框，这里就淡下去 —— 同一个名字摆两遍没必要抢眼。
-				h('span', {
-					key: 't',
-					style: {
-						flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-						fontWeight: isEmpty ? 600 : 400, opacity: expanded ? 0.45 : 1,
-					},
-				}, text),
+				// 标题单独占一行，别和 #轮次 / 状态牌 / 动作按钮挤在同一条里：
+				// 轮要旨最多 24 个汉字，挤在按钮中间只能露出十几个字。
+				// 留一个弹性空档，让后面的动作仍然靠右。
+				h('span', { key: 'spacer', style: { flex: '1 1 auto', minWidth: 0 } }),
 				// 改树形那三颗：只有展开档才露面，但露面时和 ＋ / ☆ 并排在这一行。
 				// ⚠️ 有未保存的草稿时一律灰掉：它们每一个都会触发重画，而重画就意味着草稿悄悄没了。
 				//    只是光标停在框里、还没改动的话不灰 —— 那会儿没东西可丢，灰掉纯属碍事。
@@ -7697,6 +7708,7 @@ window.__ModuleLoader__.load({
 					//    等于给了第三个出口，而它是个**静默丢弃**。
 					onDoubleClick: () => { if (!dirty) setExpanded(!expanded) },
 				},
+				titleLine,
 				head,
 				noteLine,
 				body,
@@ -7785,6 +7797,7 @@ window.__ModuleLoader__.load({
 		// 鼠标下的卡片 → rail 上的节点。单独一条通道：悬停只让 rail 重画一个环，
 		// 不重发布 cards，也不让右侧栏整列重渲染。
 		let hoverKey
+		let hoverLabel = ''
 		const hoverFans = new Set()
 		// rail 节点 → 侧栏卡片。只记 key，不搬运几何；侧栏自己负责把它滚到第四张的位置。
 		let focusKey
@@ -7821,16 +7834,23 @@ window.__ModuleLoader__.load({
 		 * 发布鼠标下的卡片 key；undefined 表示离开。
 		 * @param key - 卡片 key
 		 */
-		function publishPanelHover(key) {
+		function publishPanelHover(key, label) {
 			const next = key === undefined || key === null ? undefined : String(key)
-			if (hoverKey === next) return
+			const nextLabel = label === undefined || label === null ? '' : String(label)
+			if (hoverKey === next && hoverLabel === nextLabel) return
 			hoverKey = next
+			hoverLabel = nextLabel
 			for (const fn of [...hoverFans]) fn(hoverKey)
 		}
 
 		/** @returns 当前鼠标下的卡片 key */
 		function panelHover() {
 			return hoverKey
+		}
+
+		/** @returns 当前鼠标下卡片的编号标签（例如 #8 L2 T2） */
+		function panelHoverLabel() {
+			return hoverLabel
 		}
 
 		/**
@@ -7915,13 +7935,24 @@ window.__ModuleLoader__.load({
 		 * @returns 例如 #71 L2 T2
 		 */
 		function cardHeaderText(card) {
-			const bits = ['#' + card.turn]
+			// 编号跟 rail 节点走（node.no），不是 turn；多会话树上两者经常不同。
+			const bits = ['#' + (card.no === undefined || card.no === null ? card.turn : card.no)]
 			if (card.compression === 'l2') bits.push('L2')
 			else if (card.compression === 'l1') bits.push('L1')
 			else if (card.compression === 'compact') bits.push('压缩')
 			if (card.topicId !== undefined && card.topicId !== null) bits.push('T' + card.topicId)
 			if (card.rewound === true) bits.push('撤回')
 			return bits.join(' ')
+		}
+
+		/**
+		 * 卡片按节点编号排；没有 node.no 的旧数据退回 turn。
+		 * @param cards - rail 发布的卡片
+		 * @returns 排好序的新数组
+		 */
+		function sortPanelCards(cards) {
+			const noOf = (card) => (Number.isFinite(card.no) ? card.no : card.turn)
+			return [...cards].sort((left, right) => noOf(left) - noOf(right) || String(left.key).localeCompare(String(right.key)))
 		}
 
 		/**
@@ -7945,9 +7976,10 @@ window.__ModuleLoader__.load({
 			}, [card.sessionId, card.turn])
 
 			const entry = data !== null && data.loading !== true && Array.isArray(data.turns)
-				? data.turns.find((one) => one.turn === card.turn) || data.turns[0]
+				? data.turns.find((one) => Number(one.turn) === Number(card.turn))
 				: undefined
 			// 卡片预览和全文都不按字数截断；紧凑态只靠行数收起来。
+			// 提问行永远显示用户原文；turn_hdl 是摘要，不能冒充提问。
 			const question = fitCardText(entry === undefined ? '' : entry.prompt, Infinity)
 			const replyText = entry === undefined ? '' : (entry.answer || entry.summary || '')
 			const reply = fitCardText(replyText, Infinity)
@@ -7959,19 +7991,24 @@ window.__ModuleLoader__.load({
 			const textBlock = (fit, fallback, bold, key, limit, size) => h('div', {
 				key,
 				style: Object.assign({
-					minWidth: 0, color: fit.text ? C.text : C.muted,
+					flex: '1 1 auto', minWidth: 0, color: fit.text ? C.text : C.muted,
 					// 全文两段同字号；紧凑态提问 12、回答 11。
 					fontSize: (full ? bodySize : size) + 'px', lineHeight: '1.45',
 					whiteSpace: 'pre-wrap', fontWeight: bold ? 600 : 400,
 				}, full ? {} : { display: '-webkit-box', WebkitLineClamp: limit, WebkitBoxOrient: 'vertical', overflow: 'hidden' }),
 			}, fit.text || fallback)
 
+			const number = h('span', {
+				key: 'num',
+				style: { flex: '0 0 auto', color: C.muted, font: '700 11px/1.45 ' + FONT, marginTop: '1px' },
+			}, '#' + (card.no === undefined || card.no === null ? card.turn : card.no))
+
 			return h('button', {
 				type: 'button',
 				'data-local-card': card.key,
 				'data-local-selected': selected === true ? '1' : '0',
 				onClick: () => onJump(card),
-				onMouseEnter: () => { setHovered(true); publishPanelHover(card.key) },
+				onMouseEnter: () => { setHovered(true); publishPanelHover(card.key, cardHeaderText(card)) },
 				onMouseLeave: () => { setHovered(false); publishPanelHover(undefined) },
 				title: cardHeaderText(card),
 				style: Object.assign({
@@ -7980,9 +8017,16 @@ window.__ModuleLoader__.load({
 					background: selected === true ? 'rgba(88,166,255,.10)' : active ? 'rgba(88,166,255,.05)' : 'transparent', color: C.text, overflow: 'hidden',
 				}, selected === true ? { outline: '2px solid #58a6ff', outlineOffset: '-2px' } : {}),
 			}, loading || error
-				? h('div', { style: { color: C.muted, font: '12px/1.45 ' + FONT } }, placeholder)
+				? h('div', { key: 'msg', style: { display: 'flex', gap: '4px', alignItems: 'flex-start' } }, [
+					number,
+					h('div', { style: { color: C.muted, font: '12px/1.45 ' + FONT } }, placeholder),
+				])
 				: [
-					textBlock(question, '（没有提问）', true, 'q', 2, CARD_FONT_MAX),
+					// 编号只占提问首行；回答不再给编号列让位，整行用满卡片宽度。
+					h('div', { key: 'qrow', style: { display: 'flex', gap: '4px', alignItems: 'flex-start' } }, [
+						number,
+						textBlock(question, '（没有提问）', true, 'q', 2, CARD_FONT_MAX),
+					]),
 					h('div', { key: 'sep', style: { borderTop: '1px solid ' + C.line, margin: '2px 0' } }),
 					textBlock(reply, '（没有回答预览）', false, 'a', 1, CARD_FONT_MAX - 1),
 				])
@@ -7999,12 +8043,12 @@ window.__ModuleLoader__.load({
 			const listRef = react.useRef(null)
 			// 关闭 / 切走时不能把 rail 的环留在那儿。
 			react.useEffect(() => () => publishPanelHover(undefined), [])
-			const list = Array.isArray(cards) ? cards : []
+			const list = Array.isArray(cards) ? sortPanelCards(cards) : []
 			const active = list.find((card) => card.key === activeKey)
 			const focused = list.find((card) => card.key === focusKey)
 			const shown = focused || active
 			const heading = title || (shown && shown.sessionTitle) || (list[0] && list[0].sessionTitle) || '局部详情'
-			const suffix = shown === undefined ? '' : ' · #' + shown.turn
+			const suffix = shown === undefined ? '' : ' · #' + (shown.no === undefined || shown.no === null ? shown.turn : shown.no)
 
 			// rail 指到哪个节点，就把那张卡滚到第四张的位置：它前面留三张，
 			// 这样不用把视线从 rail 上移太远。卡片比视口少时只能停在顶部，不硬造空白。
@@ -8706,6 +8750,21 @@ window.__ModuleLoader__.load({
 		 * 树本体：把 graph + window 的结果画成一条贴着聊天区右缘的导轨。
 		 */
 
+		/**
+		 * 折叠 / 省略段节点列表的一行文字：`#编号 + 摘要`。
+		 * 不把 L1 / L2 / 压缩 / 话题状态塞进来；那些在导轨形状和详情卡里表达。
+		 * @param entry - 轮次大纲
+		 * @param no - 全局节点编号；缺省用 turn
+		 * @returns 单行文本
+		 */
+		function foldItemText(entry, no) {
+			const source = entry === undefined || entry === null ? {} : entry
+			const label = typeof source.turnHdl === 'string' && source.turnHdl.trim() !== ''
+				? source.turnHdl.trim()
+				: (source.prompt || '（没有提问摘要）')
+			return '#' + (no === undefined ? source.turn : no) + ' ' + label
+		}
+
 		/** 树本体。 */
 		function Rail(props) {
 			const api = (props && props.api) || {}
@@ -8774,36 +8833,84 @@ window.__ModuleLoader__.load({
 			}
 			// 折叠摘要节点点开后列出的隐藏分支 / 省略段。更重型的局部侧栏是 P2，这里先用一个轻量浮层。
 			const [foldList, setFoldList] = react.useState(null)
+			// 点一下折叠数字后固定列表；只有点空白处才关。
+			const [foldPinned, setFoldPinned] = react.useState(false)
+			// 折叠 / 展开热区的说明 tip。和详情卡、折叠列表共用热座，三者只出现一个。
+			const [actionTip, setActionTip] = react.useState(null)
 			// 折叠列表用 hover 打开：离开数字和列表后自动收起，不再有“返回 / ×”表头。
 			const foldTimer = react.useRef(null)
 			// 折叠列表和节点详情卡共用一套 hover intent：先停够 restMs，再离开 tipLeaveMs 后关。
 			const foldOpenTimer = react.useRef(null)
+			// 折叠 / 展开热区的说明 tip 计时器。和 fold 计时器分开，互不抢。
+			const actionTimer = react.useRef(null)
 			const keepFold = () => { if (foldTimer.current !== null) { clearTimeout(foldTimer.current); foldTimer.current = null } }
 			const keepFoldOpen = () => { if (foldOpenTimer.current !== null) { clearTimeout(foldOpenTimer.current); foldOpenTimer.current = null } }
+			const keepAction = () => { if (actionTimer.current !== null) { clearTimeout(actionTimer.current); actionTimer.current = null } }
+			// 说明 tip 离开热区就收，不做 tipLeaveMs 的悬挂：它只解释这一下要做什么。
+			const closeAction = () => { keepAction(); setActionTip(null) }
+			const openAction = (text, x, y) => {
+				keepAction()
+				dismiss()
+				setFoldList(null)
+				setFoldPinned(false)
+				setActionTip({ text, x, y })
+			}
+			const openActionSoon = (text, x, y) => {
+				// 固定住的折叠列表是热座，鼠标滑到别的热区也不许换走。
+				if (foldPinned) return
+				keepAction()
+				actionTimer.current = setTimeout(() => { actionTimer.current = null; openAction(text, x, y) }, tipDelay)
+			}
 			const closeFoldSoon = () => {
+				// 点过数字之后列表是固定的：只有点空白处 / 点别的控件才关。
+				if (foldPinned) return
 				keepFoldOpen()
 				keepFold()
 				foldTimer.current = setTimeout(() => { foldTimer.current = null; setFoldList(null) }, Z.tipLeaveMs)
 			}
-			const openFold = (node, x, y) => { keepFoldOpen(); keepFold(); dismiss(); setFoldList({ node, x, y }) }
+			const openFold = (node, x, y, pin) => {
+				keepFoldOpen()
+				keepFold()
+				closeAction()
+				dismiss()
+				setFoldPinned(pin === true)
+				setFoldList({ node, x, y })
+			}
 			const openFoldSoon = (node, x, y) => {
 				// 已经开在同一个标识上就保持；换一个标识同样要停够 restMs 才切，
 				// 和节点详情卡共用 restMs / tipLeaveMs。
+				if (foldPinned) return
 				if (foldList !== null && foldList.node === node) return
 				keepFold()
 				keepFoldOpen()
+				closeAction()
 				dismiss()
-				foldOpenTimer.current = setTimeout(() => { foldOpenTimer.current = null; setFoldList({ node, x, y }) }, tipDelay)
+				foldOpenTimer.current = setTimeout(() => { foldOpenTimer.current = null; setFoldPinned(false); setFoldList({ node, x, y }) }, tipDelay)
 			}
 			react.useEffect(() => () => {
 				if (foldTimer.current !== null) clearTimeout(foldTimer.current)
 				if (foldOpenTimer.current !== null) clearTimeout(foldOpenTimer.current)
+				if (actionTimer.current !== null) clearTimeout(actionTimer.current)
 			}, [])
+			// 固定住的折叠列表只在点空白 / 点别的控件时关；点列表内部和数字本身不算。
+			react.useEffect(() => {
+				if (!foldPinned) return undefined
+				const onDown = (event) => {
+					const target = event.target
+					if (target && typeof target.closest === 'function' && (target.closest('[data-fold-pinned]') !== null || target.closest('[data-fold-tip]') !== null)) return
+					setFoldList(null)
+					setFoldPinned(false)
+				}
+				document.addEventListener('pointerdown', onDown, true)
+				return () => document.removeEventListener('pointerdown', onDown, true)
+			}, [foldPinned])
 			// 局部细节视图：中键节点后打开。focus 是图节点，不是聊天轮次 —— 面板有自己的焦点。
 			const [local, setLocal] = react.useState(null)
 			const openLocal = (node) => {
 				if (node === undefined || node === null || node.entry === undefined) return
+				closeAction()
 				setFoldList(null)
+				setFoldPinned(false)
 				// 把当前 cards 一并带过去：右侧栏一开，rail 可能被盖上而停止发布，
 				// tab 恢复时也不能只等 panel-bridge。cards 是纯描述，可安全放进 params。
 				if (typeof api.localView === 'function' && api.localView({ session: node.session.id, turn: node.entry.turn, key: node.key, cards: panelCardsRef.current })) return
@@ -8958,8 +9065,10 @@ window.__ModuleLoader__.load({
 			const dismiss = react.useCallback(() => {
 				clearTimeout(closeTimer.current)
 				clearTimeout(restTimer.current)
+				if (actionTimer.current !== null) { clearTimeout(actionTimer.current); actionTimer.current = null }
 				locked.current = false
 				setHover(null)
+				setActionTip(null)
 			}, [])
 			// ===== 给树留的那条带子（BAND）=====
 			// 宿主把正文栏居中在聊天区里，两边各空一条；树只能挤在右边那条里。这里往聊天区右侧
@@ -9124,6 +9233,7 @@ window.__ModuleLoader__.load({
 					const node = byKey.get(foldList.node.key)
 					if (node === undefined || !view.shown.has(node)) {
 						setFoldList(null)
+						setFoldPinned(false)
 					} else {
 						const x = tipXOf.current(node.column)
 						const y = tipYOf.current(tipRowOf.current(node))
@@ -9260,6 +9370,7 @@ window.__ModuleLoader__.load({
 				if (node.entry === undefined) return ''
 				const topic = node.entry.topicStart
 				return cardHeaderText({
+					no: node.no,
 					turn: node.entry.turn,
 					compression: compressionStateOf(node),
 					topicId: topic !== undefined && topic !== null && Number.isInteger(topic.id) ? topic.id : undefined,
@@ -9586,7 +9697,9 @@ window.__ModuleLoader__.load({
 			for (const owner of graph.nodes) for (const open of owner.openBranches || []) openOfRoot.set(open.root, { owner, open })
 			const foldOpen = (open) => (event) => {
 				event.stopPropagation()
+				closeAction()
 				setFoldList(null)
+				setFoldPinned(false)
 				setAllMode(null)
 				setExpandedBranches((now) => { const next = new Set(now); next.delete(open.root.key); return next })
 				setCollapsedBranches((now) => new Set(now).add(open.root.key))
@@ -9601,7 +9714,7 @@ window.__ModuleLoader__.load({
 				const isHover = hover !== null && hover.node === node
 				// 折叠摘要 / 省略段：不是真实轮次，不画点、不能跳转，点开列隐藏内容。
 				if (node.synthetic !== undefined) {
-					const open = () => openFold(node, x, y)
+					const open = (event) => { if (event !== undefined && typeof event.stopPropagation === 'function') event.stopPropagation(); openFold(node, x, y, true) }
 					const openSoon = () => openFoldSoon(node, x, y)
 					const gap = node.synthetic === 'gap'
 					// 标识坐在哪条线上，就用哪条线的颜色：父节点在路径上，或它下面还有路径上的孩子。
@@ -9645,6 +9758,7 @@ window.__ModuleLoader__.load({
 				const enterBrowse = () => {
 					if (node.entry === undefined) {
 						setFoldList(null)
+						setFoldPinned(false)
 						setBrowse(false)
 						setClickFocus(false)
 						setBrowseKey(null)
@@ -9663,6 +9777,7 @@ window.__ModuleLoader__.load({
 					// 根节点是整棵会话森林的总开关：第一次点完全展开，再点完全收起。
 					if (node.root === true) {
 						setFoldList(null)
+						setFoldPinned(false)
 						// 展开 = 把每个分叉的分支头一次性加进 expanded，之后走和手动逐条展开
 						// 完全相同的折叠 / 列布局路径；这样再点任何一个分支折回，不会把其它
 						// 分支一起丢掉。收起才使用 collapseAll。
@@ -9678,6 +9793,7 @@ window.__ModuleLoader__.load({
 						return
 					}
 					setFoldList(null)
+					setFoldPinned(false)
 					markVisited(node.key)
 					if (canHover || tapNext(hover === null ? null : hover.node, node) === 'go') {
 						enterBrowse()
@@ -9714,7 +9830,8 @@ window.__ModuleLoader__.load({
 						key: `panelring${node.key}`,
 						style: { position: 'absolute', boxSizing: 'border-box', left: `${x - ring / 2}px`, top: `${y - ring / 2}px`, width: `${ring}px`, height: `${ring}px`, border: '1.5px solid ' + C.accent, borderRadius: '50%', pointerEvents: 'none', zIndex: 2 },
 					}))
-					const tip = panelTipOf(node)
+					// 编号以卡片为准：悬停时发布的就是这张卡自己的 #turn 标签。
+					const tip = panelHoverLabel() || panelTipOf(node)
 					if (tip !== '') {
 						parts.push(h('span', {
 							key: `paneltip${node.key}`,
@@ -9759,7 +9876,10 @@ window.__ModuleLoader__.load({
 						key: `foldnode${node.key}`,
 						style: { position: 'absolute', left: (x - 8) + 'px', top: (y - 8) + 'px', width: '16px', height: '16px', background: 'transparent', cursor: 'pointer', pointerEvents: 'auto', zIndex: 3 },
 						TAPPABLE,
-						title: '折叠分支',
+						'data-action-tip': '1',
+						'aria-label': '折叠分支',
+						onMouseEnter: () => openActionSoon('折叠分支', x, y),
+						onMouseLeave: closeAction,
 						onClick: foldOpen(openEntry.open),
 					}))
 				}
@@ -9795,9 +9915,13 @@ window.__ModuleLoader__.load({
 						key: 'brcount' + node.key,
 						style: { position: 'absolute', left: textLeft + 'px', top: hitTop + 'px', width: textW + 'px', height: markerH + 'px', color: branchInk, font, textAlign: 'left', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
 						TAPPABLE,
-						title: '还有 ' + hiddenBranches.length + ' 条分支，点开',
+						'data-action-tip': '1',
+						'aria-label': '还有 ' + hiddenBranches.length + ' 条分支，点击展开',
+						onMouseEnter: () => openActionSoon('还有 ' + hiddenBranches.length + ' 条分支，点击展开', textLeft + textW, labelY),
+						onMouseLeave: closeAction,
 						onClick: (event) => {
 							event.stopPropagation()
+							closeAction()
 							setAllMode(null)
 							setExpandedBranches((now) => { const expand = new Set(now); for (const one of hiddenBranches) expand.add(one.key); return expand })
 							setCollapsedBranches((now) => { const next = new Set(now); for (const one of hiddenBranches) next.delete(one.key); return next })
@@ -9820,7 +9944,10 @@ window.__ModuleLoader__.load({
 							key: `foldhead${node.key}:${open.root.key}`,
 							style: { position: 'absolute', left: (headX - 6) + 'px', top: (busY - 6) + 'px', width: '12px', height: '12px', background: 'transparent', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
 							TAPPABLE,
-							title: '折叠分支',
+							'data-action-tip': '1',
+							'aria-label': '折叠分支',
+							onMouseEnter: () => openActionSoon('折叠分支', headX, busY),
+							onMouseLeave: closeAction,
 							onClick: foldOne(open),
 						}))
 					}
@@ -9832,7 +9959,10 @@ window.__ModuleLoader__.load({
 							key: 'foldfork' + node.key,
 							style: { position: 'absolute', left: (x - 5) + 'px', top: (busY - 5) + 'px', width: '10px', height: '10px', background: 'transparent', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
 							TAPPABLE,
-							title: '折叠这一条展开分支',
+							'data-action-tip': '1',
+							'aria-label': '折叠这一条展开分支',
+							onMouseEnter: () => openActionSoon('折叠这一条展开分支', x, busY),
+							onMouseLeave: closeAction,
 							onClick: foldOne(first),
 						}))
 					}
@@ -9855,6 +9985,13 @@ window.__ModuleLoader__.load({
 					}))
 				}
 			}
+			// 折叠 / 展开热区的说明 tip：贴在该热区左侧，和详情卡、折叠列表共用热座。
+			if (actionTip !== null) {
+				parts.push(h('span', {
+					key: 'actiontip',
+					style: { position: 'absolute', right: Math.max(0, railWidth - actionTip.x + 10) + 'px', top: (actionTip.y - 10) + 'px', maxWidth: '260px', padding: '3px 7px', border: '1px solid ' + C.line, borderRadius: '5px', background: tipBackground, color: C.text, font: '11px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', pointerEvents: 'none', zIndex: 6, boxShadow: 'none' },
+				}, actionTip.text))
+			}
 
 			// 能合并进来的 / 已经合进来的别的对话。整棵树对整棵树，所以这里按树列。
 			const all = visibleTree((outlines && outlines.sessions) || [], visible)
@@ -9876,6 +10013,7 @@ window.__ModuleLoader__.load({
 				const targets = node.synthetic === 'branches' ? (node.hiddenBranches || []) : (node.hiddenNodes || [])
 				const openTarget = (one) => {
 					setFoldList(null)
+					setFoldPinned(false)
 					markVisited(one.key)
 					if (one.session !== undefined) setCollapsedBranches((now) => { const next = new Set(now); for (const key of next) if (key.startsWith(one.session.id + ':')) next.delete(key); return next })
 					if (one.entry === undefined) { api.open(one.session.id); return }
@@ -9893,14 +10031,9 @@ window.__ModuleLoader__.load({
 						const text = one.session.title || one.session.id
 						return h('button', { key: 'f' + index, type: 'button', style: { display: 'block', width: '100%', padding: '4px 6px', border: 0, borderTop: index === 0 ? 0 : '1px solid ' + C.line, background: 'transparent', color: C.text, textAlign: 'left', font: '11px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, onClick: () => openTarget(one), title: text }, text)
 					}
-					const tags = []
-					if (one.rewound === true) tags.push('撤回')
-					if (entry.folded !== undefined) tags.push(entry.folded.level === 'l2' ? 'L2' : 'L1')
-					if (entry.l1Folds > 0) tags.push('L1×' + entry.l1Folds)
-					if (entry.compacted !== undefined) tags.push('压缩')
-					if (entry.topicStart !== undefined) tags.push('T' + entry.topicStart.id)
-					const prefix = '#' + (one.no === undefined ? entry.turn : one.no) + (tags.length > 0 ? ' ' + tags.join(' ') : '') + ' '
-					const text = prefix + (entry.prompt || '（没有提问预览）')
+					// 节点列表只留「编号 + 摘要」；L1 / L2 / 压缩 / 话题这些状态牌
+					// 在导轨形状和详情卡里已经表达过，列表里再塞一遍只会挤掉摘要。
+					const text = foldItemText(entry, one.no)
 					return h('button', {
 						key: 'f' + index, type: 'button',
 						style: { display: 'block', width: '100%', padding: '4px 6px', border: 0, borderTop: index === 0 ? 0 : '1px solid ' + C.line, background: 'transparent', color: C.text, textAlign: 'left', font: '11px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
@@ -9916,7 +10049,8 @@ window.__ModuleLoader__.load({
 				const popTop = Math.max(8, Math.min(window.innerHeight - 190, anchorTop))
 				const maxHeight = Math.max(120, Math.min(420, window.innerHeight - popTop - 8))
 				return h('div', {
-					style: { position: 'fixed', left: 'auto', right: foldAnchor(right, railWidth, foldList.x, dotSize / 2) + 'px', top: popTop + 'px', width: '236px', maxHeight: maxHeight + 'px', overflowY: 'auto', zIndex: 5, pointerEvents: 'auto', border: '1px solid ' + C.line, borderRadius: '7px', background: tipBackground, boxShadow: 'none' },
+					'data-fold-pinned': '1',
+					style: { position: 'fixed', left: 'auto', right: foldAnchor(right, railWidth, foldList.x, dotSize / 2) + 'px', top: popTop + 'px', width: '280px', maxHeight: maxHeight + 'px', overflowY: 'auto', zIndex: 5, pointerEvents: 'auto', border: '1px solid ' + C.line, borderRadius: '7px', background: tipBackground, boxShadow: 'none' },
 					onClick: (event) => event.stopPropagation(),
 					// 进入列表 = 停在这个提示上，节点那边的切换表也要撤。
 					onMouseEnter: () => { keepFold(); clearTimeout(restTimer.current) },
@@ -9925,7 +10059,7 @@ window.__ModuleLoader__.load({
 			})()
 			const foldBackdrop = foldList === null || canHover ? null : h('div', {
 				style: { position: 'fixed', inset: 0, zIndex: 2, pointerEvents: 'auto' },
-				onClick: () => setFoldList(null),
+				onClick: () => { setFoldList(null); setFoldPinned(false) },
 			})
 			const localPanel = local === null ? null : h(LocalPanel, {
 				api,
@@ -10011,7 +10145,11 @@ window.__ModuleLoader__.load({
 							// 指针在 n / 省略段标识上时，交给同一套折叠列表 hover intent；
 							// 不许底下的节点详情 tip 同时起来抢热座。
 							const target = event.target
-							if (target && typeof target.closest === 'function' && target.closest('[data-fold-tip]') !== null) return
+							if (target && typeof target.closest === 'function' && (target.closest('[data-fold-tip]') !== null || target.closest('[data-action-tip]') !== null)) return
+							// 固定住的折叠列表是热座：别的 tip 都不许起来。
+							if (foldPinned) return
+							// 指针离开说明热区，这个说明 tip 就收；它不参与详情卡的悬停计时。
+							if (actionTip !== null) closeAction()
 							// 卡片锁住时谁都别想换点，但计时器还是要按住（不然它自己会关）
 							if (locked.current) return hold()
 							const rect = event.currentTarget.getBoundingClientRect()
@@ -10024,7 +10162,9 @@ window.__ModuleLoader__.load({
 							if (want === 'keep') return
 							// ⚠️ x 也要记：详情卡锚在**这个点**上，不是锚在整条导轨的左缘（见 cardAnchor）
 							const seat = (node) => {
+								closeAction()
 								setFoldList(null)
+								setFoldPinned(false)
 								setHover({ node, x: xOf(node.column), y: yOf(rowOfNode(node)) })
 							}
 							if (want === 'now') seat(at)
@@ -10193,10 +10333,10 @@ window.__ModuleLoader__.load({
 			BAND, BANDS, bandText, bandWidth, installBand,
 			stepsAway, layersAway,
 			// 组件：离线测试用 react-lite 挂起来测交互（tests/test-card.mjs 是例子）
-			Detail, NameField, FavIconRow, HexField, MergeList, SettingsCard, LocalPanel, SidebarLocalView, Rail,
-			CARD_TEXT_MAX, CARD_FONT_MAX, CARD_FONT_MIN, fitCardText, cardHeaderText,
+			Detail, NameField, FavIconRow, HexField, MergeList, SettingsCard, LocalPanel, SidebarLocalView, Rail, foldItemText,
+			CARD_TEXT_MAX, CARD_FONT_MAX, CARD_FONT_MIN, fitCardText, cardHeaderText, sortPanelCards,
 			panelState, publishPanelState, subscribePanel,
-			panelHover, publishPanelHover, subscribePanelHover,
+			panelHover, panelHoverLabel, publishPanelHover, subscribePanelHover,
 			panelFocus, publishPanelFocus, subscribePanelFocus,
 		}
 

@@ -12,6 +12,7 @@ const fans = new Set()
 // 鼠标下的卡片 → rail 上的节点。单独一条通道：悬停只让 rail 重画一个环，
 // 不重发布 cards，也不让右侧栏整列重渲染。
 let hoverKey
+let hoverLabel = ''
 const hoverFans = new Set()
 // rail 节点 → 侧栏卡片。只记 key，不搬运几何；侧栏自己负责把它滚到第四张的位置。
 let focusKey
@@ -48,16 +49,23 @@ export function subscribePanel(fn) {
  * 发布鼠标下的卡片 key；undefined 表示离开。
  * @param key - 卡片 key
  */
-export function publishPanelHover(key) {
+export function publishPanelHover(key, label) {
 	const next = key === undefined || key === null ? undefined : String(key)
-	if (hoverKey === next) return
+	const nextLabel = label === undefined || label === null ? '' : String(label)
+	if (hoverKey === next && hoverLabel === nextLabel) return
 	hoverKey = next
+	hoverLabel = nextLabel
 	for (const fn of [...hoverFans]) fn(hoverKey)
 }
 
 /** @returns 当前鼠标下的卡片 key */
 export function panelHover() {
 	return hoverKey
+}
+
+/** @returns 当前鼠标下卡片的编号标签（例如 #8 L2 T2） */
+export function panelHoverLabel() {
+	return hoverLabel
 }
 
 /**

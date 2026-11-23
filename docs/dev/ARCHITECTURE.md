@@ -43,6 +43,7 @@ npm test          # 先构建再跑全部测试脚本
 | `settings.js` | 设置 schema | 字段名要和 `src/client/settings-model.js` 的 `FIELDS` 一字不差 |
 | `outline.js` | 把日志事件折成轮次大纲 | **全部的日志格式知识都在这儿**，别在别处解析事件 |
 | `ca-topics.js` | 读 ca-op-slim 的话题边界 sidecar | 路径与 `v` 必须和 ca-op-slim `reality-topic.js` 一致；坏行忽略 |
+| `turn-hdl.js` | 从 `ca_topics.db` 的 `turn_stream` 只读补轮要旨（`turn_hdl`） | 只读、fail-open；有该轮就挂（不限 L2）；路径用 `CA_TURN_DB` 覆盖 |
 | `rewind.js` | 撤回过的轮次 | ⚠️ 顶上那段"读旁车会打断正在跑的那一轮"的规矩**不许放宽** |
 | `shape.js` | 哪几条对话算一棵树、哪条支线被拆了 | 存盘格式改了要能读老数据 |
 | `split.js` | 把被多条 dsh 会话共用的 Claude 记录文件拆开（`tools/split-shared-claude.mjs` 的逻辑） | 只在 dsh 停着时跑；DESIGN.md §4 缺陷二 |
@@ -79,8 +80,8 @@ npm test          # 先构建再跑全部测试脚本
 | `sidebar.js` | 往宿主的会话行上贴折叠记号（全插件唯一碰 React fiber 的地方，认不出来就不折） |
 | `settings-model.js` | 设置项总表 + store；折叠标识的文案 / 字号（`branchMarkText` / `summaryFontOf`）也在这里 |
 | `ui-detail.js` | 悬停详情卡（收起／展开两档）、改名框、收藏图标选择器、合并清单 |
-| `panel-bridge.js` | Rail → 右侧栏局部页的当前树快照与节点焦点通道（只传引用 / key，不读盘） |
-| `local-panel.js` | 局部细节视图：按 rail 可见顺序的卡片流；rail 焦点滚动到第四张并展开，选中卡带蓝框 |
+| `panel-bridge.js` | Rail → 右侧栏局部页的当前树快照、节点焦点与悬停 label 通道（只传引用 / key / 标签，不读盘） |
+| `local-panel.js` | 局部细节视图：按 `node.no` 升序的卡片流；rail 焦点滚动到第四张并展开，选中卡带蓝框；卡片编号用节点编号，提问保持原文，回答顶格 |
 | `ui-settings.js` | 设置卡片 |
 | `rail.js` | 树本体；连线颜色 `lineInk`、省略段 `n` / 分支 N 标识和省略点都从这里画；展开分支从连接线顶端拐出（`branchTop`），折叠 N 的横线同高而 N 留在半行；折叠列表用 `foldAnchor` 贴标记打开，无表头、悬停自动收起，并与节点详情卡共用热座；折回热区在父行被窗口裁掉时改挂到分支头节点上；`markVisited` 统一记录点击足迹 |
 | `pure.js` | 离线测试出口 `__pure` |

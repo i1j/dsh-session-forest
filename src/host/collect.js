@@ -6,6 +6,7 @@ import { isClaudeSession } from './graft.js'
 import { lineage } from './lineage.js'
 import { cache, effectiveForkTurn, outlineOf } from './outline.js'
 import { hiddenCache, markRewound, rewindStateOf, statusProbe } from './rewind.js'
+import { readTurnHdls, withTurnHdl } from './turn-hdl.js'
 
 /**
  * 这条分支在外部引擎那边有没有上下文。
@@ -60,7 +61,12 @@ export async function collect(ctx, cwd) {
 		// dsh-claude 的撤回只在旁车里，这儿再盖一次（rewind.js）。
 		const rewind = rewindStateOf(busy, header.id)
 		// CA-slim 的话题边界是插件自己的 sidecar（只读、坏行忽略），不是会话事件。
-		const turns = applyTopicStarts(markRewound(outline.turns, rewind.ranges), topicStartsOf(header.id))
+		// 轮要旨写在 ca_topics.db 的 turn_stream 里；只读补到对应轮上，
+		// 让 tip / 折叠列表用「轮要旨」代替原来的提问预览（不限 L2）。
+		const folded = markRewound(outline.turns, rewind.ranges)
+		// 只要 CA 生成过轮要旨就补上，不再只限 L2。
+		const hdls = readTurnHdls(header.id, { log: ctx.logger })
+		const turns = applyTopicStarts(withTurnHdl(folded, hdls), topicStartsOf(header.id))
 		// /outlines 只发图上要用的字段；长提问 / 回答 / 摘要走按需的 /detail。
 		const publicTurns = turns.map((entry) => {
 			const copy = Object.assign({}, entry)

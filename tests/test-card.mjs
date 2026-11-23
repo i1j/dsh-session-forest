@@ -383,6 +383,38 @@ console.log('用例 9：删除 —— 只在展开档；第一下摊开确认行
 	void deletePlan
 }
 
+console.log('用例 10：有轮要旨就取代原提问提示（不限 L2）')
+{
+	const l2 = Object.assign({}, a2, { entry: Object.assign({}, a2.entry, { folded: { level: 'l2' }, turnHdl: '交付修复并验证全覆盖' }) })
+	const { card } = openCard(l2)
+	check(card.byText('交付修复并验证全覆盖') !== undefined, 'L2 轮的 tip 该显示 turn_hdl')
+	check(card.byText(a2.entry.prompt) === undefined, '有 turn_hdl 时不该再拿原提问当标题')
+	const title = card.findAll((el) => el.props.title === '交付修复并验证全覆盖')[0]
+	check(title !== undefined && title.style.WebkitLineClamp === 2, '标题该独占一行并允许两行，实际 ' + (title && title.style.WebkitLineClamp))
+	check(title !== undefined && title.style.whiteSpace !== 'nowrap', '标题不该再被 nowrap 截成一行')
+	card.unmount()
+
+	const ordinary = Object.assign({}, a2, { entry: Object.assign({}, a2.entry, { turnHdl: '普通轮的轮要旨' }) })
+	const normal = openCard(ordinary)
+	check(normal.card.byText('普通轮的轮要旨') !== undefined, '普通轮生成了 turn_hdl 也要显示')
+	check(normal.card.byText(a2.entry.prompt) === undefined, '普通轮有 turn_hdl 时也不拿原提问当标题')
+	normal.card.unmount()
+
+	const fallback = Object.assign({}, a2, { entry: Object.assign({}, a2.entry, { folded: { level: 'l2' } }) })
+	const plain = openCard(fallback)
+	check(plain.card.byText(a2.entry.prompt) !== undefined, '没有 turn_hdl 时仍退回原提问')
+	plain.card.unmount()
+}
+
+console.log('用例 11：节点列表只拼 #编号 + 摘要')
+{
+	const withHdl = pure.foldItemText({ turn: 3, prompt: '原始提问', folded: { level: 'l2' }, l1Folds: 2, turnHdl: '轮要旨' }, 7)
+	check(withHdl === '#7 轮要旨', '该只显示编号和 hdl，实际 ' + withHdl)
+	check(!withHdl.includes('L2') && !withHdl.includes('L1'), '节点列表不该带 L1 / L2 状态')
+	const fallback = pure.foldItemText({ turn: 9, prompt: '原始提问' })
+	check(fallback === '#9 原始提问', '没有 hdl 时退回提问摘要，实际 ' + fallback)
+}
+
 // 焦点守卫挂在 document 上的监听，卸载后必须摘干净
 await tick()
 check(dom.document.listenerCount('pointerdown') === 0, `卸载后 document 上还留着 ${dom.document.listenerCount('pointerdown')} 个 pointerdown 监听`)

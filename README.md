@@ -123,6 +123,7 @@ The rail shows **shapes, colors and line styles only, no labels**. Shape and sta
 | Crease | A topic-switch boundary. No edge is drawn between the two nodes across it; the crease spans only its own branch columns, not parallel branches. Not a node: no click, fork, or favorite. **Show topic boundary** hides it globally |
 
 The hover card explains L2 / L1 / native compaction; the rail itself stays text-free.
+For any turn where CA generated a per-turn `turn_hdl`, the hover card and fold list use it and fall back to the original prompt. The card title gets its own line (up to two lines), so status chips and buttons no longer squeeze it to a dozen characters. The local detail card's question line always shows the original prompt; the summary never replaces it.
 
 ## Make it yours
 
@@ -148,7 +149,8 @@ The whole tree now uses one display window: the five nodes before the latest
 question, plus three nodes either side of an explicit click. Everything else
 shows only key nodes; hidden runs of four or more collapse to a count (1–3
 stay as nodes; 4–99 show the count; 100 or more use lowercase `n`). Hovering a count opens the fold list immediately; touch devices
-tap it. Branches without key nodes draw no nodes: a short spur in the trunk
+tap it. Clicking a count pins the list: it stays after the pointer leaves and
+closes only on a blank click or another control. Each row shows only `#number + summary`; L1/L2 chips are omitted, the text stays on one line, and the list is 280px wide. Branches without key nodes draw no nodes: a short spur in the trunk
 colour leaves the vertical connector below the fork, with a bold count at its
 end — always `├N` on the right of the connector (`3`; uppercase `N` beyond
 nine). Clicking a count opens only that layer; the next fork stays as `N` until
@@ -160,10 +162,11 @@ open branch keeps its own fork node; `N` attaches only to a real fork node,
 never to an omission count. Their spur leaves the top of the vertical connector
 (about 2px below the dot,
 all levels at the same height; `┤` left / `├` right), and the fold-back targets sit on that high seam and the
-child column (tooltip: fold branch), or the branch head node itself when the
-fork row is clipped by the window. Each click folds one branch, so multiple
-open branches are folded one at a time, with no extra `−` glyph; folding also removes the subtree's omission segments instead
-of leaving a stray `n` at the bottom.
+child column (hover shows the “折叠分支” hint tip, not the native browser title),
+or the branch head node itself when the fork row is clipped by the window. Each
+click folds one branch, so multiple open branches are folded one at a time,
+with no extra `−` glyph; folding also removes the subtree's omission segments
+instead of leaving a stray `n` at the bottom.
 If the window top lands on a branch head's next row, the window lifts one row to
 keep the head and hide the `…n…` instead. `maxBranchColumns` is enforced against real columns; over-budget
 automatic branches fall back to the vertical-connector spur + count, while manual branches and the current

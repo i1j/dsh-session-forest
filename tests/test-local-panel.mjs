@@ -10,7 +10,7 @@
 import { check, h, loadClient, mount, report, tick } from './test-kit.mjs'
 
 const { __pure: pure } = await loadClient()
-const { LocalPanel, SidebarLocalView, buildGraph, publishPanelState, panelHover, fitCardText, cardHeaderText } = pure
+const { LocalPanel, SidebarLocalView, buildGraph, publishPanelState, panelHover, panelHoverLabel, fitCardText, cardHeaderText, sortPanelCards } = pure
 
 const turns = (id, count) => Array.from({ length: count }, (_, i) => ({ turn: i + 1, seq: (i + 1) * 10, time: i + 1, prompt: id + ' 第' + (i + 1) + '问', done: true }))
 const sessions = [
@@ -32,6 +32,7 @@ const cardsOf = (g) => g.nodes
 			key: node.key,
 			sessionId: node.session.id,
 			sessionTitle: node.session.title,
+			no: node.no,
 			turn: node.entry.turn,
 			seq: node.entry.seq,
 			depth: node.depth,
@@ -77,12 +78,15 @@ console.log('用例 1：只列 rail 卡片，unfold 摘要行不进列表')
 	calls.length = 0
 	const panel = mount(h(LocalPanel, props))
 	await tick(10)
-	check(panel.byText('会话 A · #2') !== undefined, '标题该带会话名和焦点轮')
+	const a2Card = cards.find((card) => card.key === 'A:2')
+	const a2No = a2Card.no === undefined || a2Card.no === null ? a2Card.turn : a2Card.no
+	check(panel.byText('会话 A · #' + a2No) !== undefined, '标题该带会话名和焦点节点编号')
+	check(panel.byText('#' + a2No) !== undefined, 'user 提问前该显示节点编号 #' + a2No)
 	check(panel.byText('U2') !== undefined, '焦点卡的 user 该显示')
 	check(panel.byText('A2') !== undefined, '焦点卡的 agent 该显示')
 	check(panel.findAll((el) => el.props['data-local-focus'] !== undefined).length === 0, '不能再画第二棵会话树')
 	check(panel.find((el) => el.props['data-local-card'] === 'A:2') !== undefined, '焦点卡该存在')
-	check(panel.find((el) => el.props.title === '#2 L2 T2') !== undefined, '注释行该带 #轮次 / L2 / 话题 T2')
+	check(panel.find((el) => el.props.title === cardHeaderText(a2Card)) !== undefined, '注释行该带节点编号 / L2 / 话题 T2')
 	const labels = panel.findAll((el) => el.textContent === 'user：' || el.textContent === 'agent：')
 	check(labels.length === 0, '卡片不再显示 user / agent 标签，实际 ' + labels.length)
 	const boldUser = panel.findAll((el) => el.textContent === 'U2' && el.style !== undefined && Number(el.style.fontWeight) === 600)
@@ -108,6 +112,39 @@ console.log('用例 1：只列 rail 卡片，unfold 摘要行不进列表')
 	panel.unmount()
 }
 
+console.log('用例 1d：卡片按节点编号排序，不按 rail 传入顺序')
+{
+	globalThis.fetch = detailFetch
+	const reversed = cards.slice().reverse()
+	const sorted = sortPanelCards(reversed)
+	const noOf = (card) => (Number.isFinite(card.no) ? card.no : card.turn)
+	check(sorted.every((card, index) => index === 0 || noOf(sorted[index - 1]) <= noOf(card)), '排序结果应按 node.no 递增')
+	const panel = mount(h(LocalPanel, Object.assign({}, props, { cards: reversed })))
+	await tick(10)
+	const shown = panel.findAll((el) => typeof el.props['data-local-card'] === 'string').map((el) => el.props['data-local-card'])
+	check(JSON.stringify(shown) === JSON.stringify(sorted.map((card) => card.key)), '卡片 DOM 顺序应按节点编号，实际 ' + shown.join(','))
+	panel.unmount()
+}
+
+console.log('用例 1a：提问行保持用户原文，turn_hdl 不能冒充')
+{
+	globalThis.fetch = async () => ({ ok: true, json: async () => ({ turns: [{ turn: 2, seq: 20, prompt: '原始提问', answer: '回答', folded: { level: 'l2' }, turnHdl: '第二轮要旨' }] }) })
+	const one = cards.filter((card) => card.key === 'A:2')
+	const panel = mount(h(LocalPanel, Object.assign({}, props, { cards: one })))
+	await tick(10)
+	check(panel.byText('原始提问') !== undefined, '提问行必须显示原提问')
+	check(panel.byText('第二轮要旨') === undefined, 'turn_hdl 不能替换提问原文')
+	panel.unmount()
+
+	globalThis.fetch = async () => ({ ok: true, json: async () => ({ turns: [{ turn: 1, seq: 10, prompt: '普通原始提问', answer: '回答', turnHdl: '普通轮要旨' }] }) })
+	const ordinary = cards.filter((card) => card.key === 'A:1')
+	const normal = mount(h(LocalPanel, Object.assign({}, props, { cards: ordinary })))
+	await tick(10)
+	check(normal.byText('普通原始提问') !== undefined, '普通轮提问行也必须是原文')
+	check(normal.byText('普通轮要旨') === undefined, '普通轮的 turn_hdl 也不能替换原文')
+	normal.unmount()
+}
+
 console.log('用例 1b：鼠标移上卡片展开全文，并通知 rail 高亮')
 {
 	globalThis.fetch = detailFetch
@@ -119,13 +156,15 @@ console.log('用例 1b：鼠标移上卡片展开全文，并通知 rail 高亮'
 	if (b3 !== undefined) panel.fire(b3, 'onMouseEnter')
 	await tick()
 	check(panelHover() === 'B:3', '悬停应发布卡片 key，实际 ' + panelHover())
+	const b3Card = cards.find((card) => card.key === 'B:3')
+	check(panelHoverLabel() === cardHeaderText(b3Card), 'rail 编号要用卡片发布的节点编号，实际 ' + panelHoverLabel())
 	check(panel.findAll((el) => el.style !== undefined && el.style.WebkitLineClamp !== undefined).length < before, '悬停卡应展开，其余仍折叠')
 	const q3 = panel.findAll((el) => el.textContent === 'U3' && el.style !== undefined && el.style.fontSize !== undefined).pop()
 	const a3 = panel.findAll((el) => el.textContent === 'A3' && el.style !== undefined && el.style.fontSize !== undefined).pop()
 	check(q3 !== undefined && a3 !== undefined && parseFloat(q3.style.fontSize) === parseFloat(a3.style.fontSize), '全文里回答和提问同字号，实际 ' + (q3 && q3.style.fontSize) + ' / ' + (a3 && a3.style.fontSize))
 	if (b3 !== undefined) panel.fire(b3, 'onMouseLeave')
 	await tick()
-	check(panelHover() === undefined, '移出应清掉悬停 key')
+	check(panelHover() === undefined && panelHoverLabel() === '', '移出应清掉悬停 key / label')
 	panel.unmount()
 }
 
@@ -141,6 +180,17 @@ console.log('用例 1c：rail 焦点让对应卡片选中并展开')
 	check(a2 !== undefined && a2.props['data-local-selected'] === '0', '其它卡不该被选中')
 	const clamps = panel.findAll((el) => el.style !== undefined && el.style.WebkitLineClamp !== undefined)
 	check(clamps.length === (cards.length - 1) * 2, '焦点卡展开，其余仍折叠')
+	panel.unmount()
+}
+
+console.log('用例 2b：/detail 返回别的轮次时，不能拿第一轮冒充这张卡')
+{
+	globalThis.fetch = async () => ({ ok: true, json: async () => ({ turns: [{ turn: 9, seq: 90, prompt: '错误轮次', answer: '错误回答' }] }) })
+	const one = cards.filter((card) => card.key === 'A:2')
+	const panel = mount(h(LocalPanel, { ...props, cards: one }))
+	await tick(10)
+	check(panel.byText('错误轮次') === undefined && panel.byText('错误回答') === undefined, '不能显示返回里的第一轮')
+	check(panel.byText('#' + one[0].no) !== undefined, '卡片编号仍应是节点编号 #' + one[0].no)
 	panel.unmount()
 }
 

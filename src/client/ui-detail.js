@@ -609,7 +609,11 @@ export function Detail(props) {
 	const isEmpty = shown && node.kind === 'empty'
 	// 节点 key 只从 node 上拿（树根那个的 key 由 graph.js 用 ROOT_KEY 造），这里不许再手写字面量
 	const key = !shown ? '' : node.key
-	const fallback = !shown ? '' : isEmpty ? node.session.title || '未命名对话' : node.entry.prompt || `第 ${node.entry.turn} 轮`
+	// 只要有 CA 的轮要旨（turn_hdl）就用它代替原提问：不再限定 L2，
+	// 普通轮 / L1 / 压缩轮只要生成了轮要旨都显示。没有才退回原提问。
+	const turnHdl = shown && !isEmpty && node.entry !== undefined && typeof node.entry.turnHdl === 'string'
+		? node.entry.turnHdl.trim() : ''
+	const fallback = !shown ? '' : isEmpty ? node.session.title || '未命名对话' : turnHdl || node.entry.prompt || `第 ${node.entry.turn} 轮`
 	const text = labels[key] || fallback
 	const dirty = isDirty(draft, text)
 	const starred = shown && (props.favorites || new Set()).has(key)
@@ -719,6 +723,17 @@ export function Detail(props) {
 	//    收起档是鼠标划过导轨时跟着走的那一档，手还在动，按钮又小又挨着 ——
 	//    这时候摆出"把这条支线拆出去"这种改结构的动作，迟早点错。
 	//    展开是一次明确的双击，相当于"我确实要动这个节点"。
+	// 标题独占一行：轮要旨通常 ≤24 字，两行足够；长提问会截到两行，
+	// 但完整文本仍挂在原生 title 上。
+	const titleLine = !shown ? null : h('div', {
+		key: 'title',
+		title: text,
+		style: {
+			width: '100%', minWidth: 0, marginBottom: '3px', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+			fontWeight: isEmpty ? 600 : 400, lineHeight: 1.4, opacity: expanded ? 0.45 : 1,
+			display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
+		},
+	}, text)
 	const head = !shown ? null : h('div', {
 		key: 'head',
 		style: { display: 'flex', alignItems: 'center', gap: '6px', width: '100%' },
@@ -755,14 +770,10 @@ export function Detail(props) {
 		node.session.contextMissing !== true || !isBranchHead(node)
 			? null
 			: tag('c', '无上下文', '开这条分支时没能继承 Claude 那边的记忆，所以它不记得岔路点之前的对话。\n（多半是开分支那一刻父对话正在运行 —— 读它的记录会打断那一轮。）'),
-		// 展开档里名字搬进了下面那个框，这里就淡下去 —— 同一个名字摆两遍没必要抢眼。
-		h('span', {
-			key: 't',
-			style: {
-				flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-				fontWeight: isEmpty ? 600 : 400, opacity: expanded ? 0.45 : 1,
-			},
-		}, text),
+		// 标题单独占一行，别和 #轮次 / 状态牌 / 动作按钮挤在同一条里：
+		// 轮要旨最多 24 个汉字，挤在按钮中间只能露出十几个字。
+		// 留一个弹性空档，让后面的动作仍然靠右。
+		h('span', { key: 'spacer', style: { flex: '1 1 auto', minWidth: 0 } }),
 		// 改树形那三颗：只有展开档才露面，但露面时和 ＋ / ☆ 并排在这一行。
 		// ⚠️ 有未保存的草稿时一律灰掉：它们每一个都会触发重画，而重画就意味着草稿悄悄没了。
 		//    只是光标停在框里、还没改动的话不灰 —— 那会儿没东西可丢，灰掉纯属碍事。
@@ -920,6 +931,7 @@ export function Detail(props) {
 			//    等于给了第三个出口，而它是个**静默丢弃**。
 			onDoubleClick: () => { if (!dirty) setExpanded(!expanded) },
 		},
+		titleLine,
 		head,
 		noteLine,
 		body,
