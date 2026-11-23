@@ -36,7 +36,7 @@ try {
 	doc = patchLabels({ labels: { 'S:2': '' }, favorites: { 'S:3': false }, favIcons: { 'S:1': 'star' }, favColors: { 'S:1': 'red' } })
 	check(!('S:2' in doc.labels) && doc.labels['S:1'] === '开头', '空串该删掉那一条，别的不动')
 	check(doc.favorites.join() === 'S:1', '取消收藏该从清单里去掉')
-	check(!('S:1' in doc.favIcons), "恢复默认（'star'）该删掉那一条，不是存一个 star")
+	check(doc.favIcons['S:1'] === 'star', '显式挑 star 图标该存下来')
 	check(!('S:1' in doc.favColors), '认不得的颜色该当恢复默认，删掉那一条')
 	check(JSON.stringify(readLabels()) === JSON.stringify(doc), '写完再读该一模一样')
 	check(!fs.readdirSync(path.dirname(labelsPath())).some((name) => name.endsWith('.tmp')), '原子写留下了 .tmp')

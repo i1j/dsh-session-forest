@@ -12,7 +12,7 @@ import { HexField } from './ui-detail.js'
 import { useObservable } from './hooks.js'
 import { useColorScheme } from './theme.js'
 import { useHover } from './pointer.js'
-import { FAVORITE_CATEGORIES, FIELDS, ICON_OVERRIDES, ICON_STEPS, INK_ROWS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, favoriteDefaultOf, favoriteStyleOf, iconSizeOf, shapeLayersOf, themeFrom } from './settings-model.js'
+import { FIELDS, ICON_OVERRIDES, ICON_STEPS, INK_ROWS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, iconSizeOf, shapeLayersOf, themeFrom } from './settings-model.js'
 
 /**
  * 宿主设置卡片的设计令牌，照抄 ui-settings-plugins 的 PluginCard / fields。
@@ -539,42 +539,6 @@ export function SettingsCard(props) {
 		])
 	}
 
-	// ===== 收藏类别 =====
-	// 类别固定：星形 + 所有 CSS 形状 + 最后一个图片类。没有每类单独的图标设置。
-	const favoriteDefaultRow = () => {
-		const current = valueOf('favoriteDefault')
-		const image = valueOf('favoriteImage')
-		const tint = valueOf('favoriteColor')
-		const values = { favoriteDefault: current, favoriteImage: image }
-		return h('div', { key: 'fav-default', style: S.field }, [
-			head('默认收藏标记', '', []),
-			h('div', { key: 'markers', style: { display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '4px' } },
-				FAVORITE_CATEGORIES.map((cat) => {
-					const style = favoriteStyleOf(values, cat.id)
-					const picked = current === cat.id
-					return h('button', {
-						key: cat.id, type: 'button', title: cat.label, 'aria-label': '默认收藏标记：' + cat.label,
-						style: {
-							display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-							width: '26px', height: '26px', padding: 0, cursor: 'pointer',
-							background: 'transparent', borderWidth: '1px', borderStyle: 'solid',
-							borderColor: picked ? tint : C.line, borderRadius: '5px',
-							boxSizing: 'border-box',
-						},
-						onClick: () => put('favoriteDefault', cat.id),
-					}, preview(style, tint, 18, false, favShape(style)))
-				}),
-			),
-		])
-	}
-	const favoriteImageRow = () => {
-		const now = valueOf('favoriteImage')
-		return h('div', { key: 'fav-image', style: S.field }, [
-			head('收藏类别：图片（最后一个）', '', []),
-			imagePicker('favoriteImage', now, valueOf('favoriteColor')),
-		])
-	}
-
 	/** 一组设置：标题 + 一句解释 + 若干行。 */
 	const group = (key, title, hint, rows) => h('div', { key: `g-${key}`, style: S.group }, [
 		h('p', { key: 't', style: S.groupTitle }, title),
@@ -599,8 +563,7 @@ export function SettingsCard(props) {
 					...FIELDS.filter((spec) => spec.kind === 'range' && spec.group !== 'iconSize').map(row),
 					...FIELDS.filter((spec) => spec.kind === 'switch').map(flag),
 					group('shape', '压缩与摘要形状', '每行三层：CSS 形状打底，Unicode 覆盖优先级更高，图片再盖住前两者；清空覆盖就退回下一层。', SHAPE_ROWS.map(shapeRow)),
-					group('special', '特殊形状', '空节点和根节点不是压缩状态，但同样可以挑形状。', SPECIAL_SHAPE_ROWS.map(shapeRow)),
-					group('favorite', '收藏类别', '类别固定一一对应：星形、各个 CSS 形状，最后一个类别绑定图片。只需选择默认类别；点击收藏使用默认类别，悬停星标可切换。', [favoriteDefaultRow(), favoriteImageRow()]),
+					group('special', '特殊形状', '空节点、根节点和默认收藏图标不是压缩状态，但同样可以挑形状 / Unicode / 图片。', SPECIAL_SHAPE_ROWS.map(shapeRow)),
 					group('ink', '颜色与线型', '颜色和线型画在节点形状的轮廓上；图片形状没有轮廓，线型对它不生效。', INK_ROWS.map(inkRow)),
 					failed === '' ? null : h('p', { key: 'e', style: S.note, role: 'status' }, `保存失败：${failed}`),
 					on ? null : h('p', { key: 'w', style: S.note, role: 'status' }, `设置暂时不可写（状态 ${state.status || '未连接'}，模式 ${state.mode || '未知'}）。树按默认值画。`),

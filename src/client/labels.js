@@ -246,7 +246,7 @@ export function nextFavIcons(current, key, value) {
 	const want = typeof value === 'string' ? value.trim() : ''
 	// ⚠️ 恢复默认是**删掉这一条**，不是存一个 'star'。存进去的话，哪天默认记号
 	//    换了样子，所有"没改过"的点会被这条陈年记录钉在旧样子上。
-	if (want === '' || want === 'star') delete next[key]
+	if (want === '') delete next[key]
 	else next[key] = want
 	return next
 }

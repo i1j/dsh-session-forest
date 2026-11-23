@@ -92,7 +92,7 @@ function openCard(node, extra) {
 }
 
 const FORK = '从这之后新开分支'
-const STAR = '收藏这个节点（使用默认收藏类别）'
+const STAR = '收藏这个节点（使用默认收藏图标）'
 const DETACH = '把这条支线拆成独立的一棵树'
 const BLOCKED = '先保存或放弃这次改名'
 const DELETE = '删除这条支线：归档它和底下的全部分支（可在宿主的归档列表里恢复）'
@@ -229,21 +229,24 @@ console.log('用例 6：收藏按钮带节点 key；树根节点用 graph 给的
 }
 
 // ===== 第 9 步：用例 7 =====
-console.log('用例 6b：悬停星标列出取消收藏与收藏类别')
+console.log('用例 6b：点已收藏图标打开无文字候选下拉')
 {
-	const cats = [{ id: 'star', label: '星形' }, { id: 'circle', label: '圆形' }]
-	const { card, log, props } = openCard(a2, { favorites: new Set(['A:2']), favIcons: { 'A:2': 'star' }, favoriteCategories: cats, favoriteDefault: 'star', favCategoryStyle: (id) => id })
-	card.fire(card.byTitle('收藏类别 / 取消收藏'), 'onMouseEnter')
+	const image = 'img:' + 'a'.repeat(32)
+	const { card, log } = openCard(a2, { favorites: new Set(['A:2']), favIcons: { 'A:2': 'star' }, favoriteDefault: 'star', favoriteChars: ['★', '◆'], favoriteImage: image })
+	card.fire(card.byTitle('收藏图标 / 取消收藏'), 'onClick')
 	await tick()
-	check(card.byText('取消收藏') !== undefined && card.byText('圆形') !== undefined, '悬停星标该弹出取消收藏和类别列表')
-	card.fire(card.byText('圆形'), 'onClick')
+	check(card.byTitle('取消收藏') !== undefined, '下拉里该有取消收藏图标')
+	check(card.byTitle('收藏图标：circle') !== undefined, '下拉里该有本节点类型的 CSS 候选')
+	check(card.byTitle('收藏图标：char:★') !== undefined, '下拉里该有最近 Unicode 候选')
+	check(card.byTitle('收藏图标：' + image) !== undefined, '默认图片存在时该有图片候选')
+	check(card.byText('取消收藏') === undefined && card.byText('圆形') === undefined, '下拉不许出现类型文字')
+	card.fire(card.byTitle('收藏图标：circle'), 'onClick')
 	await tick()
-	check(log.some((one) => one[0] === 'onFavorite' && one[1] === 'A:2' && one[2] === true && one[3] === 'circle'), `切类别该叫 onFavorite(key, true, circle)，实际 ${JSON.stringify(log)}`)
-	card.fire(card.byTitle('收藏类别 / 取消收藏'), 'onMouseEnter')
+	check(log.some((one) => one[0] === 'onFavorite' && one[1] === 'A:2' && one[2] === true && one[3] === 'circle'), '切图标该叫 onFavorite(key, true, circle)')
+	card.fire(card.byTitle('收藏图标 / 取消收藏'), 'onClick')
 	await tick()
-	card.fire(card.byText('取消收藏'), 'onClick')
+	card.fire(card.byTitle('取消收藏'), 'onClick')
 	check(log.some((one) => one[0] === 'onFavorite' && one[1] === 'A:2' && one[2] === false), '取消收藏该叫 onFavorite(key, false)')
-	void props
 	card.unmount()
 }
 

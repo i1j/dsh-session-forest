@@ -94,11 +94,11 @@ const FIELDS = {
 	favoriteColor: Schema.string().default('#ffd43b').description('收藏节点的默认颜色；描边和填充都是它，填充只是半透明版'),
 	favoriteLine: Schema.string().default('solid').description('收藏图标的描边线型：solid / dashed'),
 	// 旧版收藏单图标字段：保留 schema 兼容，运行时忽略。
-	favoriteIconSize: Schema.natural().max(32).default(0).description('旧版收藏图标字号（已废弃，忽略）'),
-	favoriteShape: Schema.string().default('star').description('旧版收藏图标形状（已废弃，忽略）'),
-	favoriteChar: Schema.string().default('').description('旧版收藏 Unicode（已废弃，忽略）'),
-	favoriteImage: Schema.string().default('').description('图片收藏类别使用的图片'),
-	favoriteDefault: Schema.string().default('star').description('默认收藏类别 id'),
+	favoriteIconSize: Schema.natural().max(32).default(0).description('默认收藏图标的字号覆盖；0 = 跟随全局'),
+	favoriteShape: Schema.string().default('star').description('默认收藏图标的 CSS 基准形状；star = 五角星'),
+	favoriteChar: Schema.string().default('').description('默认收藏图标的 Unicode 覆盖；空 = 不用'),
+	favoriteImage: Schema.string().default('').description('默认收藏图标的图片覆盖；空 = 不用'),
+	favoriteDefault: Schema.string().default('star').description('旧版默认收藏类别（已废弃，忽略）'),
 	favoriteTintOnly: Schema.boolean().default(false).description('收藏只改颜色：沿用节点原形状，只套收藏色'),
 	favoriteStyles: Schema.dict(Schema.string()).default({}).description('旧版收藏类别样式（已废弃，忽略）'),
 }

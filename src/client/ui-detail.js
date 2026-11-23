@@ -15,11 +15,11 @@
  */
 import { h, react } from './runtime.js'
 import { C, Z } from './const.js'
-import { branchAction, deleteBlockedWhy, deletePlan, forkBlockedWhy, isBranchHead } from './tree.js'
+import { branchAction, compressionStateOf, deleteBlockedWhy, deletePlan, forkBlockedWhy, isBranchHead } from './tree.js'
 import { NO_ZOOM, TAPPABLE, useHover } from './pointer.js'
 import { CUSTOM, GLYPH_STORE_MAX, PICTURE, RARE_SHAPES, SHAPES, favShape, preview } from './shapes.js'
 import { upload } from './icon-upload.js'
-import { hexOf } from './settings-model.js'
+import { favoriteCssCandidates, hexOf } from './settings-model.js'
 
 /**
  * 草稿和现名比，算不算"改过了"。
@@ -619,6 +619,7 @@ export function Detail(props) {
 	const starred = shown && (props.favorites || new Set()).has(key)
 	const [favMenu, setFavMenu] = react.useState(false)
 	react.useEffect(() => { if (!shown) setFavMenu(false) }, [shown])
+	react.useEffect(() => { setFavMenu(false) }, [key])
 
 	// 正在改名时，**整张卡锁住**：鼠标走开不关、换点不换。
 	// 否则手一滑划过别的点，刚敲的名字就没了 —— 而它连个"没保存"的提示都来不及给。
@@ -801,18 +802,25 @@ export function Detail(props) {
 				: forkBlockedWhy(node) !== ''
 					? blocked('＋', forkBlockedWhy(node))
 					: button('＋', '从这之后新开分支', () => props.onFork(node)),
+		// 收藏：未收藏时显示设置里的默认收藏图标（灰）；收藏后显示本点图标 + 收藏色。
+		// 点击未收藏 = 直接按默认图标收藏；点击已收藏 = 打开候选图标下拉框。
 		dirty
-			? blocked(starred ? '★' : '☆', '先保存或放弃这次改名')
-			: button(
-				starred ? '★' : '☆',
-				starred ? '收藏类别 / 取消收藏' : '收藏这个节点（使用默认收藏类别）',
-				() => {
+			? blocked('★', '先保存或放弃这次改名')
+			: (() => {
+			const defaultStyle = typeof props.favoriteDefault === 'string' && props.favoriteDefault !== '' ? props.favoriteDefault : 'star'
+			const currentStyle = starred ? ((props.favIcons || {})[key] || defaultStyle) : defaultStyle
+			const ink = starred ? props.starInk : C.muted
+			return h('span', {
+				key: 'favorite', title: starred ? '收藏图标 / 取消收藏' : '收藏这个节点（使用默认收藏图标）',
+				style: Object.assign({ flex: '0 0 auto', cursor: 'pointer', color: ink, padding: '0 4px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }, TAPPABLE),
+				onClick: (event) => {
+					event.stopPropagation()
+					if (dirty) return
 					if (starred) setFavMenu((open) => !open)
-					else { setFavMenu(false); props.onFavorite(key, true, props.favoriteDefault) }
+					else { setFavMenu(false); props.onFavorite(key, true) }
 				},
-				starred ? props.starInk : C.muted,
-				{ onMouseEnter: () => setFavMenu(true) },
-			),
+			}, preview(currentStyle, ink, 14, false, favShape(currentStyle)))
+			})(),
 		// 删除：只在展开档，排最右、红色。能不能删、删哪些由 tree.js 的 deletePlan 定
 		// （只有支线头一个节点能删，删的是整条支线 = 归档）。**第一下不删**，摊开下面那行确认，
 		// 第二下才叫 onDelete —— 这是全卡片唯一会让东西从树上消失的动作。
@@ -876,20 +884,45 @@ export function Detail(props) {
 		}, DANGER),
 	])
 
-	// 收藏类别菜单：悬停星标时列出“取消收藏 + 各收藏类别”。
-	const favCategories = Array.isArray(props.favoriteCategories) ? props.favoriteCategories : []
+	// 收藏图标候选：当前节点类型 5 个 CSS + 最近 Unicode（最多 5）+ 默认图片（有才列）。
+	// 下拉框只有图标，没有类型文字，也不铺满整张 tip。
+	const defaultStyle = typeof props.favoriteDefault === 'string' && props.favoriteDefault !== '' ? props.favoriteDefault : 'star'
+	const currentStyle = starred ? ((props.favIcons || {})[key] || defaultStyle) : defaultStyle
+	const nodeType = node !== null && node.root === true ? 'treeRoot' : node === null ? 'normal' : compressionStateOf(node)
+	// 普通轮收藏后就是“收藏节点”，用收藏联想那 5 个；专门的压缩 / 根 / 空节点保留自己的语境。
+	const cssCandidates = favoriteCssCandidates(nodeType === 'normal' ? 'favorite' : nodeType)
+	const charCandidates = (Array.isArray(props.favoriteChars) ? props.favoriteChars : [])
+		.slice(0, 5).filter((one) => typeof one === 'string' && one.trim() !== '').map((one) => CUSTOM + one)
+	const imageCandidate = typeof props.favoriteImage === 'string' && props.favoriteImage !== '' ? props.favoriteImage : ''
+	const candidates = []
+	for (const one of [currentStyle, ...cssCandidates, ...charCandidates, ...(imageCandidate === '' ? [] : [imageCandidate])]) {
+		if (typeof one === 'string' && one !== '' && !candidates.includes(one)) candidates.push(one)
+	}
+	const favCell = (style, onPick, title, selected) => h('button', {
+		key: style, type: 'button', title, 'aria-label': title,
+		onClick: (event) => { event.stopPropagation(); onPick() },
+		style: {
+			display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+			width: '20px', height: '20px', padding: 0, boxSizing: 'border-box',
+			borderWidth: '1px', borderStyle: 'solid', borderColor: selected ? (props.starInk || C.text) : C.line,
+			borderRadius: '4px', background: 'transparent', cursor: 'pointer',
+		},
+	}, preview(style, props.starInk || C.muted, 15, false, favShape(style)))
 	const favMenuNode = !shown || !favMenu ? null : h('div', {
 		key: 'favmenu',
-		style: Object.assign({ position: 'absolute', right: 0, top: '100%', marginTop: '4px', width: '100%', maxHeight: '40vh', overflowY: 'auto', background: tipBg, border: `1px solid ${C.line}`, borderRadius: '7px', boxShadow: 'none', padding: '4px', zIndex: 4, overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch' }, NO_ZOOM),
-		onMouseEnter: () => setFavMenu(true),
+		style: Object.assign({ position: 'absolute', right: 0, top: '100%', marginTop: '4px', width: 'auto', maxWidth: '180px', background: tipBg, border: '1px solid ' + C.line, borderRadius: '7px', boxShadow: 'none', padding: '4px', zIndex: 4, display: 'grid', gridTemplateColumns: 'repeat(5, 20px)', gap: '3px', overscrollBehavior: 'contain' }, NO_ZOOM),
 		onClick: (event) => event.stopPropagation(),
 	}, [
-		starred ? h('button', { key: 'off', type: 'button', onClick: () => { setFavMenu(false); props.onFavorite(key, false) }, style: { display: 'block', width: '100%', padding: '4px 6px', border: 0, borderRadius: '4px', background: 'transparent', color: C.text, textAlign: 'left', font: '12.5px/1.5 inherit', cursor: 'pointer' } }, '取消收藏') : null,
-		...favCategories.map((cat) => h('button', {
-			key: cat.id, type: 'button', title: cat.label,
-			onClick: () => { setFavMenu(false); props.onFavorite(key, true, cat.id) },
-			style: { display: 'flex', alignItems: 'center', gap: '7px', width: '100%', padding: '3px 6px', border: 0, borderRadius: '4px', background: 'transparent', color: C.text, textAlign: 'left', font: '12.5px/1.5 inherit', cursor: 'pointer' },
-		}, [preview(props.favCategoryStyle ? props.favCategoryStyle(cat.id) : cat.id, props.starInk || C.muted, 16, false, favShape(props.favCategoryStyle ? props.favCategoryStyle(cat.id) : cat.id, 1)), h('span', { key: 't' }, cat.label)])),
+		h('button', {
+			key: 'off', type: 'button', title: '取消收藏', 'aria-label': '取消收藏',
+			onClick: (event) => { event.stopPropagation(); setFavMenu(false); props.onFavorite(key, false) },
+			style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '20px', height: '20px', padding: 0, border: '1px solid ' + C.line, borderRadius: '4px', background: 'transparent', color: C.muted, cursor: 'pointer', font: '14px/1 sans-serif' },
+		}, '×'),
+		...candidates.map((style) => favCell(
+			style,
+			() => { setFavMenu(false); props.onFavorite(key, true, style) },
+			'收藏图标：' + style, style === currentStyle,
+		)),
 	])
 
 	return h(

@@ -55,10 +55,12 @@ In the session list on the left, a tree takes up one row: branches tuck under
 the root, and a chevron at the front of the row unfolds them. While folded, the
 row shows how many conversations the tree holds; a blue dot on the chevron means
 a branch inside is still running, a green one means it finished while you
-weren't looking. Prefer the flat list? Turn off **Favorite categories:** every CSS shape is a category, and each category can
-use its own Unicode or image. Pick a default category; clicking ☆ files the node
-under it. Hover a starred ★ to get “remove favorite + category list” and switch
-or clear the category.
+weren't looking. Prefer the flat list? Turn off **Fold sidebar by conversation** in settings.
+The favorite tip starts gray and uses the default favorite icon (CSS / Unicode /
+image). Click it once to favorite with that icon and the favorite color. Click
+the now-colored icon to get a compact icon-only picker: cancel, five CSS
+shapes for the node type, up to five recent Unicode icons, and the default image
+when one exists. Picking one reclassifies the node.
 
 **Fold sidebar by conversation**
 in settings.
@@ -201,13 +203,15 @@ is dashed. Shape and color never override each other.
 
 ## Favorite icons
 
-Once a node is starred, its card offers two more rows:
+Clicking an unstarred tip icon favorites the node with the default icon from
+settings. Once starred, clicking the tip icon opens a compact icon-only picker
+(no type labels, not the full tip width):
 
-- **13 shapes** — circle, rounded square, square, diamond, triangle, inverted
-  triangle, arrow, pentagon, hexagon, cross, four-point star, hourglass, folded square
-- **A Unicode icon** — one character or emoji drawn directly, no box; two or more
-  characters become a label inside a rounded outline
-- **An image** — png / jpg / webp / svg, any size, scaled for you
+- cancel;
+- five CSS shapes for the node's type (normal favorites use favorite-themed shapes;
+  compressed / empty / root nodes keep their own context);
+- up to five recent Unicode icons, skipped when there are none;
+- the default image, only when one exists.
 
 Names, favorites, icons and colors are all stored on the dsh side, so they
 follow you to another browser or your phone.

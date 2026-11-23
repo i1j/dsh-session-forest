@@ -755,7 +755,7 @@ window.__ModuleLoader__.load({
 			const want = typeof value === 'string' ? value.trim() : ''
 			// ⚠️ 恢复默认是**删掉这一条**，不是存一个 'star'。存进去的话，哪天默认记号
 			//    换了样子，所有"没改过"的点会被这条陈年记录钉在旧样子上。
-			if (want === '' || want === 'star') delete next[key]
+			if (want === '') delete next[key]
 			else next[key] = want
 			return next
 		}
@@ -6355,6 +6355,7 @@ window.__ModuleLoader__.load({
 			{ key: 'compact', field: 'nativeIconSize', label: '原生压缩', shape: 'nativeShape' },
 			{ key: 'empty', field: 'emptyIconSize', label: '空节点', shape: 'emptyShape' },
 			{ key: 'treeRoot', field: 'treeRootIconSize', label: '根节点', shape: 'treeRootShape' },
+			{ key: 'favorite', field: 'favoriteIconSize', label: '收藏', shape: 'favoriteShape' },
 		]
 
 		/** 圆点直径：缺省 / 脏值都回到 11px。 */
@@ -6455,26 +6456,41 @@ window.__ModuleLoader__.load({
 		 */
 		const isFavShape = (value) => typeof value === 'string' && favShape(value).value === value
 
-		const FAVORITE_CATEGORY_IDS = ['star', ...SHAPES.map((one) => one.value), 'image']
-
-		/** 收藏类别：固定一图形一类；最后一个是图片类。 */
-		const FAVORITE_CATEGORIES = FAVORITE_CATEGORY_IDS.map((id) => ({
-			id,
-			label: id === 'star' ? '星形' : id === 'image' ? '图片' : id,
-		}))
-
-		/** 默认收藏类别。 */
-		function favoriteDefaultOf(values) {
-			const raw = values === undefined || values === null ? undefined : values.favoriteDefault
-			return FAVORITE_CATEGORY_IDS.includes(raw) ? raw : 'star'
+		/** 默认收藏图标：图片 > Unicode > CSS 形状。空 / 认不得就退回五角星。 */
+		function favoriteStyleOf(values) {
+			const raw = values === undefined || values === null ? {} : values
+			const image = raw.favoriteImage
+			if (isImageValue(image) && image !== '') return image
+			const char = raw.favoriteChar
+			if (isCharValue(char)) return CUSTOM + char
+			const shape = raw.favoriteShape
+			if (typeof shape === 'string') {
+				if (shape.startsWith(CUSTOM) && isCharValue(shape.slice(CUSTOM.length))) return shape
+				if (shape.startsWith(PICTURE) && isImageValue(shape)) return shape
+				if (isFavShape(shape)) return shape
+			}
+			return 'star'
 		}
 
-		/** 某个收藏类别当前用的图标样式。类别是固定的，只有最后一个“图片”绑定 favoriteImage。 */
-		function favoriteStyleOf(values, category) {
-			const id = FAVORITE_CATEGORY_IDS.includes(category) ? category : favoriteDefaultOf(values)
-			if (id !== 'image') return id
-			const raw = values === undefined || values === null ? undefined : values.favoriteImage
-			return isImageValue(raw) && raw !== '' ? raw : 'star'
+		/**
+		 * 每种节点类型给 5 个符合语境的收藏 CSS 候选。
+		 *
+		 * 只列 CSS 形状；Unicode / 图片候选在卡片里另算（最多 5 个 Unicode，图片有才列）。
+		 * “favorite” 是已经收藏的节点，候选围绕收藏联想（星、闪光）。
+		 */
+		const FAVORITE_CSS_BY_TYPE = {
+			normal: ['circle', 'rounded', 'square', 'diamond', 'sparkle'],
+			l2: ['rounded', 'hexagon', 'diamond', 'sparkle', 'bowtie'],
+			l1: ['square', 'cross', 'bowtie', 'triangle', 'triangle-down'],
+			compact: ['triangle', 'triangle-down', 'chevron', 'diamond', 'hexagon'],
+			empty: ['circle', 'rounded', 'square', 'diamond', 'hexagon'],
+			treeRoot: ['hexagon', 'pentagon', 'diamond', 'triangle', 'sparkle'],
+			favorite: ['star', 'sparkle', 'diamond', 'circle', 'hexagon'],
+		}
+
+		/** 某类节点的 5 个 CSS 收藏候选；认不得的类型退回普通轮。 */
+		function favoriteCssCandidates(type) {
+			return (FAVORITE_CSS_BY_TYPE[type] || FAVORITE_CSS_BY_TYPE.normal).slice(0, 5)
 		}
 
 		/** 一个值是不是"底座"的 CSS 形状：排除旧的 `char:` / `img:` 覆盖值。 */
@@ -6564,6 +6580,7 @@ window.__ModuleLoader__.load({
 		const SPECIAL_SHAPE_ROWS = [
 			{ key: 'empty', label: '空节点', shape: 'emptyShape', char: 'emptyChar', image: 'emptyImage', hint: '空节点占位。' },
 			{ key: 'treeRoot', label: '根节点', shape: 'treeRootShape', char: 'treeRootChar', image: 'treeRootImage', hint: '一棵树的起点；和空节点分开配置。' },
+			{ key: 'favorite', label: '默认收藏图标', shape: 'favoriteShape', char: 'favoriteChar', image: 'favoriteImage', extra: ['star'], hint: '点 ☆ 时使用的图标；CSS / Unicode / 图片三层，图片优先。' },
 		]
 
 		/**
@@ -6634,12 +6651,8 @@ window.__ModuleLoader__.load({
 				hint: '画话题切换处的折痕和断边；关掉后整棵树按一条连续对话链画。' },
 			// 旧字段只占 schema 位置，不参与 UI；避免旧 profile 让宿主因未知字段拒绝加载。
 			{ field: 'rowHeight', kind: 'legacy', fallback: 13, accept: (value) => Number.isFinite(value), hint: '' },
-			{ field: 'favoriteIconSize', kind: 'legacy', fallback: 0, accept: (value) => Number.isFinite(value), hint: '' },
-			{ field: 'favoriteShape', kind: 'legacy', fallback: 'star', accept: (value) => typeof value === 'string', hint: '' },
-			{ field: 'favoriteChar', kind: 'legacy', fallback: '', accept: (value) => typeof value === 'string', hint: '' },
-			{ field: 'favoriteDefault', kind: 'favoriteDefault', fallback: 'star', accept: (value) => FAVORITE_CATEGORY_IDS.includes(value), hint: '' },
+			{ field: 'favoriteDefault', kind: 'legacy', fallback: 'star', accept: (value) => typeof value === 'string', hint: '' },
 			{ field: 'favoriteTintOnly', kind: 'switch', label: '收藏只改颜色', fallback: false, accept: (value) => typeof value === 'boolean', hint: '沿用节点原形状，只套收藏色；关掉才用收藏标记形状。' },
-			{ field: 'favoriteImage', kind: 'image', fallback: '', accept: isImageValue, hint: '' },
 			{ field: 'favoriteStyles', kind: 'legacy', fallback: {}, accept: (value) => value !== null && typeof value === 'object', hint: '' },
 			// 形状：每行三层，CSS 基准 + Unicode 覆盖 + 图片覆盖。形状选择器只写 CSS 那一层；
 			// char / image 字段留着给设置卡和 themeFrom 读，不混进 range / switch 的通用循环。
@@ -7396,6 +7409,7 @@ window.__ModuleLoader__.load({
 			const starred = shown && (props.favorites || new Set()).has(key)
 			const [favMenu, setFavMenu] = react.useState(false)
 			react.useEffect(() => { if (!shown) setFavMenu(false) }, [shown])
+			react.useEffect(() => { setFavMenu(false) }, [key])
 
 			// 正在改名时，**整张卡锁住**：鼠标走开不关、换点不换。
 			// 否则手一滑划过别的点，刚敲的名字就没了 —— 而它连个"没保存"的提示都来不及给。
@@ -7578,18 +7592,25 @@ window.__ModuleLoader__.load({
 						: forkBlockedWhy(node) !== ''
 							? blocked('＋', forkBlockedWhy(node))
 							: button('＋', '从这之后新开分支', () => props.onFork(node)),
+				// 收藏：未收藏时显示设置里的默认收藏图标（灰）；收藏后显示本点图标 + 收藏色。
+				// 点击未收藏 = 直接按默认图标收藏；点击已收藏 = 打开候选图标下拉框。
 				dirty
-					? blocked(starred ? '★' : '☆', '先保存或放弃这次改名')
-					: button(
-						starred ? '★' : '☆',
-						starred ? '收藏类别 / 取消收藏' : '收藏这个节点（使用默认收藏类别）',
-						() => {
+					? blocked('★', '先保存或放弃这次改名')
+					: (() => {
+					const defaultStyle = typeof props.favoriteDefault === 'string' && props.favoriteDefault !== '' ? props.favoriteDefault : 'star'
+					const currentStyle = starred ? ((props.favIcons || {})[key] || defaultStyle) : defaultStyle
+					const ink = starred ? props.starInk : C.muted
+					return h('span', {
+						key: 'favorite', title: starred ? '收藏图标 / 取消收藏' : '收藏这个节点（使用默认收藏图标）',
+						style: Object.assign({ flex: '0 0 auto', cursor: 'pointer', color: ink, padding: '0 4px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }, TAPPABLE),
+						onClick: (event) => {
+							event.stopPropagation()
+							if (dirty) return
 							if (starred) setFavMenu((open) => !open)
-							else { setFavMenu(false); props.onFavorite(key, true, props.favoriteDefault) }
+							else { setFavMenu(false); props.onFavorite(key, true) }
 						},
-						starred ? props.starInk : C.muted,
-						{ onMouseEnter: () => setFavMenu(true) },
-					),
+					}, preview(currentStyle, ink, 14, false, favShape(currentStyle)))
+					})(),
 				// 删除：只在展开档，排最右、红色。能不能删、删哪些由 tree.js 的 deletePlan 定
 				// （只有支线头一个节点能删，删的是整条支线 = 归档）。**第一下不删**，摊开下面那行确认，
 				// 第二下才叫 onDelete —— 这是全卡片唯一会让东西从树上消失的动作。
@@ -7653,20 +7674,45 @@ window.__ModuleLoader__.load({
 				}, DANGER),
 			])
 
-			// 收藏类别菜单：悬停星标时列出“取消收藏 + 各收藏类别”。
-			const favCategories = Array.isArray(props.favoriteCategories) ? props.favoriteCategories : []
+			// 收藏图标候选：当前节点类型 5 个 CSS + 最近 Unicode（最多 5）+ 默认图片（有才列）。
+			// 下拉框只有图标，没有类型文字，也不铺满整张 tip。
+			const defaultStyle = typeof props.favoriteDefault === 'string' && props.favoriteDefault !== '' ? props.favoriteDefault : 'star'
+			const currentStyle = starred ? ((props.favIcons || {})[key] || defaultStyle) : defaultStyle
+			const nodeType = node !== null && node.root === true ? 'treeRoot' : node === null ? 'normal' : compressionStateOf(node)
+			// 普通轮收藏后就是“收藏节点”，用收藏联想那 5 个；专门的压缩 / 根 / 空节点保留自己的语境。
+			const cssCandidates = favoriteCssCandidates(nodeType === 'normal' ? 'favorite' : nodeType)
+			const charCandidates = (Array.isArray(props.favoriteChars) ? props.favoriteChars : [])
+				.slice(0, 5).filter((one) => typeof one === 'string' && one.trim() !== '').map((one) => CUSTOM + one)
+			const imageCandidate = typeof props.favoriteImage === 'string' && props.favoriteImage !== '' ? props.favoriteImage : ''
+			const candidates = []
+			for (const one of [currentStyle, ...cssCandidates, ...charCandidates, ...(imageCandidate === '' ? [] : [imageCandidate])]) {
+				if (typeof one === 'string' && one !== '' && !candidates.includes(one)) candidates.push(one)
+			}
+			const favCell = (style, onPick, title, selected) => h('button', {
+				key: style, type: 'button', title, 'aria-label': title,
+				onClick: (event) => { event.stopPropagation(); onPick() },
+				style: {
+					display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+					width: '20px', height: '20px', padding: 0, boxSizing: 'border-box',
+					borderWidth: '1px', borderStyle: 'solid', borderColor: selected ? (props.starInk || C.text) : C.line,
+					borderRadius: '4px', background: 'transparent', cursor: 'pointer',
+				},
+			}, preview(style, props.starInk || C.muted, 15, false, favShape(style)))
 			const favMenuNode = !shown || !favMenu ? null : h('div', {
 				key: 'favmenu',
-				style: Object.assign({ position: 'absolute', right: 0, top: '100%', marginTop: '4px', width: '100%', maxHeight: '40vh', overflowY: 'auto', background: tipBg, border: `1px solid ${C.line}`, borderRadius: '7px', boxShadow: 'none', padding: '4px', zIndex: 4, overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch' }, NO_ZOOM),
-				onMouseEnter: () => setFavMenu(true),
+				style: Object.assign({ position: 'absolute', right: 0, top: '100%', marginTop: '4px', width: 'auto', maxWidth: '180px', background: tipBg, border: '1px solid ' + C.line, borderRadius: '7px', boxShadow: 'none', padding: '4px', zIndex: 4, display: 'grid', gridTemplateColumns: 'repeat(5, 20px)', gap: '3px', overscrollBehavior: 'contain' }, NO_ZOOM),
 				onClick: (event) => event.stopPropagation(),
 			}, [
-				starred ? h('button', { key: 'off', type: 'button', onClick: () => { setFavMenu(false); props.onFavorite(key, false) }, style: { display: 'block', width: '100%', padding: '4px 6px', border: 0, borderRadius: '4px', background: 'transparent', color: C.text, textAlign: 'left', font: '12.5px/1.5 inherit', cursor: 'pointer' } }, '取消收藏') : null,
-				...favCategories.map((cat) => h('button', {
-					key: cat.id, type: 'button', title: cat.label,
-					onClick: () => { setFavMenu(false); props.onFavorite(key, true, cat.id) },
-					style: { display: 'flex', alignItems: 'center', gap: '7px', width: '100%', padding: '3px 6px', border: 0, borderRadius: '4px', background: 'transparent', color: C.text, textAlign: 'left', font: '12.5px/1.5 inherit', cursor: 'pointer' },
-				}, [preview(props.favCategoryStyle ? props.favCategoryStyle(cat.id) : cat.id, props.starInk || C.muted, 16, false, favShape(props.favCategoryStyle ? props.favCategoryStyle(cat.id) : cat.id, 1)), h('span', { key: 't' }, cat.label)])),
+				h('button', {
+					key: 'off', type: 'button', title: '取消收藏', 'aria-label': '取消收藏',
+					onClick: (event) => { event.stopPropagation(); setFavMenu(false); props.onFavorite(key, false) },
+					style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '20px', height: '20px', padding: 0, border: '1px solid ' + C.line, borderRadius: '4px', background: 'transparent', color: C.muted, cursor: 'pointer', font: '14px/1 sans-serif' },
+				}, '×'),
+				...candidates.map((style) => favCell(
+					style,
+					() => { setFavMenu(false); props.onFavorite(key, true, style) },
+					'收藏图标：' + style, style === currentStyle,
+				)),
 			])
 
 			return h(
@@ -8674,42 +8720,6 @@ window.__ModuleLoader__.load({
 				])
 			}
 
-			// ===== 收藏类别 =====
-			// 类别固定：星形 + 所有 CSS 形状 + 最后一个图片类。没有每类单独的图标设置。
-			const favoriteDefaultRow = () => {
-				const current = valueOf('favoriteDefault')
-				const image = valueOf('favoriteImage')
-				const tint = valueOf('favoriteColor')
-				const values = { favoriteDefault: current, favoriteImage: image }
-				return h('div', { key: 'fav-default', style: S.field }, [
-					head('默认收藏标记', '', []),
-					h('div', { key: 'markers', style: { display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '4px' } },
-						FAVORITE_CATEGORIES.map((cat) => {
-							const style = favoriteStyleOf(values, cat.id)
-							const picked = current === cat.id
-							return h('button', {
-								key: cat.id, type: 'button', title: cat.label, 'aria-label': '默认收藏标记：' + cat.label,
-								style: {
-									display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-									width: '26px', height: '26px', padding: 0, cursor: 'pointer',
-									background: 'transparent', borderWidth: '1px', borderStyle: 'solid',
-									borderColor: picked ? tint : C.line, borderRadius: '5px',
-									boxSizing: 'border-box',
-								},
-								onClick: () => put('favoriteDefault', cat.id),
-							}, preview(style, tint, 18, false, favShape(style)))
-						}),
-					),
-				])
-			}
-			const favoriteImageRow = () => {
-				const now = valueOf('favoriteImage')
-				return h('div', { key: 'fav-image', style: S.field }, [
-					head('收藏类别：图片（最后一个）', '', []),
-					imagePicker('favoriteImage', now, valueOf('favoriteColor')),
-				])
-			}
-
 			/** 一组设置：标题 + 一句解释 + 若干行。 */
 			const group = (key, title, hint, rows) => h('div', { key: `g-${key}`, style: S.group }, [
 				h('p', { key: 't', style: S.groupTitle }, title),
@@ -8734,8 +8744,7 @@ window.__ModuleLoader__.load({
 							...FIELDS.filter((spec) => spec.kind === 'range' && spec.group !== 'iconSize').map(row),
 							...FIELDS.filter((spec) => spec.kind === 'switch').map(flag),
 							group('shape', '压缩与摘要形状', '每行三层：CSS 形状打底，Unicode 覆盖优先级更高，图片再盖住前两者；清空覆盖就退回下一层。', SHAPE_ROWS.map(shapeRow)),
-							group('special', '特殊形状', '空节点和根节点不是压缩状态，但同样可以挑形状。', SPECIAL_SHAPE_ROWS.map(shapeRow)),
-							group('favorite', '收藏类别', '类别固定一一对应：星形、各个 CSS 形状，最后一个类别绑定图片。只需选择默认类别；点击收藏使用默认类别，悬停星标可切换。', [favoriteDefaultRow(), favoriteImageRow()]),
+							group('special', '特殊形状', '空节点、根节点和默认收藏图标不是压缩状态，但同样可以挑形状 / Unicode / 图片。', SPECIAL_SHAPE_ROWS.map(shapeRow)),
 							group('ink', '颜色与线型', '颜色和线型画在节点形状的轮廓上；图片形状没有轮廓，线型对它不生效。', INK_ROWS.map(inkRow)),
 							failed === '' ? null : h('p', { key: 'e', style: S.note, role: 'status' }, `保存失败：${failed}`),
 							on ? null : h('p', { key: 'w', style: S.note, role: 'status' }, `设置暂时不可写（状态 ${state.status || '未连接'}，模式 ${state.mode || '未知'}）。树按默认值画。`),
@@ -9009,10 +9018,9 @@ window.__ModuleLoader__.load({
 			const favIcons = react.useMemo(() => readFavIcons(), [tick, outlines])
 			// 每个收藏点自己挑的颜色（没改过的不在里面，画默认的那个黄）。同一个 `tick`，理由同上。
 			const favColors = react.useMemo(() => readFavColors(), [tick, outlines])
-			// 收藏点的 favIcons 值现在存的是类别 id；类别自己的图标样式从设置里解析。
-			const favCategoryStyle = (key) => favoriteStyleOf(tuned, favIcons[key])
-			const categoryStyleOf = (category) => favoriteStyleOf(tuned, category)
-			const favoriteDefault = favoriteDefaultOf(tuned)
+			// 收藏点没挑过图标时用设置里的默认收藏图标（已是合成后的 char: / img: / CSS 值）。
+			const favStyleOf = (key) => favIcons[key] || theme.favoriteShape
+			const favoriteDefault = theme.favoriteShape
 			const favoriteTintOnly = tuned.favoriteTintOnly === true
 			// 刚被点的那颗星，用来播一次性动画（见 hooks.js 的 starAnimation）
 			const [flash, setFlash] = react.useState(null)
@@ -9403,7 +9411,7 @@ window.__ModuleLoader__.load({
 				const state = stateOf(node)
 				const isFocused = isFocusedNode(node, activeTurn)
 				const isFav = favorites.has(node.key)
-				const star = isFav ? starSkin(isFocused, favCategoryStyle(node.key), favColors[node.key], theme, 1) : undefined
+				const star = isFav ? starSkin(isFocused, favStyleOf(node.key), favColors[node.key], theme, 1) : undefined
 				const shape = star === undefined ? shapeAt(node, 1) : star.shape
 				const skin = star === undefined ? inkFor(state, isFocused, theme) : star
 				const topic = node.entry.topicStart
@@ -9465,7 +9473,7 @@ window.__ModuleLoader__.load({
 			const widestOf = (size) => {
 				let most = 0
 				for (const node of graph.nodes) {
-					const star = favorites.has(node.key) ? favShape(favCategoryStyle(node.key)) : undefined
+					const star = favorites.has(node.key) ? favShape(favStyleOf(node.key)) : undefined
 					const shape = star === undefined ? shapeAt(node) : star
 					const drawn = dotSizeOf(compressionStateOf(node), size, 1)
 					most = Math.max(most, shape.glyph !== undefined ? shapeHeight(shape, drawn) : drawnWidth(shape, drawn))
@@ -9552,7 +9560,7 @@ window.__ModuleLoader__.load({
 
 			// 收藏的图标可换，所以让位量得按**它实际挑的那个形状**算，不能一律按五角星。
 			// 挑了个十字（1.11 倍）却按星星（1.67 倍）让位，连线会在点外面凭空断一截。
-			const starOf = (node) => (favorites.has(node.key) ? favShape(favCategoryStyle(node.key)) : false)
+			const starOf = (node) => (favorites.has(node.key) ? favShape(favStyleOf(node.key)) : false)
 			// 极端压缩：列距压到比最窄的框 / 星星还窄时（railLayout 的下限只管圆点分得开），把整个
 			// 形状**等比缩小**到塞得进列距，最小缩到一个普通圆点那么大 —— 这时它和圆点一样只剩
 			// 两像素缝，但不再叠上隔壁列（issue #1 的极端情形）。没压时恒为 1，见 shrinkToLane。
@@ -9806,7 +9814,7 @@ window.__ModuleLoader__.load({
 				}
 				// 收藏过的点整个换成黄色五角星。收藏和"角色"（普通/当前/压缩/空）正交，
 				// 所以这里是**盖在上面**的一层：形状和颜色都让给 star，别的一概不动。
-				const star = favorites.has(node.key) ? Object.assign(starSkin(isFocused, favCategoryStyle(node.key), favColors[node.key], theme, spanFor(node, size)), { keepShape: favoriteTintOnly }) : undefined
+				const star = favorites.has(node.key) ? Object.assign(starSkin(isFocused, favStyleOf(node.key), favColors[node.key], theme, spanFor(node, size)), { keepShape: favoriteTintOnly }) : undefined
 				// 三角这类多边形、以及自定义的字，方框画不出来，得往里放东西
 				const state = stateOf(node)
 				const compression = compressionStateOf(node)
@@ -10207,16 +10215,16 @@ window.__ModuleLoader__.load({
 						// 卡片贴着那个点放，不贴整棵树的左边 —— 岔路一多，主干那列的卡片会被甩出去老远
 						anchor: hover ? cardAnchor(railWidth, hover.x, dotSize / 2) : railWidth + CARD_GAP,
 						railWidth, labels, hold, release, onLock, onDismiss: dismiss,
-						favorites, favIcons, favColors, favoriteCategories: FAVORITE_CATEGORIES, favoriteDefault, favCategoryStyle: categoryStyleOf,
+						favorites, favIcons, favColors, favoriteDefault, favoriteChars: readRecentChars('favoriteChar').slice(0, 5), favoriteImage: tuned.favoriteImage || '',
 						// 卡片上那颗 ☆ 用**这个点自己的**颜色，不是全局那个黄 ——
 						// 不然改完颜色，树上变了、卡片上没变，看着像没生效。
 						starInk: starSkin(false, undefined, hover === null ? undefined : favColors[hover.node.key], theme).ink,
 						// 色板里「恢复默认」那一格画的就是它 —— 不给的话那一格是个看不出颜色的空圈
 						defaultInk: starSkin(false, undefined, undefined, theme).ink,
 						onRename: (key, value) => { writeLabel(key, value); setTick((value2) => value2 + 1) },
-						onFavorite: (key, on, category) => {
+						onFavorite: (key, on, style) => {
 							writeFavorite(key, on)
-							if (on) writeFavIcon(key, category || favoriteDefault)
+							if (on) writeFavIcon(key, style || '')
 							setFlash({ key, on })
 							setTick((value2) => value2 + 1)
 						},
@@ -10327,7 +10335,7 @@ window.__ModuleLoader__.load({
 			// 未读节点读过之后的三段式节奏
 			readPhase, readAnimation, nextReadBoundary, READ_ANIM, READ_HOLD_MS, READ_FADE_MS, READ_MELT_MS,
 			// 设置（SETTINGS_NS 同时是 0.2 宿主眼里的 entry id，测试要核它）
-			SETTINGS_NS, settingsStore, scaleZ, DOT_STEPS, LANE_STEPS, ICON_STEPS, ICON_OVERRIDES, dotPxOf, laneWidthOf, iconSizeOf, iconSizeText, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, FAVORITE_CATEGORIES, FAVORITE_CATEGORY_IDS, favoriteDefaultOf, favoriteStyleOf, INK_ROWS, shapeLayersOf, isCharValue, isImageValue, branchMarkText, summaryFontOf, topicBoundaryOn, Z, C,
+			SETTINGS_NS, settingsStore, scaleZ, DOT_STEPS, LANE_STEPS, ICON_STEPS, ICON_OVERRIDES, dotPxOf, laneWidthOf, iconSizeOf, iconSizeText, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, FAVORITE_CSS_BY_TYPE, favoriteCssCandidates, favoriteStyleOf, INK_ROWS, shapeLayersOf, isCharValue, isImageValue, branchMarkText, summaryFontOf, topicBoundaryOn, Z, C,
 			ROW, ROWS, DOT, LANE, ICON, BRANCH, BRANCH_COLUMNS, WHEEL, WHEEL_STEPS, TIP, TIP_DELAY_STEPS, TIP_OPACITY_STEPS, ROW_STEPS, ROW_COUNTS, rowText, rowsText, rowSpacingOf, rowPitchOf, visibleRows, tipDelayOf, tipOpacityOf, tipBackgroundOf,
 			// 给树留的带子：档位、读数、实际宽度的夹法、往宿主 DOM 上垫 padding 的那段样式
 			BAND, BANDS, bandText, bandWidth, installBand,

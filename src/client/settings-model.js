@@ -69,6 +69,7 @@ export const ICON_OVERRIDES = [
 	{ key: 'compact', field: 'nativeIconSize', label: '原生压缩', shape: 'nativeShape' },
 	{ key: 'empty', field: 'emptyIconSize', label: '空节点', shape: 'emptyShape' },
 	{ key: 'treeRoot', field: 'treeRootIconSize', label: '根节点', shape: 'treeRootShape' },
+	{ key: 'favorite', field: 'favoriteIconSize', label: '收藏', shape: 'favoriteShape' },
 ]
 
 /** 圆点直径：缺省 / 脏值都回到 11px。 */
@@ -169,26 +170,41 @@ export const isShape = (value) => typeof value === 'string' && shapeSpec(value).
  */
 export const isFavShape = (value) => typeof value === 'string' && favShape(value).value === value
 
-export const FAVORITE_CATEGORY_IDS = ['star', ...SHAPES.map((one) => one.value), 'image']
-
-/** 收藏类别：固定一图形一类；最后一个是图片类。 */
-export const FAVORITE_CATEGORIES = FAVORITE_CATEGORY_IDS.map((id) => ({
-	id,
-	label: id === 'star' ? '星形' : id === 'image' ? '图片' : id,
-}))
-
-/** 默认收藏类别。 */
-export function favoriteDefaultOf(values) {
-	const raw = values === undefined || values === null ? undefined : values.favoriteDefault
-	return FAVORITE_CATEGORY_IDS.includes(raw) ? raw : 'star'
+/** 默认收藏图标：图片 > Unicode > CSS 形状。空 / 认不得就退回五角星。 */
+export function favoriteStyleOf(values) {
+	const raw = values === undefined || values === null ? {} : values
+	const image = raw.favoriteImage
+	if (isImageValue(image) && image !== '') return image
+	const char = raw.favoriteChar
+	if (isCharValue(char)) return CUSTOM + char
+	const shape = raw.favoriteShape
+	if (typeof shape === 'string') {
+		if (shape.startsWith(CUSTOM) && isCharValue(shape.slice(CUSTOM.length))) return shape
+		if (shape.startsWith(PICTURE) && isImageValue(shape)) return shape
+		if (isFavShape(shape)) return shape
+	}
+	return 'star'
 }
 
-/** 某个收藏类别当前用的图标样式。类别是固定的，只有最后一个“图片”绑定 favoriteImage。 */
-export function favoriteStyleOf(values, category) {
-	const id = FAVORITE_CATEGORY_IDS.includes(category) ? category : favoriteDefaultOf(values)
-	if (id !== 'image') return id
-	const raw = values === undefined || values === null ? undefined : values.favoriteImage
-	return isImageValue(raw) && raw !== '' ? raw : 'star'
+/**
+ * 每种节点类型给 5 个符合语境的收藏 CSS 候选。
+ *
+ * 只列 CSS 形状；Unicode / 图片候选在卡片里另算（最多 5 个 Unicode，图片有才列）。
+ * “favorite” 是已经收藏的节点，候选围绕收藏联想（星、闪光）。
+ */
+export const FAVORITE_CSS_BY_TYPE = {
+	normal: ['circle', 'rounded', 'square', 'diamond', 'sparkle'],
+	l2: ['rounded', 'hexagon', 'diamond', 'sparkle', 'bowtie'],
+	l1: ['square', 'cross', 'bowtie', 'triangle', 'triangle-down'],
+	compact: ['triangle', 'triangle-down', 'chevron', 'diamond', 'hexagon'],
+	empty: ['circle', 'rounded', 'square', 'diamond', 'hexagon'],
+	treeRoot: ['hexagon', 'pentagon', 'diamond', 'triangle', 'sparkle'],
+	favorite: ['star', 'sparkle', 'diamond', 'circle', 'hexagon'],
+}
+
+/** 某类节点的 5 个 CSS 收藏候选；认不得的类型退回普通轮。 */
+export function favoriteCssCandidates(type) {
+	return (FAVORITE_CSS_BY_TYPE[type] || FAVORITE_CSS_BY_TYPE.normal).slice(0, 5)
 }
 
 /** 一个值是不是"底座"的 CSS 形状：排除旧的 `char:` / `img:` 覆盖值。 */
@@ -278,6 +294,7 @@ export const SHAPE_ROWS = [
 export const SPECIAL_SHAPE_ROWS = [
 	{ key: 'empty', label: '空节点', shape: 'emptyShape', char: 'emptyChar', image: 'emptyImage', hint: '空节点占位。' },
 	{ key: 'treeRoot', label: '根节点', shape: 'treeRootShape', char: 'treeRootChar', image: 'treeRootImage', hint: '一棵树的起点；和空节点分开配置。' },
+	{ key: 'favorite', label: '默认收藏图标', shape: 'favoriteShape', char: 'favoriteChar', image: 'favoriteImage', extra: ['star'], hint: '点 ☆ 时使用的图标；CSS / Unicode / 图片三层，图片优先。' },
 ]
 
 /**
@@ -348,12 +365,8 @@ export const FIELDS = [
 		hint: '画话题切换处的折痕和断边；关掉后整棵树按一条连续对话链画。' },
 	// 旧字段只占 schema 位置，不参与 UI；避免旧 profile 让宿主因未知字段拒绝加载。
 	{ field: 'rowHeight', kind: 'legacy', fallback: 13, accept: (value) => Number.isFinite(value), hint: '' },
-	{ field: 'favoriteIconSize', kind: 'legacy', fallback: 0, accept: (value) => Number.isFinite(value), hint: '' },
-	{ field: 'favoriteShape', kind: 'legacy', fallback: 'star', accept: (value) => typeof value === 'string', hint: '' },
-	{ field: 'favoriteChar', kind: 'legacy', fallback: '', accept: (value) => typeof value === 'string', hint: '' },
-	{ field: 'favoriteDefault', kind: 'favoriteDefault', fallback: 'star', accept: (value) => FAVORITE_CATEGORY_IDS.includes(value), hint: '' },
+	{ field: 'favoriteDefault', kind: 'legacy', fallback: 'star', accept: (value) => typeof value === 'string', hint: '' },
 	{ field: 'favoriteTintOnly', kind: 'switch', label: '收藏只改颜色', fallback: false, accept: (value) => typeof value === 'boolean', hint: '沿用节点原形状，只套收藏色；关掉才用收藏标记形状。' },
-	{ field: 'favoriteImage', kind: 'image', fallback: '', accept: isImageValue, hint: '' },
 	{ field: 'favoriteStyles', kind: 'legacy', fallback: {}, accept: (value) => value !== null && typeof value === 'object', hint: '' },
 	// 形状：每行三层，CSS 基准 + Unicode 覆盖 + 图片覆盖。形状选择器只写 CSS 那一层；
 	// char / image 字段留着给设置卡和 themeFrom 读，不混进 range / switch 的通用循环。

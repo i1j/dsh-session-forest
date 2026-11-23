@@ -35,13 +35,13 @@ console.log('用例 1：三层优先级与清空回退')
 	const clearImage = shapeLayersOf(row, { plainShape: 'diamond', plainChar: '◆', plainImage: '' }, { plainShape: true, plainChar: true, plainImage: true })
 	check(clearImage.effective === 'char:◆', `清空图片该退回 Unicode，实际 ${clearImage.effective}`)
 
-	const categories = pure.FAVORITE_CATEGORIES
-	check(categories.some((cat) => cat.id === 'star') && categories.length > 1, '收藏类别要有 star 和各个 CSS 图形')
-	check(pure.favoriteDefaultOf({}) === 'star' && pure.favoriteStyleOf({ favoriteImage: image }, 'image') === image, '默认类别 / 图片类别要能分别取到')
-	check(pure.FAVORITE_CATEGORY_IDS.includes('circle') && pure.FAVORITE_CATEGORY_IDS.includes('fold2') && pure.FAVORITE_CATEGORY_IDS.at(-1) === 'image', 'CSS 图形 + 图片构成固定类别')
-	check(pure.FAVORITE_CATEGORIES.length === pure.RECENT_CHARS_MAX, '类别数等于最近 Unicode 候选上限')
-	check(pure.favoriteDefaultOf({ favoriteDefault: 'circle' }) === 'circle' && pure.favoriteDefaultOf({ favoriteDefault: 'nope' }) === 'star', '默认收藏类别该夹回 star')
-	check(pure.favoriteStyleOf({}, 'circle') === 'circle' && pure.favoriteStyleOf({}, 'image') === 'star', '形状类别即图标；图片类别没图时退回星形')
+	check(pure.favoriteStyleOf({}) === 'star', '没设默认图标时用星形')
+	check(pure.favoriteStyleOf({ favoriteImage: image }) === image, '图片层该优先')
+	check(pure.favoriteStyleOf({ favoriteChar: '★' }) === 'char:★', 'Unicode 层该盖住 CSS')
+	check(pure.favoriteStyleOf({ favoriteShape: 'diamond' }) === 'diamond', 'CSS 层该生效')
+	check(pure.favoriteStyleOf({ favoriteShape: 'char:★' }) === 'char:★', '旧 char: 存法仍要认')
+	check(pure.favoriteCssCandidates('normal').length === 5 && pure.favoriteCssCandidates('favorite')[0] === 'star', '每类节点 5 个 CSS 候选，收藏类以星开头')
+	for (const type of ['normal', 'l2', 'l1', 'compact', 'empty', 'treeRoot', 'favorite']) { const list = pure.favoriteCssCandidates(type); check(list.length === 5 && list.every((one) => pure.favShape(one).value === one), type + ' 的 5 个 CSS 候选必须合法') }
 
 	console.log('  CSS / Unicode / 图片按优先级合成；清空上层退回下层')
 }

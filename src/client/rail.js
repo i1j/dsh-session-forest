@@ -4,7 +4,7 @@
 import { h, portal, react } from './runtime.js'
 import { BAND, C, Z } from './const.js'
 import { warn } from './net.js'
-import { readFavColors, readFavIcons, readFavorites, readLabels, writeFavColor, writeFavIcon, writeFavorite, writeLabel } from './labels.js'
+import { readFavColors, readFavIcons, readFavorites, readLabels, readRecentChars, writeFavColor, writeFavIcon, writeFavorite, writeLabel } from './labels.js'
 import { branchAction, breaksTopic, compressionStateOf, conversationOf, currentOf, cutPointOf, cutSet, escapeFrom, forkBlockedWhy, forkCutSeq, indexOf, isFocusedNode, isRootKey, jumpTarget, keyOf, mergeTargets, shapeOps, treeOf, treeOfSession, visibleTree, withStatus, workspaceOf } from './tree.js'
 import { branchSpanOf, buildGraph } from './graph.js'
 import { installDiagnostics } from './diagnose.js'
@@ -17,7 +17,7 @@ import { RAIL_MARK, STAR_ANIM_MS, hideNativeRail, installStarAnimation, nextRead
 import { useColorScheme } from './theme.js'
 import { foldReport, useSidebarFold } from './sidebar.js'
 import { TAPPABLE, overRail, tapNext, useHover } from './pointer.js'
-import { FAVORITE_CATEGORIES, branchMarkText, dotPxOf, favoriteDefaultOf, favoriteStyleOf, iconSizeOf, laneWidthOf, rowPitchOf, rowSpacingOf, summaryFontOf, themeFrom, tipBackgroundOf, tipDelayOf, topicBoundaryOn, visibleRows } from './settings-model.js'
+import { branchMarkText, dotPxOf, iconSizeOf, laneWidthOf, rowPitchOf, rowSpacingOf, summaryFontOf, themeFrom, tipBackgroundOf, tipDelayOf, topicBoundaryOn, visibleRows } from './settings-model.js'
 import { CARD_MARK, Detail } from './ui-detail.js'
 import { LocalPanel, cardHeaderText } from './local-panel.js'
 import { panelHoverLabel, publishPanelFocus, publishPanelState, subscribePanelHover } from './panel-bridge.js'
@@ -281,10 +281,9 @@ export function Rail(props) {
 	const favIcons = react.useMemo(() => readFavIcons(), [tick, outlines])
 	// 每个收藏点自己挑的颜色（没改过的不在里面，画默认的那个黄）。同一个 `tick`，理由同上。
 	const favColors = react.useMemo(() => readFavColors(), [tick, outlines])
-	// 收藏点的 favIcons 值现在存的是类别 id；类别自己的图标样式从设置里解析。
-	const favCategoryStyle = (key) => favoriteStyleOf(tuned, favIcons[key])
-	const categoryStyleOf = (category) => favoriteStyleOf(tuned, category)
-	const favoriteDefault = favoriteDefaultOf(tuned)
+	// 收藏点没挑过图标时用设置里的默认收藏图标（已是合成后的 char: / img: / CSS 值）。
+	const favStyleOf = (key) => favIcons[key] || theme.favoriteShape
+	const favoriteDefault = theme.favoriteShape
 	const favoriteTintOnly = tuned.favoriteTintOnly === true
 	// 刚被点的那颗星，用来播一次性动画（见 hooks.js 的 starAnimation）
 	const [flash, setFlash] = react.useState(null)
@@ -675,7 +674,7 @@ export function Rail(props) {
 		const state = stateOf(node)
 		const isFocused = isFocusedNode(node, activeTurn)
 		const isFav = favorites.has(node.key)
-		const star = isFav ? starSkin(isFocused, favCategoryStyle(node.key), favColors[node.key], theme, 1) : undefined
+		const star = isFav ? starSkin(isFocused, favStyleOf(node.key), favColors[node.key], theme, 1) : undefined
 		const shape = star === undefined ? shapeAt(node, 1) : star.shape
 		const skin = star === undefined ? inkFor(state, isFocused, theme) : star
 		const topic = node.entry.topicStart
@@ -737,7 +736,7 @@ export function Rail(props) {
 	const widestOf = (size) => {
 		let most = 0
 		for (const node of graph.nodes) {
-			const star = favorites.has(node.key) ? favShape(favCategoryStyle(node.key)) : undefined
+			const star = favorites.has(node.key) ? favShape(favStyleOf(node.key)) : undefined
 			const shape = star === undefined ? shapeAt(node) : star
 			const drawn = dotSizeOf(compressionStateOf(node), size, 1)
 			most = Math.max(most, shape.glyph !== undefined ? shapeHeight(shape, drawn) : drawnWidth(shape, drawn))
@@ -824,7 +823,7 @@ export function Rail(props) {
 
 	// 收藏的图标可换，所以让位量得按**它实际挑的那个形状**算，不能一律按五角星。
 	// 挑了个十字（1.11 倍）却按星星（1.67 倍）让位，连线会在点外面凭空断一截。
-	const starOf = (node) => (favorites.has(node.key) ? favShape(favCategoryStyle(node.key)) : false)
+	const starOf = (node) => (favorites.has(node.key) ? favShape(favStyleOf(node.key)) : false)
 	// 极端压缩：列距压到比最窄的框 / 星星还窄时（railLayout 的下限只管圆点分得开），把整个
 	// 形状**等比缩小**到塞得进列距，最小缩到一个普通圆点那么大 —— 这时它和圆点一样只剩
 	// 两像素缝，但不再叠上隔壁列（issue #1 的极端情形）。没压时恒为 1，见 shrinkToLane。
@@ -1078,7 +1077,7 @@ export function Rail(props) {
 		}
 		// 收藏过的点整个换成黄色五角星。收藏和"角色"（普通/当前/压缩/空）正交，
 		// 所以这里是**盖在上面**的一层：形状和颜色都让给 star，别的一概不动。
-		const star = favorites.has(node.key) ? Object.assign(starSkin(isFocused, favCategoryStyle(node.key), favColors[node.key], theme, spanFor(node, size)), { keepShape: favoriteTintOnly }) : undefined
+		const star = favorites.has(node.key) ? Object.assign(starSkin(isFocused, favStyleOf(node.key), favColors[node.key], theme, spanFor(node, size)), { keepShape: favoriteTintOnly }) : undefined
 		// 三角这类多边形、以及自定义的字，方框画不出来，得往里放东西
 		const state = stateOf(node)
 		const compression = compressionStateOf(node)
@@ -1479,16 +1478,16 @@ export function Rail(props) {
 				// 卡片贴着那个点放，不贴整棵树的左边 —— 岔路一多，主干那列的卡片会被甩出去老远
 				anchor: hover ? cardAnchor(railWidth, hover.x, dotSize / 2) : railWidth + CARD_GAP,
 				railWidth, labels, hold, release, onLock, onDismiss: dismiss,
-				favorites, favIcons, favColors, favoriteCategories: FAVORITE_CATEGORIES, favoriteDefault, favCategoryStyle: categoryStyleOf,
+				favorites, favIcons, favColors, favoriteDefault, favoriteChars: readRecentChars('favoriteChar').slice(0, 5), favoriteImage: tuned.favoriteImage || '',
 				// 卡片上那颗 ☆ 用**这个点自己的**颜色，不是全局那个黄 ——
 				// 不然改完颜色，树上变了、卡片上没变，看着像没生效。
 				starInk: starSkin(false, undefined, hover === null ? undefined : favColors[hover.node.key], theme).ink,
 				// 色板里「恢复默认」那一格画的就是它 —— 不给的话那一格是个看不出颜色的空圈
 				defaultInk: starSkin(false, undefined, undefined, theme).ink,
 				onRename: (key, value) => { writeLabel(key, value); setTick((value2) => value2 + 1) },
-				onFavorite: (key, on, category) => {
+				onFavorite: (key, on, style) => {
 					writeFavorite(key, on)
-					if (on) writeFavIcon(key, category || favoriteDefault)
+					if (on) writeFavIcon(key, style || '')
 					setFlash({ key, on })
 					setTick((value2) => value2 + 1)
 				},

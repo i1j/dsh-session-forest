@@ -22,7 +22,7 @@
 import { check, h, loadClient, mount, report, tick } from './test-kit.mjs'
 
 const { __pure: pure } = await loadClient()
-const { SettingsCard, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, FAVORITE_CATEGORIES, INK_ROWS, DOT_STEPS, LANE_STEPS, ICON_STEPS, BRANCH_COLUMNS, WHEEL_STEPS, ROW_STEPS, ROW_COUNTS, DOT, LANE, ICON, BRANCH, WHEEL, ROW, ROWS, TIP, TIP_DELAY_STEPS, TIP_OPACITY_STEPS } = pure
+const { SettingsCard, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, INK_ROWS, DOT_STEPS, LANE_STEPS, ICON_STEPS, BRANCH_COLUMNS, WHEEL_STEPS, ROW_STEPS, ROW_COUNTS, DOT, LANE, ICON, BRANCH, WHEEL, ROW, ROWS, TIP, TIP_DELAY_STEPS, TIP_OPACITY_STEPS } = pure
 
 // ===== 第 1 步：假 store =====
 
@@ -198,19 +198,15 @@ console.log('用例 4b：树根 Unicode 只写 treeRootChar，不串到其它节
 
 // ===== 第 6 步：用例 5 =====
 
-console.log('用例 4c：收藏类别与默认类别')
+console.log('用例 4c：默认收藏图标走原来的形状行')
 {
 	const store = fakeStore()
 	const card = open(store)
-	check(card.byText('默认收藏标记') !== undefined, '收藏类别组该有默认标记选择')
-	check(card.byText('收藏类别：图片（最后一个）') !== undefined, '最后一个类别该是图片类')
-	const markers = card.findAll((el) => el.tag === 'button' && String(el.props['aria-label'] || '').startsWith('默认收藏标记：'))
-	check(markers.length === FAVORITE_CATEGORIES.length, `固定类别每个都该有一个选择格，实际 ${markers.length}`)
-	const pick = card.find((el) => el.tag === 'button' && el.props['aria-label'] === '默认收藏标记：circle')
-	check(pick !== undefined, '默认收藏标记该能直接点选')
-	card.fire(pick, 'onClick')
-	await tick()
-	check(store.writes.some((one) => one[1] === 'favoriteDefault' && one[2] === 'circle'), `默认类别该写 favoriteDefault=circle，实际 ${JSON.stringify(store.writes)}`)
+	check(card.byText('默认收藏图标') !== undefined, '特殊形状组该有默认收藏图标')
+	const chars = card.findAll((el) => el.tag === 'input' && el.props.placeholder === 'Unicode / 填字')
+	check(chars.length === SHAPE_ROWS.length + SPECIAL_SHAPE_ROWS.length, '每个形状行一个字符框')
+	const labels = card.all().map((el) => el.props.title).filter((one) => typeof one === 'string')
+	check(labels.some((one) => one === 'star'), '默认收藏图标该有 CSS 形状选择')
 	card.unmount()
 }
 
@@ -218,36 +214,29 @@ console.log('用例 5：颜色 / 线型 / 形状分属两组，各写各的字�
 {
 	const store = fakeStore()
 	const card = open(store)
-	// 颜色线型组的第一行是「普通节点」：第一个 maxLength=7 的文本框
 	const hex = card.find((el) => el.tag === 'input' && el.props.maxLength === 7)
 	check(hex !== undefined, '每行该有一个六位色值框')
 	hex.value = 'ABCDEF'
 	card.fire(hex, 'onChange', { target: hex })
 	await tick()
-	check(store.writes.some((one) => one[1] === INK_ROWS[0].color && one[2] === '#abcdef'), `色值框打 ABCDEF 该写 ${INK_ROWS[0].color}=#abcdef，实际 ${JSON.stringify(store.writes)}`)
+	check(store.writes.some((one) => one[1] === INK_ROWS[0].color && one[2] === '#abcdef'), '色值框打 ABCDEF 该写颜色字段')
 	hex.value = 'AB'
 	store.writes.length = 0
 	card.fire(hex, 'onChange', { target: hex })
 	await tick()
 	check(store.writes.length === 0, '打到一半（AB）不该写任何东西')
-
-	// 线型是下拉，不是开关；改的是这一行的 *Line 字段
 	const select = card.find((el) => el.tag === 'select' && el.props['aria-label'] === '线型')
 	check(select !== undefined && select.props.value === 'solid', '普通节点的线型默认该是实线')
 	select.value = 'dashed'
 	card.fire(select, 'onChange', { target: select })
 	await tick()
-	check(store.writes.some((one) => one[1] === INK_ROWS[0].line && one[2] === 'dashed'), `线型改成虚线该写 ${INK_ROWS[0].line}=dashed`)
-
-	// 形状组独立：普通轮那行点 diamond
+	check(store.writes.some((one) => one[1] === INK_ROWS[0].line && one[2] === 'dashed'), '线型改成虚线该写线型字段')
 	store.writes.length = 0
 	const diamond = card.byTitle('diamond')
 	check(diamond !== undefined && diamond.props.disabled !== true, '普通轮形状格子该可选')
 	card.fire(diamond, 'onClick')
 	await tick()
-	check(store.writes.some((one) => one[1] === SHAPE_ROWS[0].shape && one[2] === 'diamond'), `点 diamond 该写 ${SHAPE_ROWS[0].shape}=diamond`)
-
-	// 旧的折纸模式 / L1 开关已经删掉，不再有按钮式总开关
+	check(store.writes.some((one) => one[1] === SHAPE_ROWS[0].shape && one[2] === 'diamond'), '点 diamond 该写普通轮形状')
 	check(card.findAll((el) => el.props['aria-label'] === '折纸形状' || el.props['aria-label'] === 'L1 折叠记号').length === 0, '不该再有折纸 / L1 按钮开关')
 	card.unmount()
 }

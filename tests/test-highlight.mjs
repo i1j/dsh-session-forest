@@ -1434,7 +1434,7 @@ console.log('用例 26：收藏图标存得住，取消收藏不把它一起抹�
 	// 恢复默认 = **删掉这一条**，不是存一个 'star'：存进去的话，哪天默认记号换了样子，
 	// 所有"没改过"的点会被这条陈年记录钉在旧样子上
 	check(pure.nextFavIcons(one, 'a:1', '')['a:1'] === undefined, '恢复默认没把那一条删掉')
-	check(pure.nextFavIcons(one, 'a:1', 'star')['a:1'] === undefined, "挑回 'star' 时该删掉这一条，而不是存进去")
+	check(pure.nextFavIcons(one, 'a:1', 'star')['a:1'] === 'star', '显式挑 star 时该存 star，不能当成恢复默认')
 	check(pure.nextFavIcons(one, '', 'cross')['']  === undefined, '空 key 被收进去了')
 
 	pure.writeFavIcon('s9:2', 'char:🔥')
