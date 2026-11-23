@@ -54,7 +54,7 @@ console.log('用例 2：maxBranchColumns 是硬上限；0 = 不限制')
 	const one = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ maxBranchColumns: 1, favorites: new Set(['A:3', 'B:4', 'C:5']) }))
 	const markers = one.nodes.reduce((sum, node) => sum + (node.branchRoots ? node.branchRoots.length : 0), 0)
 	check(markers === 2, `上限 1 时另外两条分支该各留一个 ├N，实际 ${markers}`)
-	check(one.nodes.filter((node) => node.entry !== undefined && node.session.id !== 'S0').length === 1, '只该展开一条关键分支的首节点 + 数字')
+	check(one.nodes.filter((node) => node.entry !== undefined && node.session.id !== 'S0').length === 2, '只展开一条 2 轮的关键分支；1–2 轮直接显示，不折成省略段')
 
 	const all = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ maxBranchColumns: 0, favorites: new Set(['A:3', 'B:4', 'C:5']) }))
 	check(['A:3', 'B:4', 'C:5'].every((key) => keys(all).includes(key)), '0 表示不限制，三条分支都该展开')
@@ -69,15 +69,13 @@ console.log('用例 3：运行中 / 收藏等强信号分支自动展开')
 	const longRunning = tree([{ id: 'RUN', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('RUN', 5, 3), running: true }])
 	const long = pure.buildGraph(longRunning, 'S0', new Set(), {}, 'S0', 'S0:5', opts({}))
 	check(keys(long).includes('RUN:3') && keys(long).includes('RUN:7'), '运行中只保留分支首节点和最后存活节点')
-	check(!keys(long).includes('RUN:4') && !keys(long).includes('RUN:6'), '运行中不能把整条会话每一轮都变关键节点')
+	check(keys(long).includes('RUN:4') && keys(long).includes('RUN:6'), '中间只有 3 轮时直接显示，不折成 n')
+	check(!long.nodes.some((node) => node.synthetic === 'gap'), '3 轮以内不产生省略段')
 
 	const keyed = tree([{ id: 'B', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('B', 5, 3) }])
 	const two = pure.buildGraph(keyed, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ favorites: new Set(['B:5']) }))
-	check(keys(two).includes('B:3') && keys(two).includes('B:5'), '关键节点所在分支要展开到关键节点')
-	const gapBefore = two.nodes.find((node) => node.synthetic === 'gap' && node.parent.key === 'B:3')
-	check(gapBefore !== undefined && gapBefore.count === 1 && gapBefore.children[0].key === 'B:5', '关键节点前的普通轮次折成数字')
-	const gapAfter = two.nodes.find((node) => node.synthetic === 'gap' && node.parent.key === 'B:5')
-	check(gapAfter !== undefined && gapAfter.count === 2, '关键节点后的普通轮次折成数字')
+	check(['B:3', 'B:4', 'B:5', 'B:6', 'B:7'].every((key) => keys(two).includes(key)), '关键节点前后都不到 4 轮，整条直接显示')
+	check(!two.nodes.some((node) => node.synthetic === 'gap'), '1–3 个隐藏轮次不该折成省略段')
 }
 
 console.log('用例 3b：导航足迹只画标记，不自动撑开侧分支')
@@ -99,10 +97,13 @@ console.log('用例 4：没有关键节点时只留第一个节点，后续全�
 	const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ expanded: new Set(['LONG:3']) }))
 	const gap = graph.nodes.find((node) => node.synthetic === 'gap' && node.parent.key === 'LONG:3')
 	check(gap !== undefined, '8 轮的单链该折出省略段')
-	check(gap.count === 7 && gap.hiddenNodes.length === 7, '根之后的 7 轮该进省略段')
-	check(gap.label === '7', '省略段标签直接用数字')
-	check(gap.parent.key === 'LONG:3' && gap.children.length === 0, '省略段接在第一个节点后面，不强行加尾部节点')
-	check(!keys(graph).includes('LONG:4') && !keys(graph).includes('LONG:10'), '后面的轮次不再直接出现在图上')
+	check(gap.count === 6 && gap.hiddenNodes.length === 6, '分支尾巴要留，中间的 6 轮进省略段')
+	check(gap.label === '6', '省略段标签直接用数字')
+	check(gap.parent.key === 'LONG:3' && gap.children.length === 1 && gap.children[0].key === 'LONG:10', '省略段接在分支最后一个节点前面')
+	check(keys(graph).includes('LONG:10'), '展开分支的最后一个节点也要出现在图上')
+	check(!keys(graph).includes('LONG:4') && !keys(graph).includes('LONG:9'), '中间轮次不再直接出现在图上')
+	const closed = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ expanded: new Set(['LONG:3']), collapsed: new Set(['LONG:3']) }))
+	check(!keys(closed).includes('LONG:10'), '折回后分支最后一个节点也退出关键节点清单')
 }
 
 console.log('用例 5：不传 foldOptions 时保持旧图，不偷偷折叠')
@@ -133,12 +134,17 @@ console.log('用例 6：折叠后 parent / depth / children 仍然自洽')
 	}
 }
 
-console.log('用例 7：省略超过 9 轮时标签只写小写 n，避免超出节点宽度')
+console.log('用例 7：省略段显示两位数字，100 轮以上才写小写 n')
 {
 	const sessions = tree([{ id: 'LONG', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('LONG', 16, 3) }])
 	const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:9', opts({ expanded: new Set(['LONG:3']) }))
 	const gap = graph.nodes.find((node) => node.synthetic === 'gap' && node.parent.key === 'LONG:3')
-	check(gap !== undefined && gap.count > 9 && gap.label === 'n', `超过 9 轮该写小写 n，实际 ${gap && gap.label}`)
+	check(gap !== undefined && gap.count > 9 && gap.label === String(gap.count), `10–99 轮该显示两位数字，实际 ${gap && gap.label}`)
+
+	const huge = tree([{ id: 'LONG', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('LONG', 110, 3) }])
+	const hugeGraph = pure.buildGraph(huge, 'S0', new Set(), {}, 'S0', 'S0:9', opts({ expanded: new Set(['LONG:3']) }))
+	const hugeGap = hugeGraph.nodes.find((node) => node.synthetic === 'gap' && node.parent.key === 'LONG:3')
+	check(hugeGap !== undefined && hugeGap.count > 99 && hugeGap.label === 'n', `100 轮以上该写小写 n，实际 ${hugeGap && hugeGap.label}`)
 }
 
 console.log('用例 8：点击 ├N 后，手动展开的分支不再被折掉')
@@ -146,31 +152,28 @@ console.log('用例 8：点击 ├N 后，手动展开的分支不再被折掉')
 	const sessions = tree([{ id: 'OLD', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('OLD', 2, 3) }])
 	const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ expanded: new Set(['OLD:3']) }))
 	check(keys(graph).includes('OLD:3'), '手动展开后该出现第一个节点')
-	check(keys(graph).includes('OLD:4') === false, '后续仍折成数字')
+	check(keys(graph).includes('OLD:4'), '手动展开后分支最后一个节点也要出现')
 }
 
-console.log('用例 9：切到侧分支节点时，中间轮次折成数字省略段')
+console.log('用例 9：切到侧分支节点时，1–3 个窗口外节点直接显示')
 {
 const sessions = tree([{ id: 'LONG', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('LONG', 10, 3) }])
 const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'LONG:8', opts({ keyNodes: new Set(['LONG:8']), focusMode: true }))
 const all = keys(graph)
 check(all.includes('LONG:3') && all.includes('LONG:8'), '分支首节点和焦点要保留')
 for (let turn = 5; turn <= 11; turn += 1) check(all.includes('LONG:' + turn), `焦点前后 3 个节点要保留：LONG:${turn}`)
-check(!all.includes('LONG:4') && !all.includes('LONG:12'), '窗口外的中间轮次不该全部展开')
-const before = graph.nodes.find((node) => node.synthetic === 'gap' && node.parent.key === 'LONG:3')
-const after = graph.nodes.find((node) => node.synthetic === 'gap' && node.parent.key === 'LONG:11')
-check(before !== undefined && before.count === 1 && before.children[0].key === 'LONG:5', '焦点前折成数字，接到窗口首节点')
-check(after !== undefined && after.count === 1 && after.children.length === 0, '焦点后折成数字；尾节点在窗口外，点数字列出来')
+check(all.includes('LONG:4') && all.includes('LONG:12'), '窗口外只剩 1 轮时直接显示，不折成 n')
+check(!graph.nodes.some((node) => node.synthetic === 'gap'), '1–3 个隐藏轮次不产生省略段')
 }
 
-console.log('用例 9b：点击跳转把当前会话切到侧分支后，仍压缩中间轮次')
+console.log('用例 9b：点击跳转把当前会话切到侧分支后，仍按窗口显示')
 {
 	const sessions = tree([{ id: 'LONG', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('LONG', 10, 3) }])
 	const graph = pure.buildGraph(sessions, 'LONG', new Set(), {}, 'S0', 'LONG:8', opts({ keyNodes: new Set(['LONG:8']), focusMode: true }))
 	const all = keys(graph)
 	check(all.includes('LONG:3') && all.includes('LONG:8'), '切过去之后仍保留分支首节点和焦点')
-	check(!all.includes('LONG:4') && all.includes('LONG:12'), '切过去之后中间的 LONG:4 仍折成数字；LONG:12 属于最后 5 个节点')
-	check(graph.nodes.filter((node) => node.synthetic === 'gap').length >= 2, '焦点前后都要有省略段，才能继续导航')
+	check(all.includes('LONG:4') && all.includes('LONG:12'), '切过去之后 1–3 个窗口外节点仍直接显示')
+	check(!graph.nodes.some((node) => node.synthetic === 'gap'), '没有超过 3 的连续隐藏段，就不该有省略段')
 }
 
 console.log('用例 10：没有显式焦点时主链也只保留窗口')
@@ -178,8 +181,8 @@ console.log('用例 10：没有显式焦点时主链也只保留窗口')
 const sessions = tree([{ id: 'LONG', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('LONG', 2, 3) }])
 const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:4', opts({ keyNodes: new Set(['S0:4']) }))
 const all = keys(graph)
-check(!all.includes('S0:1') && all.includes('S0:2') && all.includes('S0:6'), '主链只保留最后 5 个节点，前面折成省略段')
-check(graph.nodes.some((node) => node.synthetic === 'gap' && node.parent.key === 'root:S0'), '主链也要有省略段')
+check(all.includes('S0:1') && all.includes('S0:2') && all.includes('S0:6'), '主链只藏 1 轮时直接显示，不折成省略段')
+check(!graph.nodes.some((node) => node.synthetic === 'gap' && node.parent.key === 'root:S0'), '1 轮不该产生省略段')
 }
 
 console.log('用例 12：主链只保留最后 5 个节点，焦点前后各 3 个')
@@ -266,6 +269,10 @@ console.log('用例 14d：二级分支也要能折回')
 	])
 	const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:6', opts({ expanded: new Set(['A:3', 'B:4']) }))
 	const a3 = graph.nodes.find((node) => node.key === 'A:3')
+	const a8 = graph.nodes.find((node) => node.key === 'A:8')
+	const b7 = graph.nodes.find((node) => node.key === 'B:7')
+	check(a8 !== undefined && a8.keyReasons.includes('navigation'), '展开分支 A 的最后一个节点 A:8 要算关键节点')
+	check(b7 !== undefined && b7.keyReasons.includes('navigation'), '展开分支 B 的最后一个节点 B:7 也要算关键节点')
 	check(keys(graph).includes('B:4'), '前提：二级分支 B:4 已展开')
 	check(!keys(graph).includes('C:4'), 'A 展开只展开这一层；未点开的 C:4 不能跟着露头')
 	check((a3.openBranches || []).some((one) => one.root.key === 'B:4'), '已展开的 B:4 要登记 openBranches')
@@ -355,6 +362,64 @@ console.log('用例 3c：关键节点统一记在节点的 keyNode 字段上')
 	const folded = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ keyNodes: new Set(['B:5']), expanded: new Set() }))
 	const foldedByKey = new Map(folded.nodes.map((node) => [node.key, node]))
 	check(foldedByKey.get('B:3') === undefined || foldedByKey.get('B:3').keyNode === false, '折回后分支首节点要退出关键节点清单')
+}
+
+console.log('用例 17：根节点总开关展开 / 收起所有层级的分支')
+{
+	const sessions = tree([
+		{ id: 'A', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('A', 6, 3) },
+		{ id: 'B', createdAt: 3, parentId: 'A', forkTurn: 3, turns: turns('B', 2, 4) },
+		{ id: 'C', createdAt: 4, parentId: 'S0', forkTurn: 4, turns: turns('C', 2, 5) },
+	])
+	// 根节点“展开所有分支”走的就是手动逐条展开的 expanded 集合：
+	// 列预算压到 1 也不能把已展开的分支折回 N；分支内部超过 3 轮的隐藏段仍要折成 n。
+	const expandKeys = new Set(['A:3', 'B:4', 'C:5'])
+	const all = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:6', opts({ expanded: expandKeys, maxBranchColumns: 1, expandAll: true }))
+	const allKeys = keys(all)
+	const allByKey = new Map(all.nodes.map((node) => [node.key, node]))
+	check(['A:3', 'A:8', 'B:4', 'B:5', 'C:5', 'C:6'].every((key) => allKeys.includes(key)), '展开所有分支要露出每一级分支的头和尾')
+	check(!allKeys.includes('A:4'), '展开所有分支后，4 轮以上的隐藏段仍要折成 n，不能把每一轮都铺开')
+	check(all.nodes.some((node) => node.synthetic === 'gap' && node.parent.key === 'A:3' && node.count === 4), '展开所有分支后，4 轮隐藏段要有一个省略段 n')
+	check(all.nodes.every((node) => !(node.branchRoots || []).length), '已展开的分支不能被列预算折回 N')
+	check((allByKey.get('S0:2').openBranches || []).some((one) => one.root.key === 'A:3'), '一级分支 A:3 要登记为展开')
+	check((allByKey.get('A:3').openBranches || []).some((one) => one.root.key === 'B:4'), '二级分支 B:4 也要登记为展开')
+	check((allByKey.get('A:8').keyReasons || []).includes('navigation'), '展开分支 A 的最后一个节点也要成为关键节点')
+	check((allByKey.get('C:6').keyReasons || []).includes('navigation'), '展开分支 C 的最后一个节点也要成为关键节点')
+	// 省略段会把尾巴重新挂到 gap 下；一个节点只能有一个父，depth 也必须是父 + 1。
+	const parented = all.nodes.filter((node) => node.parent !== undefined)
+	check(parented.every((node) => (node.parent.children || []).includes(node)), '节点必须真的在父节点的 children 里，不能只改 parent 指针')
+	check(parented.every((node) => node.depth === node.parent.depth + 1), '节点 depth 必须是父 depth + 1')
+
+	// 回归 4c 那类结构：外层分支的省略段不能把内层已展开分支的尾巴抢走。
+	// 抢走后 tail 会同时挂在两条父链下，rail 上画出一段横向回折线。
+	const nested = tree([
+		{ id: 'A', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('A', 6, 3) },
+		{ id: 'Q', createdAt: 3, parentId: 'A', forkTurn: 7, turns: [] },
+		{ id: 'R', createdAt: 4, parentId: 'Q', forkTurn: 7, turns: turns('R', 3, 8) },
+	])
+	const nestedGraph = pure.buildGraph(nested, 'S0', new Set(), {}, 'S0', 'S0:6', opts({ expanded: new Set(['A:3', 'R:8']), expandAll: true }))
+	const nestedByKey = new Map(nestedGraph.nodes.map((node) => [node.key, node]))
+	const tail = nestedByKey.get('R:10')
+	check(tail !== undefined, '内层已展开分支的尾巴要留在图上')
+	check(tail !== undefined && tail.parent !== undefined && (tail.parent.children || []).includes(tail), '内层尾巴只能挂在它自己的父链下')
+	check(tail !== undefined && tail.parent !== undefined && nestedByKey.get('R:8') !== undefined && tail.depth === nestedByKey.get('R:8').depth + 2, '内层尾巴要在自己的支路上（头 → n → 尾），不能回到外层行')
+	check(tail !== undefined && tail.parent !== undefined && tail.column === nestedByKey.get('R:8').column, '内层尾巴必须和分支头同列')
+
+	// 同一个分叉点的兄弟分支：编号小的先占靠近主干的列，编号大的继续向左。
+	const ordered = tree([
+		{ id: 'A', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('A', 1, 3) },
+		{ id: 'C', createdAt: 4, parentId: 'S0', forkTurn: 2, turns: turns('C', 1, 3) },
+	])
+	const orderedGraph = pure.buildGraph(ordered, 'S0', new Set(), {}, 'S0', 'S0:6', opts({ expanded: new Set(['A:3', 'C:3']) }))
+	const orderedSeat = new Map(orderedGraph.nodes.filter((node) => node.entry !== undefined).map((node) => [node.key, node]))
+	check(orderedSeat.get('A:3').column < orderedSeat.get('C:3').column, '同一分叉的兄弟分支按首节点编号从小到大向左排：A:3 比 C:3 更靠右')
+
+	const closed = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:6', opts({ collapseAll: true }))
+	const closedKeys = keys(closed)
+	const closedByKey = new Map(closed.nodes.map((node) => [node.key, node]))
+	check(!closedKeys.includes('A:3') && !closedKeys.includes('B:4') && !closedKeys.includes('C:5'), '完全收起要收起所有层级的侧分支')
+	check((closedByKey.get('S0:2').branchRoots || []).some((one) => one.key === 'A:3'), '收起后一级分支留 N 入口')
+	check(closedKeys.includes('S0:6'), '完全收起不能收起当前提问链本身')
 }
 
 report()

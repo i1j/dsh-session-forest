@@ -124,7 +124,7 @@ import {
 	starPoly,
 	starSkin,
 } from './shapes.js'
-import { CARD_GAP, MIN_RUN, bandWidth, boxShift, cardAnchor, edgeOrder, fitBand, foldAnchor, glyphShift, hoverNext, nodeAt, railLayout, railRight, railRoom, reachFor, rowSlots, segments, shrinkToLane, trimRuns } from './geometry.js'
+import { CARD_GAP, MIN_RUN, bandWidth, boxShift, branchBus, branchTop, cardAnchor, edgeOrder, fitBand, foldAnchor, glyphShift, hoverNext, nodeAt, railLayout, railRight, railRoom, reachFor, rowSlots, segments, shrinkToLane, trimRuns } from './geometry.js'
 import { PIN_SETTLE_MS, PIN_SLACK, RAIL_MARK, READ_ANIM, READ_FADE_MS, READ_HOLD_MS, READ_MELT_MS, STAR_ANIM, installBand, STAR_ANIM_MS, contentRightOf, isCovered, isRewindPending, listStamp, otherViewShown, nextReadBoundary, nudgePin, pickActiveTurn, pinActiveTurn, pinnedTurn, readAnimation, readPhase, rewindRetryDelay, runningCount, settleDelay, settlePin, starAnimation, tagOutlines, unpinActiveTurn, watchViewport } from './hooks.js'
 import { isColor, nextFavColors, nextFavIcons, nextFavorites, nextRecentChars, readFavColors, readFavIcons, readFavorites, readLabels, readRecentChars, recentCharsKey, rememberChar, RECENT_CHARS_KEY, RECENT_CHARS_MAX, writeFavColor, writeFavIcon, writeFavorite, writeLabel } from './labels.js'
 import { CARD_MARK, Detail, FAV_COLORS, FAV_DROP, FAV_SHAPES, FavIconRow, GAP, HexField, LEAVE_MS, MergeList, NameField, PICK, clampGlyph, favSwatch, isComposingKey, isDirty, keepsCard, shouldRefocus } from './ui-detail.js'
@@ -132,7 +132,7 @@ import { SettingsCard } from './ui-settings.js'
 import { CARD_FONT_MAX, CARD_FONT_MIN, CARD_TEXT_MAX, LocalPanel, SidebarLocalView, cardHeaderText, fitCardText } from './local-panel.js'
 import { panelFocus, panelHover, panelState, publishPanelFocus, publishPanelHover, publishPanelState, subscribePanel, subscribePanelFocus, subscribePanelHover } from './panel-bridge.js'
 import { Rail } from './rail.js'
-import { BANDS, BRANCH_COLUMNS, WHEEL_STEPS, DOT_STEPS, FAVORITE_CATEGORIES, FAVORITE_CATEGORY_IDS, FIELDS, ICON_OVERRIDES, ICON_STEPS, INK_ROWS, LANE_STEPS, ROW_COUNTS, ROW_STEPS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, bandText, branchMarkText, dotPxOf, favoriteDefaultOf, favoriteStyleOf, hexOf, iconSizeOf, iconSizeText, isCharValue, isHex, isImageValue, laneWidthOf, rowSpacingOf, rowPitchOf, rowText, rowsText, settingsStore, shapeLayersOf, summaryFontOf, themeFrom, topicBoundaryOn, visibleRows } from './settings-model.js'
+import { BANDS, BRANCH_COLUMNS, WHEEL_STEPS, TIP, TIP_DELAY_STEPS, TIP_OPACITY_STEPS, DOT_STEPS, FAVORITE_CATEGORIES, FAVORITE_CATEGORY_IDS, FIELDS, ICON_OVERRIDES, ICON_STEPS, INK_ROWS, LANE_STEPS, ROW_COUNTS, ROW_STEPS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, bandText, branchMarkText, dotPxOf, favoriteDefaultOf, favoriteStyleOf, hexOf, iconSizeOf, iconSizeText, isCharValue, isHex, isImageValue, laneWidthOf, rowSpacingOf, rowPitchOf, rowText, rowsText, settingsStore, shapeLayersOf, summaryFontOf, themeFrom, tipBackgroundOf, tipDelayOf, tipOpacityOf, topicBoundaryOn, visibleRows } from './settings-model.js'
 import { isDark } from './theme.js'
 import { NO_ZOOM, TAPPABLE, hasHover, overRail, tapNext } from './pointer.js'
 
@@ -177,7 +177,7 @@ export const __pure = {
 	// 配色与明暗
 	PALETTE, paletteOf, themeFrom, isDark, isHex, hexOf,
 	// 几何
-	reachFor, segments, edgeOrder, nodeAt, hoverNext, railLayout, railRight, railRoom, fitBand, shrinkToLane, trimRuns, MIN_RUN, cardAnchor, foldAnchor, CARD_GAP, rowSlots, boxShift, glyphShift,
+	reachFor, segments, branchBus, branchTop, edgeOrder, nodeAt, hoverNext, railLayout, railRight, railRoom, fitBand, shrinkToLane, trimRuns, MIN_RUN, cardAnchor, foldAnchor, CARD_GAP, rowSlots, boxShift, glyphShift,
 	// 版式上的共处：正文栏右缘在哪、聊天是不是被别的插件盖住了、容器里挂的是不是别的页签
 	contentRightOf, isCovered, otherViewShown, RAIL_MARK,
 	// 指针：能不能悬停、手指戳一下算什么、WebKit 上必须补的那几条样式
@@ -190,7 +190,7 @@ export const __pure = {
 	readPhase, readAnimation, nextReadBoundary, READ_ANIM, READ_HOLD_MS, READ_FADE_MS, READ_MELT_MS,
 	// 设置（SETTINGS_NS 同时是 0.2 宿主眼里的 entry id，测试要核它）
 	SETTINGS_NS, settingsStore, scaleZ, DOT_STEPS, LANE_STEPS, ICON_STEPS, ICON_OVERRIDES, dotPxOf, laneWidthOf, iconSizeOf, iconSizeText, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, FAVORITE_CATEGORIES, FAVORITE_CATEGORY_IDS, favoriteDefaultOf, favoriteStyleOf, INK_ROWS, shapeLayersOf, isCharValue, isImageValue, branchMarkText, summaryFontOf, topicBoundaryOn, Z, C,
-	ROW, ROWS, DOT, LANE, ICON, BRANCH, BRANCH_COLUMNS, WHEEL, WHEEL_STEPS, ROW_STEPS, ROW_COUNTS, rowText, rowsText, rowSpacingOf, rowPitchOf, visibleRows,
+	ROW, ROWS, DOT, LANE, ICON, BRANCH, BRANCH_COLUMNS, WHEEL, WHEEL_STEPS, TIP, TIP_DELAY_STEPS, TIP_OPACITY_STEPS, ROW_STEPS, ROW_COUNTS, rowText, rowsText, rowSpacingOf, rowPitchOf, visibleRows, tipDelayOf, tipOpacityOf, tipBackgroundOf,
 	// 给树留的带子：档位、读数、实际宽度的夹法、往宿主 DOM 上垫 padding 的那段样式
 	BAND, BANDS, bandText, bandWidth, installBand,
 	stepsAway, layersAway,

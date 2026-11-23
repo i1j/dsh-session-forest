@@ -22,7 +22,7 @@
 import { check, h, loadClient, mount, report, tick } from './test-kit.mjs'
 
 const { __pure: pure } = await loadClient()
-const { SettingsCard, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, FAVORITE_CATEGORIES, INK_ROWS, DOT_STEPS, LANE_STEPS, ICON_STEPS, BRANCH_COLUMNS, WHEEL_STEPS, ROW_STEPS, ROW_COUNTS, DOT, LANE, ICON, BRANCH, WHEEL, ROW, ROWS } = pure
+const { SettingsCard, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, FAVORITE_CATEGORIES, INK_ROWS, DOT_STEPS, LANE_STEPS, ICON_STEPS, BRANCH_COLUMNS, WHEEL_STEPS, ROW_STEPS, ROW_COUNTS, DOT, LANE, ICON, BRANCH, WHEEL, ROW, ROWS, TIP, TIP_DELAY_STEPS, TIP_OPACITY_STEPS } = pure
 
 // ===== 第 1 步：假 store =====
 
@@ -69,7 +69,7 @@ console.log('用例 1：不可写时说明原因，控件全禁用')
 	const card = open(store)
 	const note = card.find((el) => el.props.role === 'status')
 	check(note !== undefined && note.textContent.includes('暂时不可写') && note.textContent.includes('loading'), `不可写时该有一行说明带状态，实际 ${note && note.textContent}`)
-	check(numbers(card).length === 8 && numbers(card).every((el) => el.props.disabled === true), '不可写时每个数值框都该禁用')
+	check(numbers(card).length === 10 && numbers(card).every((el) => el.props.disabled === true), '不可写时每个数值框都该禁用')
 	card.unmount()
 }
 
@@ -79,15 +79,16 @@ console.log('用例 2：可写时每一项都在；默认读数是 18 行 / 24px
 	const store = fakeStore()
 	const card = open(store)
 	check(card.find((el) => el.props.role === 'status') === undefined, '可写时不该有"不可写"那行')
-	for (const label of ['行间距', '显示行数', '节点直径', '列距', '图标字号', '侧栏按对话折叠', '显示话题边界', '压缩与摘要形状', '特殊形状', '颜色与线型', ...SHAPE_ROWS.map((row) => row.label), ...SPECIAL_SHAPE_ROWS.map((row) => row.label), ...INK_ROWS.map((row) => row.label)]) {
+	for (const label of ['行间距', '显示行数', '节点直径', '列距', '图标字号', '提示触发延时', '提示不透明度', '侧栏按对话折叠', '当前路径固定在右列', '显示话题边界', '压缩与摘要形状', '特殊形状', '颜色与线型', ...SHAPE_ROWS.map((row) => row.label), ...SPECIAL_SHAPE_ROWS.map((row) => row.label), ...INK_ROWS.map((row) => row.label)]) {
 		check(card.byText(label) !== undefined, `设置卡上该有「${label}」这一项`)
 	}
-	// 八个数值框：行高、显示行数、最多分支、滚轮步长、节点直径、列距、图标字号、占位
+	// 十个数值框：行高、显示行数、最多分支、滚轮步长、节点直径、列距、图标字号、占位、提示延时、提示不透明度
 	const boxes = numbers(card)
-	check(boxes.length === 8, `该有 8 个数值框，实际 ${boxes.length}`)
+	check(boxes.length === 10, `该有 10 个数值框，实际 ${boxes.length}`)
 	check(boxes[0].props.value === String(ROW.fallback) && boxes[1].props.value === String(ROWS.fallback), '行高 / 显示行数默认值不对')
 	check(boxes[2].props.value === String(BRANCH.colsFallback) && boxes[6].props.value === String(WHEEL.fallback), '最多分支 / 滚轮步长默认值不对')
 	check(boxes[3].props.value === String(DOT.fallback) && boxes[4].props.value === String(LANE.fallback) && boxes[5].props.value === String(ICON.fallback), '直径 / 列距 / 图标默认值不对')
+	check(boxes[8].props.value === String(TIP.delayFallback) && boxes[9].props.value === String(TIP.opacityFallback), '提示延时 / 不透明度默认值不对')
 	card.unmount()
 }
 
@@ -96,7 +97,7 @@ console.log('用例 3：滑杆 / 开关写的是对的字段和档位值')
 {
 	const store = fakeStore()
 	const card = open(store)
-	const [row, rows, columns, dot, lane, icon, wheel, band] = numbers(card)
+	const [row, rows, columns, dot, lane, icon, wheel, band, delay, opacity] = numbers(card)
 	void band
 	void wheel
 	const commit = async (input, value) => {
@@ -137,11 +138,26 @@ console.log('用例 3：滑杆 / 开关写的是对的字段和档位值')
 	check(store.writes.some((one) => one[1] === 'iconSize' && one[2] === ICON_STEPS[4]), `填图标字号 ${ICON_STEPS[4]} 该写 iconSize=${ICON_STEPS[4]}，实际 ${JSON.stringify(store.writes)}`)
 
 	store.writes.length = 0
+	await commit(delay, 400)
+	check(store.writes.some((one) => one[1] === 'tipDelay' && one[2] === 400), `填提示延时 400 该写 tipDelay=400，实际 ${JSON.stringify(store.writes)}`)
+
+	store.writes.length = 0
+	await commit(opacity, 50)
+	check(store.writes.some((one) => one[1] === 'tipOpacity' && one[2] === 50), `填提示不透明度 50 该写 tipOpacity=50，实际 ${JSON.stringify(store.writes)}`)
+
+	store.writes.length = 0
 	const toggle = card.find((el) => el.props.role === 'switch')
 	check(toggle !== undefined && toggle.props['aria-checked'] === true, '侧栏折叠的开关默认该是开的')
 	card.fire(toggle, 'onClick')
 	await tick()
 	check(store.writes.some((one) => one[1] === 'sidebarFold' && one[2] === false), '点开关该写 sidebarFold=false')
+
+	store.writes.length = 0
+	const pin = card.find((el) => el.props.role === 'switch' && el.props['aria-label'] === '当前路径固定在右列')
+	check(pin !== undefined && pin.props['aria-checked'] === true, '当前路径固定在右列的开关默认该是开的')
+	card.fire(pin, 'onClick')
+	await tick()
+	check(store.writes.some((one) => one[1] === 'pinCurrentPath' && one[2] === false), '关掉右缘固定该写 pinCurrentPath=false')
 	card.unmount()
 }
 

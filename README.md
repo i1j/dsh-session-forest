@@ -92,6 +92,7 @@ On touch devices, a tap does what hovering does.
 | **☆** | Favorite. The dot becomes a gold star, and you can give it its own icon and color |
 | **⇥ / ⇤** | Split a branch off into its own tree, or put it back |
 | **⊕ / ⊖** | Merge another conversation from this folder into the tree, or pull it back out |
+| **Root node** | Click to expand side branches at every level (each branch still folds its middle turns into n); click again to fold them and keep only the path to this tree's latest question |
 
 A greyed-out button means you can't do it right now — hover it and it will say why.
 
@@ -137,23 +138,29 @@ enlarging it. Clicking a node jumps to that turn. The **︾** button at the
 bottom-right returns to the latest turn of the **whole tree**; the host's own
 return only goes to the latest turn of the current branch. A cut top has no text hint and no fade; nodes keep
 normal size and opacity. `railBand` is an upper bound and shrinks to the tree's
-actual width.
+actual width. **Tip delay** (default 250 ms) controls how long the pointer must
+rest on a node or `n` before the detail card / fold list opens; **tip opacity**
+(default 66%) controls their background, so lowering it shows more of the tree
+underneath. Both take effect immediately.
 
 The setting is **row spacing**: effective row height = row spacing + node diameter.
 The whole tree now uses one display window: the five nodes before the latest
 question, plus three nodes either side of an explicit click. Everything else
-shows only key nodes; hidden runs collapse to a count (`7`, or lowercase `n`
-beyond nine). Hovering a count opens the fold list immediately; touch devices
+shows only key nodes; hidden runs of four or more collapse to a count (1–3
+stay as nodes; 4–99 show the count; 100 or more use lowercase `n`). Hovering a count opens the fold list immediately; touch devices
 tap it. Branches without key nodes draw no nodes: a short spur in the trunk
 colour leaves the vertical connector below the fork, with a bold count at its
 end — always `├N` on the right of the connector (`3`; uppercase `N` beyond
 nine). Clicking a count opens only that layer; the next fork stays as `N` until
-it is clicked itself. The spur keeps only its lead-in and the count sits in the
-gap between adjacent node columns. Open branches always keep their head node;
-the fold-back target is the actual `┌` corner or `┬` seam (tooltip: fold branch),
-or the branch head node itself when the fork row is clipped by the window. Each
-click folds one branch, so multiple open branches are folded one at a time, with
-no extra `−` glyph; folding also removes the subtree's omission segments instead
+it is clicked itself. Its line leaves the top of the connector at the same
+height as an open branch, while the count stays at the half-row position; the
+spur keeps only its lead-in and the count sits in the gap between adjacent
+node columns. Open branches always keep their head node;
+their spur leaves the top of the vertical connector (about 2px below the node,
+`┤` left / `├` right), and the fold-back targets sit on that high seam and the
+child column (tooltip: fold branch), or the branch head node itself when the
+fork row is clipped by the window. Each click folds one branch, so multiple
+open branches are folded one at a time, with no extra `−` glyph; folding also removes the subtree's omission segments instead
 of leaving a stray `n` at the bottom.
 If the window top lands on a branch head's next row, the window lifts one row to
 keep the head and hide the `…n…` instead. `maxBranchColumns` is enforced against real columns; over-budget

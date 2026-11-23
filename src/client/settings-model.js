@@ -4,7 +4,7 @@
  * **加一项设置只动三个地方**：host 的 SETTINGS_SCHEMA、这里的 FIELDS、以及（外观类的）SHAPE_ROWS / INK_ROWS。
  * 卡片和 store 都是按表渲染的，不用改。
  */
-import { BAND, BRANCH, DOT, ICON, LANE, ROW, ROWS, SETTINGS_NS, WHEEL } from './const.js'
+import { BAND, BRANCH, DOT, ICON, LANE, ROW, ROWS, SETTINGS_NS, TIP, WHEEL } from './const.js'
 import { warn } from './net.js'
 import { CUSTOM, GLYPH_STORE_MAX, PICTURE, SHAPES, THEME, favShape, isLine, paletteOf, shapeSpec } from './shapes.js'
 
@@ -42,6 +42,12 @@ export const BRANCH_COLUMNS = Array.from({ length: 11 }, (_, i) => i)
 
 /** 滚轮步长档位：1..20。 */
 export const WHEEL_STEPS = Array.from({ length: WHEEL.max - WHEEL.min + 1 }, (_, i) => WHEEL.min + i)
+
+/** 提示触发延时档位：50..1000ms，每档 50；默认 250 在档位里。 */
+export const TIP_DELAY_STEPS = Array.from({ length: (TIP.delayMax - TIP.delayMin) / 50 + 1 }, (_, i) => TIP.delayMin + i * 50)
+
+/** 提示底色不透明度档位：20..100%，每档 10，另留默认 66%。 */
+export const TIP_OPACITY_STEPS = [...new Set([66, ...Array.from({ length: 9 }, (_, i) => 20 + i * 10)])].sort((a, b) => a - b)
 
 /** 圆点直径的档位：6..20px，每档 1。 */
 export const DOT_STEPS = Array.from({ length: DOT.max - DOT.min + 1 }, (_, i) => DOT.min + i)
@@ -108,6 +114,23 @@ export function rowSpacingOf(values) {
 /** 实际行高：行间距 + 节点直径。 */
 export function rowPitchOf(values) {
 	return rowSpacingOf(values) + dotPxOf(values)
+}
+
+/** 提示触发延时：缺省 / 脏值都回到 250ms，夹在 50..1000。 */
+export function tipDelayOf(values) {
+	const raw = values === undefined || values === null ? undefined : values.tipDelay
+	return Math.max(TIP.delayMin, Math.min(TIP.delayMax, Number.isFinite(raw) ? Math.trunc(raw) : TIP.delayFallback))
+}
+
+/** 提示底色不透明度：缺省 / 脏值都回到 66%，夹在 20..100。 */
+export function tipOpacityOf(values) {
+	const raw = values === undefined || values === null ? undefined : values.tipOpacity
+	return Math.max(TIP.opacityMin, Math.min(TIP.opacityMax, Number.isFinite(raw) ? Math.trunc(raw) : TIP.opacityFallback))
+}
+
+/** 提示底色：不透明度由设置决定，仍走主题变量。 */
+export function tipBackgroundOf(values) {
+	return `color-mix(in srgb, var(--dsw-alias-bg-layer-2) ${tipOpacityOf(values)}%, transparent)`
 }
 
 /** 窗口行数：缺省 / 脏值都回到 18 行；0 = 不限制。 */
@@ -310,9 +333,17 @@ export const FIELDS = [
 		hint: '导轨有溢出时，滚轮一次移动的行数。' },
 	{ field: 'railBand', kind: 'range', label: '会话森林占位宽度', steps: BANDS, text: bandText, fallback: BAND.fallback, accept: Number.isFinite,
 		hint: '在聊天区右侧给树留一条带子，正文栏在剩下的宽度里居中。也可以直接拖树左边那条分隔线。0 = 不留，树只用正文旁边本来的空当。' },
+	{ field: 'tipDelay', kind: 'range', label: '提示触发延时', steps: TIP_DELAY_STEPS, text: (step) => `${step}ms`, fallback: TIP.delayFallback,
+		accept: (value) => Number.isFinite(value) && value >= TIP.delayMin && value <= TIP.delayMax,
+		hint: '鼠标在节点或 n 上停多久才弹出详情卡 / 折叠列表；调大更不容易误触。' },
+	{ field: 'tipOpacity', kind: 'range', label: '提示不透明度', steps: TIP_OPACITY_STEPS, text: (step) => `${step}%`, fallback: TIP.opacityFallback,
+		accept: (value) => Number.isFinite(value) && value >= TIP.opacityMin && value <= TIP.opacityMax,
+		hint: '详情卡和 n 列表的底色不透明度；越低越透明，下面的树看得越清楚。' },
 	// 左侧会话列表按会话森林折叠（sidebar.js）。开关项，默认开。
 	{ field: 'sidebarFold', kind: 'switch', label: '侧栏按对话折叠', fallback: true, accept: (value) => typeof value === 'boolean',
 		hint: '左侧会话列表里，一棵树只占一行，分支收在树头底下，点箭头摊开。关掉就回到宿主原样，每条分支各占一行。' },
+	{ field: 'pinCurrentPath', kind: 'switch', label: '当前路径固定在右列', fallback: true, accept: (value) => typeof value === 'boolean',
+		hint: '开启时从根到本树最后一次提问固定占最右列；关闭后按焦点链 / 同会话延续选主干，点侧枝时右缘会跟着变。' },
 	{ field: 'showTopicBoundary', kind: 'switch', label: '显示话题边界', fallback: true, accept: (value) => typeof value === 'boolean',
 		hint: '画话题切换处的折痕和断边；关掉后整棵树按一条连续对话链画。' },
 	// 旧字段只占 schema 位置，不参与 UI；避免旧 profile 让宿主因未知字段拒绝加载。

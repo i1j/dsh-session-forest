@@ -35,6 +35,9 @@ export const BRANCH = { colsMin: 0, colsMax: 20, colsFallback: 5 }
 /** 滚轮一次移动的行数。 */
 export const WHEEL = { min: 1, max: 20, fallback: 3 }
 
+/** 悬停提示：触发延时（毫秒）与底色不透明度（百分比）。 */
+export const TIP = { delayMin: 50, delayMax: 1000, delayFallback: 250, opacityMin: 20, opacityMax: 100, opacityFallback: 66 }
+
 // hit = 命中区宽度，同时也是导轨右侧留给第 0 列的**下限**（圆心在这条宽度的一半处）。
 // 以前 18 和 9 是散在渲染里的魔数，收进来才能跟着缩放一起动。
 //
@@ -50,7 +53,7 @@ export const WHEEL = { min: 1, max: 20, fallback: 3 }
  * 代价是各项相对老基准差 ±2% 以内。
  * 老基准：row 20 / rowMin 7 / dot 9 / dotMin 6 / dotPad 5 / lane 14 / hit 18
  */
-export const Z = { row: 24, rowMin: 8, dot: 11, dotMin: 7, dotPad: 6, lane: 17, hit: 22, laneGap: 5, pad: 16, card: 270, cardOpen: 340, gap: 20, restMs: 220, tipLeaveMs: 360, foldLeaveMs: 260, graceMs: 600, rewindMs: 2000, settleMs: 1500 }
+export const Z = { row: 24, rowMin: 8, dot: 11, dotMin: 7, dotPad: 6, lane: 17, hit: 22, laneGap: 5, pad: 16, card: 270, cardOpen: 340, gap: 20, restMs: 250, tipLeaveMs: 500, graceMs: 600, rewindMs: 2000, settleMs: 1500 }
 
 /**
  * 按百分比缩放尺寸。**只缩几何量** —— `restMs` / `tipLeaveMs` 是时间、`card` 是文字卡片宽度，
@@ -90,6 +93,8 @@ export const C = {
 	text: 'var(--dsw-alias-label-primary)',
 	/** 卡片底色 */
 	card: 'var(--dsw-alias-bg-layer-2)',
+	/** tip / 浮层底色的兜底值；运行时由设置 `tipOpacity` 通过 tipBackgroundOf 覆盖 */
+	cardTranslucent: 'color-mix(in srgb, var(--dsw-alias-bg-layer-2) 66%, transparent)',
 	/** 输入框底色 */
 	input: 'var(--dsw-alias-bg-base)',
 	/** 清单里一行被鼠标压住时的底色 */

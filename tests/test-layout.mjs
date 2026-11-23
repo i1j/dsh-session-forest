@@ -30,7 +30,7 @@
 import { check, loadClientPure, report } from './test-kit.mjs'
 
 const pure = await loadClientPure()
-const { Z, railLayout, railRight, railRoom, drawnWidth, shapeBox, contentRightOf, isCovered, trimRuns, segments, MIN_RUN, SHAPES, STAR, cardAnchor, foldAnchor, CARD_GAP } = pure
+const { Z, railLayout, railRight, railRoom, drawnWidth, shapeBox, contentRightOf, isCovered, trimRuns, segments, branchBus, branchTop, MIN_RUN, SHAPES, STAR, cardAnchor, foldAnchor, CARD_GAP } = pure
 
 /** 一个够高够宽的聊天区，免得 rowH 被压到下限、dotSize 跟着缩。 */
 const BOX = { top: 0, height: 600, right: 1600 }
@@ -291,16 +291,15 @@ const BOX = { top: 0, height: 600, right: 1600 }
 			`第 ${column} 列该正好差一个列距 ${L.lane.toFixed(2)}，实际 ${step.toFixed(2)}`)
 	}
 
-	// 4) 卡片右缘离节点圆心 = 节点半径 + CARD_GAP。按命中区留白的话，
-	//    卡片会被推到左邻节点的命中区后面；鼠标过去先压到邻居，`restMs` 一到
-	//    卡片就换成邻居的 —— 这就是"tip 永远点不到"的根因。
-	const neighborHitStart = L.lane - L.z.hit / 2
+	// 4) 卡片右缘离节点圆心 = 节点半径 + CARD_GAP；这个距离必须小于一个列距。
+	//    在列距之内把 tip 往左挪，鼠标横过去最多只跨到左邻节点的地面；
+	//    真压到邻居也由 restMs（250ms）和卡片自己的 onMouseEnter 兜住。
 	for (let column = 0; column <= 4; column += 1) {
 		const gap = L.xOf(column) - (L.railWidth - right(column))
 		check(Math.abs(gap - (edge + CARD_GAP)) < 1e-9,
 			`第 ${column} 列卡片右缘该离圆心 ${(edge + CARD_GAP).toFixed(1)}px，实际 ${gap.toFixed(2)}`)
-		check(gap <= neighborHitStart + 1,
-			`第 ${column} 列卡片必须先于左邻命中区（${neighborHitStart.toFixed(1)}px）到达，实际 ${gap.toFixed(2)}px`)
+		check(gap < L.lane,
+			`第 ${column} 列卡片离圆心必须小于一个列距 ${L.lane.toFixed(1)}px，实际 ${gap.toFixed(2)}px`)
 	}
 
 	// 5) 折叠列表用同一个锚法，只是坐标系从"导轨内 relative"换成"视口 fixed right"。
@@ -576,6 +575,26 @@ console.log('用例 带子：设置多少给多少，但不超过聊天区一半
 	check(fitBand(240, 300, 20) === 240, '树宽超过设置时按设置')
 	check(fitBand(240, 0, 20) === 0, '没有树就不留带子')
 	check(fitBand(0, 56, 20) === 0, '设置 0 就不留带子')
+}
+
+// ===== 展开分支从连接线顶端拐出，顶端只留一小截 =====
+console.log('用例 展开分支：从竖连接线顶端拐出，左侧 ┤ / 右侧 ├')
+{
+	const yFrom = 100
+	const yTo = 128
+	const top = branchBus(60, 20, yFrom, yTo, 6, 6, 28, 2)
+	check(branchTop(100, 6, 28, 2) === 108, '分支横线该在父节点下沿 + 2px')
+	check(top.branchY === 108, `拐点该在父节点下沿 + 2px（108），实际 ${top.branchY}`)
+	check(top.stem !== undefined && Math.abs(top.stem.top - 106) < 1e-9 && Math.abs(top.stem.height - 2) < 1e-9, '顶端该只留 2px 竖茎')
+	check(top.hz !== undefined && top.hz.left === 19.5 && top.hz.width === 41, '左分支该从竖线横向拐到子列')
+	check(top.hz !== undefined && Math.abs(top.hz.top - 107.5) < 1e-9, '横段该贴在高拐点上')
+	check(top.down !== undefined && Math.abs(top.down.top - 108) < 1e-9 && Math.abs(top.down.top + top.down.height - 122) < 1e-9, '拐下后的竖段该接到子节点上沿')
+	const right = branchBus(60, 100, yFrom, yTo, 6, 6, 28, 2)
+	check(right.hz !== undefined && right.hz.left === 59.5 && right.hz.width === 41, '右分支该从竖线向右拐')
+	check(right.down !== undefined && Math.abs(right.down.left - 99.5) < 1e-9, '右分支的竖段该落在子列')
+	const tight = branchBus(60, 20, 100, 108, 6, 6, 8, 2)
+	check(tight.branchY === 104, `行高很紧时拐点不许超过半行（104），实际 ${tight.branchY}`)
+	console.log(`  父行 ${yFrom}，子行 ${yTo}：拐点 ${top.branchY}；顶端竖茎 ${top.stem.height}px；左支 ${top.hz.left}..${top.hz.left + top.hz.width}`)
 }
 
 report()

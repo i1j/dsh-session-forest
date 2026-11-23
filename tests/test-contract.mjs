@@ -63,6 +63,10 @@ console.log('用例 3：上下限 —— 滑杆的档位表不许超出 schema �
 	check(lane.min === pure.LANE.min && lane.max === pure.LANE.max, `laneWidth：host ${lane.min}..${lane.max}，浏览器 LANE ${pure.LANE.min}..${pure.LANE.max}`)
 	check(icon.min === pure.ICON.min && icon.max === pure.ICON.max, `iconSize：host ${icon.min}..${icon.max}，浏览器 ICON ${pure.ICON.min}..${pure.ICON.max}`)
 	check(columns.max === pure.BRANCH.colsMax, `maxBranchColumns：host max ${columns.max}，浏览器 ${pure.BRANCH.colsMax}`)
+	const tipDelay = SETTINGS_SCHEMA.dict.tipDelay.meta
+	const tipOpacity = SETTINGS_SCHEMA.dict.tipOpacity.meta
+	check(tipDelay.min === pure.TIP.delayMin && tipDelay.max === pure.TIP.delayMax, `tipDelay：host ${tipDelay.min}..${tipDelay.max}，浏览器 TIP ${pure.TIP.delayMin}..${pure.TIP.delayMax}`)
+	check(tipOpacity.min === pure.TIP.opacityMin && tipOpacity.max === pure.TIP.opacityMax, `tipOpacity：host ${tipOpacity.min}..${tipOpacity.max}，浏览器 TIP ${pure.TIP.opacityMin}..${pure.TIP.opacityMax}`)
 	// 档位表里每一格 host 都得认：0（不限制）靠 natural() 的下限 0 放行
 	const bad = (steps, meta) => steps.filter((step) => step < (meta.min === undefined ? 0 : meta.min) || step > meta.max)
 	check(bad(pure.ROW_STEPS, row).length === 0, `ROW_STEPS 里 host 不认的档位：${bad(pure.ROW_STEPS, row).join(',')}`)
@@ -71,6 +75,8 @@ console.log('用例 3：上下限 —— 滑杆的档位表不许超出 schema �
 	check(bad(pure.LANE_STEPS, lane).length === 0, `LANE_STEPS 里 host 不认的档位：${bad(pure.LANE_STEPS, lane).join(',')}`)
 	check(bad(pure.ICON_STEPS, icon).length === 0, `ICON_STEPS 里 host 不认的档位：${bad(pure.ICON_STEPS, icon).join(',')}`)
 	check(bad(pure.BRANCH_COLUMNS, columns).length === 0, `BRANCH_COLUMNS 里 host 不认的档位：${bad(pure.BRANCH_COLUMNS, columns).join(',')}`)
+	check(bad(pure.TIP_DELAY_STEPS, tipDelay).length === 0, `TIP_DELAY_STEPS 里 host 不认的档位：${bad(pure.TIP_DELAY_STEPS, tipDelay).join(',')}`)
+	check(bad(pure.TIP_OPACITY_STEPS, tipOpacity).length === 0, `TIP_OPACITY_STEPS 里 host 不认的档位：${bad(pure.TIP_OPACITY_STEPS, tipOpacity).join(',')}`)
 	// 默认档必须在档位表里，否则滑杆第一帧就跳到第 0 格
 	check(pure.ROW_STEPS.includes(pure.ROW.fallback), `ROW.fallback=${pure.ROW.fallback} 不在 ROW_STEPS 里`)
 	check(pure.ROW_COUNTS.includes(pure.ROWS.fallback), `ROWS.fallback=${pure.ROWS.fallback} 不在 ROW_COUNTS 里`)
@@ -78,6 +84,10 @@ console.log('用例 3：上下限 —— 滑杆的档位表不许超出 schema �
 	check(pure.LANE_STEPS.includes(pure.LANE.fallback), `LANE.fallback=${pure.LANE.fallback} 不在 LANE_STEPS 里`)
 	check(pure.ICON_STEPS.includes(pure.ICON.fallback), `ICON.fallback=${pure.ICON.fallback} 不在 ICON_STEPS 里`)
 	check(pure.BRANCH_COLUMNS.includes(pure.BRANCH.colsFallback), `maxBranchColumns fallback 不在档位里`)
+	check(pure.TIP_DELAY_STEPS.includes(pure.TIP.delayFallback), `tipDelay fallback 不在档位里`)
+	check(pure.TIP_OPACITY_STEPS.includes(pure.TIP.opacityFallback), `tipOpacity fallback 不在档位里`)
+	check(pure.tipDelayOf(undefined) === pure.TIP.delayFallback && pure.tipDelayOf({ tipDelay: 1 }) === pure.TIP.delayMin && pure.tipDelayOf({ tipDelay: 99999 }) === pure.TIP.delayMax, 'tipDelayOf 的缺省 / 夹取不对')
+	check(pure.tipBackgroundOf({ tipOpacity: 50 }).includes(' 50%'), 'tipBackgroundOf 没把设置写进 color-mix')
 }
 
 console.log('用例 4：每个字段都标了 volatile —— 0.2 宿主只把 volatile 的字段投影成表单')

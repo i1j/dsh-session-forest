@@ -575,6 +575,8 @@ export function FavIconRow(props) {
  */
 export function Detail(props) {
 	const { node, y, railWidth, labels, hold, release } = props
+	// tip 的不透明度来自设置；没传时保留原来的半透明底色。
+	const tipBg = typeof props.tipBackground === 'string' ? props.tipBackground : C.cardTranslucent
 	// 卡片锚在那个点上（cardAnchor 算好了送过来），不是锚在整条导轨的左缘。
 	// 没人悬停时退回老位置，免得淡出那一下横向滑一段。
 	const anchor = Number.isFinite(props.anchor) ? props.anchor : railWidth + 4
@@ -867,7 +869,7 @@ export function Detail(props) {
 	const favCategories = Array.isArray(props.favoriteCategories) ? props.favoriteCategories : []
 	const favMenuNode = !shown || !favMenu ? null : h('div', {
 		key: 'favmenu',
-		style: Object.assign({ position: 'absolute', right: 0, top: '100%', marginTop: '4px', width: '100%', maxHeight: '40vh', overflowY: 'auto', background: C.card, border: `1px solid ${C.line}`, borderRadius: '7px', boxShadow: '0 6px 20px rgba(0,0,0,.45)', padding: '4px', zIndex: 4, overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch' }, NO_ZOOM),
+		style: Object.assign({ position: 'absolute', right: 0, top: '100%', marginTop: '4px', width: '100%', maxHeight: '40vh', overflowY: 'auto', background: tipBg, border: `1px solid ${C.line}`, borderRadius: '7px', boxShadow: 'none', padding: '4px', zIndex: 4, overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch' }, NO_ZOOM),
 		onMouseEnter: () => setFavMenu(true),
 		onClick: (event) => event.stopPropagation(),
 	}, [
@@ -897,8 +899,8 @@ export function Detail(props) {
 				width: `${expanded ? Z.cardOpen : Z.card}px`, maxWidth: '72vw',
 				transition: 'opacity .14s ease, transform .14s ease, width .14s ease, padding .14s ease',
 				display: 'flex', flexDirection: 'column', alignItems: 'stretch',
-				background: C.card, borderWidth: '1px', borderStyle: 'solid', borderColor: dirty ? C.accent : C.line, borderRadius: '7px',
-				boxShadow: '0 6px 20px rgba(0,0,0,.45)', padding: expanded ? '11px 13px' : '6px 8px',
+				background: tipBg, borderWidth: '1px', borderStyle: 'solid', borderColor: dirty ? C.accent : C.line, borderRadius: '7px',
+				boxShadow: 'none', padding: expanded ? '11px 13px' : '6px 8px',
 				font: '12.5px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', color: C.text,
 				// ⚠️ 这里只能上 NO_ZOOM，不能上整套 TAPPABLE：卡片里有改名输入框，
 				//    祖先一旦 user-select:none，iOS 上那个框里的字就选不中、放不了光标。
@@ -925,6 +927,7 @@ export function Detail(props) {
 		confirmLine,
 		!shown || !expanded || !merging || dirty ? null : h(MergeList, {
 			key: 'merge',
+			background: tipBg,
 			targets: props.targets || [],
 			onPick: (target) => {
 				setMerging(false)
@@ -959,8 +962,8 @@ export function MergeList(props) {
 				// 单子滑到头之后别把滚动传给底下的聊天区（iOS 上那一下是整页橡皮筋回弹，
 				// 手一松单子自己弹没了）；WebkitOverflowScrolling 给老 iOS 补惯性滚动。
 				overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch',
-				background: C.card, border: `1px solid ${C.line}`, borderRadius: '7px',
-				boxShadow: '0 6px 20px rgba(0,0,0,.45)', padding: '4px',
+				background: typeof props.background === 'string' ? props.background : C.cardTranslucent, border: `1px solid ${C.line}`, borderRadius: '7px',
+				boxShadow: 'none', padding: '4px',
 				font: '12.5px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', color: C.text,
 			},
 		},

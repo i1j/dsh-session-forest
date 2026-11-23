@@ -6,6 +6,9 @@
  */
 import { indexOf, keyOf, rootKeyOf } from './tree.js'
 
+// 只有 4 个以上连续隐藏节点才折成省略段；1–3 个直接画出来。
+const GAP_MIN = 4
+
 /**
  * 从根到某个节点的路径。折叠只认"当前链"，所以先把链标出来。
  * @param node - 末端节点
@@ -21,7 +24,7 @@ function addPath(node, into) {
  * 输入是已经连好节点、剪过边、算过 tree 的图。这里只改**显示模型**：
  * - 当前路径保留最后提问前 5 个节点；显式点选时再加焦点前后 3 个节点；
  * - 其余只保留关键节点（未读 / 运行 / 收藏 / 标注 / 足迹 / 提问）；
- * - 连续被隐藏的轮次折成数字省略段，分支内部不再整条铺开；
+ * - 连续被隐藏 4 轮以上才折成数字省略段；1–3 轮直接显示，分支内部不再整条铺开；
  * - 未展开的侧分支只留连接线上的分支标识；展开中的分支可在拐角处折回。
  *
  * 省略节点也是图节点，所以后面的紧凑树分列会把它当普通行排，不会留下空列。
@@ -48,7 +51,8 @@ function foldBranches(nodes, root, options) {
 		for (const kid of kids) forkHeads.push([node, kid])
 	}
 
-	// 当前链 = 焦点祖先 + 当前会话尾部祖先 + 焦点向下的自有延续。
+	// 当前链 = 焦点祖先 + 当前会话尾部祖先 + 本树最后一次提问的祖先链。
+	// 最后一次提问可能落在当前会话的子分支里，那条链才是“当前路径”。
 	const path = new Set()
 	addPath(anchor, path)
 	if (tail !== undefined) addPath(tail, path)
@@ -86,7 +90,24 @@ function foldBranches(nodes, root, options) {
 	}
 	const keyNodes = options.keyNodes instanceof Set ? options.keyNodes : new Set()
 	const expanded = options.expanded instanceof Set ? options.expanded : new Set()
-	const collapsed = options.collapsed instanceof Set ? options.collapsed : new Set()
+	let collapsed = options.collapsed instanceof Set ? options.collapsed : new Set()
+	const collapseAll = options.collapseAll === true
+	// 完全收起：所有不在当前路径上的分叉孩子都当作用户折回，二级 / 更深的也一样。
+	if (collapseAll) {
+		collapsed = new Set(collapsed)
+		for (const [, kid] of forkHeads) if (!path.has(kid)) collapsed.add(kid.key)
+	}
+	// 一个分叉下的“主继续”：优先当前路径上的孩子，其次同会话中没被撤回的那个。
+	// 根节点展开全部分支时，主继续仍是这条分支自己的链，不再算新的分支头。
+	const primaryOf = (node) => {
+		const kids = (node.children || []).filter((kid) => kid.synthetic === undefined)
+		return kids.find((kid) => path.has(kid)) || kids.find((kid) => kid.session.id === node.session.id && kid.rewound !== true) || kids.find((kid) => kid.session.id === node.session.id) || kids[0]
+	}
+	// 根节点“展开所有分支”和手动逐条展开共用同一个 expanded 集合：
+	// 这里收集每个分叉下除主继续以外的分支头，rail 一次性写入。
+	const allBranchKeys = []
+	for (const [parent, kid] of forkHeads) if (kid !== primaryOf(parent)) allBranchKeys.push(kid.key)
+	root.allBranchKeys = allBranchKeys
 	const navSessions = options.navSessions instanceof Set ? options.navSessions : new Set()
 	/** 这一轮是不是导航关键节点（最后一次回答 / 点过 / 最后点开的）。 */
 	// 分支节点 / 分叉点也算关键节点，但它们不自动把侧枝展开；
@@ -149,6 +170,8 @@ function foldBranches(nodes, root, options) {
 			if (!collapsed.has(branch.root.key)) keep.add(branch)
 			continue
 		}
+		// 根节点总开关：收起时所有侧分支都不展开。
+		if (collapseAll) continue
 		// 用户点“折回”后，collapsed 优先于自动强信号；展开集合也以它为否定。
 		if (collapsed.has(branch.root.key)) continue
 		if (expanded.has(branch.root.key)) { keep.add(branch); continue }
@@ -195,16 +218,24 @@ function foldBranches(nodes, root, options) {
 			collect(kid, removed)
 		}
 	}
+	// 把节点从旧父亲的 children 里摘掉。省略段会把 tail / 分支头重新挂到 gap 下，
+	// 只改 parent 指针不摘旧数组，同一个节点会同时挂在两条边下面，
+	// rail 就会从左边的旧父链拿到一列、从 gap 拿到另一列，画出横向回折线。
+	const detach = (kid) => {
+		const old = kid.parent
+		if (old !== undefined) old.children = old.children.filter((one) => one !== kid)
+	}
 	/** 在一个保留节点下补一个纯数字省略段。 */
 	const gapUnder = (parent, hidden, next) => {
 		const count = hidden.filter((node) => node.entry !== undefined).length
-		if (count === 0 && (next === undefined || next.length === 0)) return
+		if (count === 0 && (next === undefined || next.length === 0)) return false
+		if (count > 0 && count < GAP_MIN) return false
 		const gap = {
-			key: 'fold:' + parent.key + ':gap:' + (hidden[0] === undefined ? 'tail' : hidden[0].key), kind: 'summary', synthetic: 'gap', label: count > 9 ? 'n' : String(count),
+			key: 'fold:' + parent.key + ':gap:' + (hidden[0] === undefined ? 'tail' : hidden[0].key), kind: 'summary', synthetic: 'gap', label: count > 99 ? 'n' : String(count),
 			session: parent.session, entry: undefined, parent, children: next || [], depth: parent.depth + 1,
 			hiddenNodes: hidden.filter((node) => node.entry !== undefined), count, tree: parent.tree,
 		}
-		for (const kid of gap.children) kid.parent = gap
+		for (const kid of gap.children) { detach(kid); kid.parent = gap }
 		parent.children.push(gap)
 		nodes.push(gap)
 	}
@@ -231,9 +262,13 @@ function foldBranches(nodes, root, options) {
 		const extraHeads = forkHeads.filter(([, kid]) => expanded.has(kid.key) && !collapsed.has(kid.key) && inside.has(kid)).map(([, kid]) => kid)
 		if (signals.length === 0 && extraHeads.length === 0) {
 			const hidden = []
-			for (const kid of branch.root.children.slice()) { const one = new Set(); collect(kid, one); hidden.push(...one); collect(kid, removed) }
-			branch.root.children = []
-			gapUnder(branch.root, hidden, [])
+			for (const kid of branch.root.children.slice()) { const one = new Set(); collect(kid, one); hidden.push(...one) }
+			// 只有 4 个以上才折；1–3 个直接保留在原分支下，不制造 n。
+			if (hidden.length >= GAP_MIN) {
+				for (const kid of branch.root.children.slice()) collect(kid, removed)
+				branch.root.children = []
+				gapUnder(branch.root, hidden, [])
+			}
 			continue
 		}
 		// 只保留根 + 关键节点；根到关键节点之间的普通轮次折成数字。
@@ -247,21 +282,40 @@ function foldBranches(nodes, root, options) {
 				// 下一个分叉头没被展开：留 N，不要折成 …n…。
 				// 这样父分支展开时只多一层；要点开这一层的 N 才继续往下。
 				if ((forkHeadOf.get(node) || new Set()).has(kid)) {
-					const roots = node.branchRoots || []
-					if (!roots.some((one) => one.key === kid.key)) roots.push(kid)
-					node.branchRoots = roots
-					collect(kid, removed)
-					continue
+					// 分叉头本身没展开，但它的子树里有展开分支的尾巴（关键节点）：
+					// 不能整支收进 N，否则尾巴也会被一起收掉；让下面的省略段逻辑
+					// 只藏中间轮次，把尾巴接回来。
+					const below = new Set()
+					collect(kid, below)
+					if (![...below].some((one) => keepSet.has(one))) {
+						const roots = node.branchRoots || []
+						if (!roots.some((one) => one.key === kid.key)) roots.push(kid)
+						node.branchRoots = roots
+						collect(kid, removed)
+						continue
+					}
 				}
 				const hidden = new Set()
 				collect(kid, hidden)
 				const all = [...hidden]
-				const next = all.filter((one) => keepSet.has(one) && !keepSet.has(one.parent))
+				// 只把“从这个分叉点直接露出来的 kept 子树”接管过来。
+				// 如果 one 上面还有另一个 kept 祖先（它属于外层已展开分支的尾巴），
+				// 不能再挂到当前 gap 下，否则同一个节点会被两条父链同时排进。
+				const hasKeptAncestor = (one) => {
+					for (let p = one.parent; p !== undefined && p !== node; p = p.parent) if (keepSet.has(p)) return true
+					return false
+				}
+				const next = all.filter((one) => keepSet.has(one) && !keepSet.has(one.parent) && !hasKeptAncestor(one))
 				const tail = new Set()
 				for (const one of next) collect(one, tail)
 				const omitted = all.filter((one) => !keepSet.has(one) && !tail.has(one))
-				for (const one of omitted) removed.add(one)
-				gapUnder(node, omitted, next)
+				if (omitted.length >= GAP_MIN) {
+					for (const one of omitted) removed.add(one)
+					gapUnder(node, omitted, next)
+				} else {
+					// 1–3 个节点直接露出来；把它们记进 keepSet，末尾的 children 过滤才不会被删。
+					for (const one of omitted) keepSet.add(one)
+				}
 				for (const one of next) visit(one)
 			}
 			node.children = node.children.filter((kid) => keepSet.has(kid) || kid.synthetic === 'gap')
@@ -287,8 +341,8 @@ function foldBranches(nodes, root, options) {
 		}
 		return chain
 	}
-	// 折叠后的可见窗口：最后提问前 5 个节点、显式焦点的前后 3 个节点，
-	// 加上仍然有信息价值的 keyNode。其余连续轮次用 …n… 折起来。
+	// 折叠后的可见窗口：本树最后一次提问前 5 个节点、当前会话最后一轮前 5 个节点、
+	// 显式焦点的前后 3 个节点，加上仍然有信息价值的 keyNode。其余连续轮次用 …n… 折起来。
 	const pathKeep = new Set([root])
 	if (question !== undefined) for (const node of rootChain(question).slice(-5)) pathKeep.add(node)
 	if (tail !== undefined) for (const node of rootChain(tail).slice(-5)) pathKeep.add(node)
@@ -337,20 +391,22 @@ function foldBranches(nodes, root, options) {
 	// 它们必须在这里进 pathKeep：等 compactPath 把它们折成 …n… 之后，
 	// 末尾补 openBranches 也救不回来，rail 上自然点不到二级折回。
 	for (const [parent, kid] of forkHeads) if (expanded.has(parent.key)) pathKeep.add(kid)
-
 	const gapPath = (parent, hidden, next) => {
 		const count = hidden.filter((node) => node.entry !== undefined).length
-		if (count === 0 && next === undefined) return
+		if (count === 0 && next === undefined) return false
+		// 1–3 个节点直接显示，不折成 …n…；4 个以上才值得用省略段换行。
+		if (count > 0 && count < GAP_MIN) return false
 		const gap = {
-			key: 'fold:' + parent.key + ':path:' + (hidden[0] === undefined ? 'tail' : hidden[0].key), kind: 'summary', synthetic: 'gap', label: count > 9 ? 'n' : String(count),
+			key: 'fold:' + parent.key + ':path:' + (hidden[0] === undefined ? 'tail' : hidden[0].key), kind: 'summary', synthetic: 'gap', label: count > 99 ? 'n' : String(count),
 			session: parent.session, entry: undefined, parent, children: next === undefined ? [] : [next], depth: parent.depth + 1,
 			hiddenNodes: hidden.filter((node) => node.entry !== undefined), count, tree: parent.tree,
 		}
-		if (next !== undefined) next.parent = gap
+		if (next !== undefined) { detach(next); next.parent = gap }
 		if (hidden[0] !== undefined) parent.children = parent.children.filter((kid) => kid !== hidden[0])
 		for (const one of hidden) removed.add(one)
 		parent.children.push(gap)
 		nodes.push(gap)
+		return true
 	}
 	const compactPath = (parent) => {
 		for (const kid of activeKids(parent)) {
@@ -366,7 +422,8 @@ function foldBranches(nodes, root, options) {
 				hidden.push(kids[0])
 				at = kids[0]
 			}
-			if (hidden.length > 0) gapPath(parent, hidden, next)
+			const folded = gapPath(parent, hidden, next)
+			if (folded === false) for (const one of hidden) pathKeep.add(one)
 			if (next !== undefined) compactPath(next)
 		}
 	}
@@ -375,12 +432,27 @@ function foldBranches(nodes, root, options) {
 // 把折掉的子树从 children 里摘掉。
 	for (const node of nodes) node.children = node.children.filter((kid) => !removed.has(kid))
 	for (let i = nodes.length - 1; i >= 0; i -= 1) if (removed.has(nodes[i])) nodes.splice(i, 1)
+	// 同一个节点可能被 gap 重新挂走，但旧父亲的 children 数组里还留着一个引用。
+	// 统一按 parent 指针归一化，避免一个节点被两条父链同时排进（4c:48→…→50 的回折线）。
+	for (const node of nodes) node.children = (node.children || []).filter((kid) => kid.parent === node)
 	// 折叠会改变行数：重新按父子关系压一遍 depth。
 	const walk = (node, depth) => {
 		node.depth = depth
 		for (const kid of node.children) walk(kid, depth + 1)
 	}
 	walk(root, 0)
+	// 省略段把 tail 挂到 gap 下面时，tail 可能还留着旧的 depth（旧父链已不在图上），
+	// 递归 walk 走不到它，rail 就会把同一个分支的头和尾画在同一行。
+	// 这里按 parent 指针再压一遍，直到没有节点的 depth 与父节点不一致。
+	for (let pass = 0; pass < nodes.length; pass += 1) {
+		let changed = false
+		for (const node of nodes) {
+			if (node.parent === undefined) continue
+			const want = node.parent.depth + 1
+			if (node.depth !== want) { node.depth = want; changed = true }
+		}
+		if (!changed) break
+	}
 
 	// 最后一遍：给所有还看得见的分支头补折回热区。一级分支在上面已登记；
 	// 这里用折叠前的 forkHeads，而不是看最后的 children.length —— 二级分支
@@ -576,16 +648,27 @@ export function buildGraph(sessions, currentId, cuts, adopted, tree, focusKey, f
 
 	// 关键节点是图节点的一个字段，不是渲染时按类别临时判断。
 	// 分支折叠、显示标记都只认这个字段，避免各类节点各写一套条件。
+	let latestQuestion
 	{
 		const nav = foldOptions && foldOptions.keyNodes instanceof Set ? foldOptions.keyNodes : new Set()
 		// 手动展开的分支头也算导航关键节点：它现在在树上，下一帧不能被路径压缩折掉；
 		// 用户折回时 expanded 里没有这个 key，这里自然恢复成普通节点。
 		const expandedKeys = foldOptions && foldOptions.expanded instanceof Set ? foldOptions.expanded : new Set()
+		const collapsedKeys = foldOptions && foldOptions.collapsed instanceof Set ? foldOptions.collapsed : new Set()
+		// 展开分支的最后一个节点也当导航关键节点：分支头在，尾巴也要在；
+		// 折回时 expanded 里没有这个 key，尾巴自然退出清单。
+		const branchTails = new Set()
+		for (const key of expandedKeys) {
+			if (collapsedKeys.has(key)) continue
+			const head = nodeOf.get(key)
+			if (head === undefined) continue
+			const last = liveKeyOf.get(head.session.id)
+			if (last !== undefined) branchTails.add(last)
+		}
 		const marked = foldOptions && foldOptions.markedKeys instanceof Set ? foldOptions.markedKeys : new Set()
 		const keyFavorites = foldOptions && foldOptions.favorites instanceof Set ? foldOptions.favorites : new Set()
 		// 当前主干：树里最后一次**提问**，从它往树根回溯的整条链。
 		// 用提问而不是回答：发送后新节点立刻成为主干末端，不必等回答回来再改标记。
-		let latestQuestion
 		for (const node of nodes) {
 			if (node.entry === undefined || node.entry.inherited === true || node.entry.rewound === true) continue
 			// 不看 prompt：新节点可能只有 turn/start，问题正文还没落盘；
@@ -611,7 +694,7 @@ export function buildGraph(sessions, currentId, cuts, adopted, tree, focusKey, f
 			if (mainline.has(node)) reasons.push('mainline')
 			if (node === latestQuestion) reasons.push('question')
 			if (node.entry !== undefined) {
-				if (nav.has(node.key) || expandedKeys.has(node.key)) reasons.push('navigation')
+				if (nav.has(node.key) || expandedKeys.has(node.key) || branchTails.has(node.key)) reasons.push('navigation')
 				if (keyFavorites.has(node.key)) reasons.push('favorite')
 				if (marked.has(node.key)) reasons.push('marked')
 				if (node.kind === 'unread') reasons.push('unread')
@@ -634,6 +717,7 @@ export function buildGraph(sessions, currentId, cuts, adopted, tree, focusKey, f
 			navSessions: foldOptions.navSessions,
 			expanded: foldOptions.expanded,
 			collapsed: foldOptions.collapsed,
+			collapseAll: foldOptions.collapseAll,
 			focusMode: foldOptions.focusMode,
 		})
 	}
@@ -678,13 +762,20 @@ export function buildGraph(sessions, currentId, cuts, adopted, tree, focusKey, f
 	//    硬约束（test.mjs 断言 5b），压测里它当场画出从别人头顶压过去的横线。
 	//    树就该用树的算法。
 
-	// 焦点链：从焦点节点一路到根。分列时把这条链当作主干（column 0），
-	// 其余分支往左排。这样最右边自上而下的永远是「焦点是从哪来的」这条继承链，
-	// 而不是「最早创建的那条会话」（当前焦点在别的分支时，后者会把人看晕）。
-	// focusKey 由调用方给；没给就不启用焦点链，保持旧的按会话延续选主干。
+	// 当前路径链：本树最后一次提问一路到根。分列时把这条链固定当主干（column 0），
+	// 其余展开的分支一律往左排。最后一次提问可能落在当前会话的子分支里，
+	// 那条链才是当前路径；不能只取 currentId 自己的最后一轮。
+	// 没有提问节点时退回 focusKey（旧数据 / 空树保护）。
+	const pinPath = !(foldOptions && foldOptions.pinCurrentPath === false)
 	const spine = new Set()
-	let spineAt = typeof focusKey === 'string' ? nodeOf.get(focusKey) : undefined
+	// 设置关掉时回到旧规则：有焦点用焦点链，否则按同会话延续选主干。
+	let spineAt = pinPath
+		? (latestQuestion !== undefined ? latestQuestion : (typeof focusKey === 'string' ? nodeOf.get(focusKey) : undefined))
+		: (typeof focusKey === 'string' ? nodeOf.get(focusKey) : undefined)
 	for (let node = spineAt; node !== undefined; node = node.parent) spine.add(node)
+
+	/** 兄弟分支的固定顺序：首节点全局编号小的靠右，其次用会话创建时间。 */
+	const orderOf = (one) => (Number.isFinite(one.no) ? one.no : (one.entry === undefined || !Number.isFinite(one.entry.time) ? (one.session.createdAt || 0) : one.entry.time))
 
 	/**
 	 * 一棵子树的**轮廓**：行 → 这一行用到的最外侧那一列（相对子树根那一列）。
@@ -695,7 +786,11 @@ export function buildGraph(sessions, currentId, cuts, adopted, tree, focusKey, f
 	const layoutColumns = () => {
 		const outline = (node) => {
 			const edge = new Map([[node.depth, 0]])
-			const kids = node.children.slice().sort((left, right) => (left.session.createdAt || 0) - (right.session.createdAt || 0))
+			// 兄弟分支按「分支首节点的全局编号」从小到大排；编号相同再用会话创建时间兜底。
+			// 分列时 trunk 先钉在 col0，其余按这个顺序依次获得 col1、col2……，
+			// 所以编号小的分支固定更靠右，不会随重绘 / 点击顺序抖动。
+			const branchOrder = (one) => (Number.isFinite(one.no) ? one.no : (one.entry === undefined || !Number.isFinite(one.entry.time) ? (one.session.createdAt || 0) : one.entry.time))
+			const kids = node.children.slice().sort((left, right) => branchOrder(left) - branchOrder(right) || (left.session.createdAt || 0) - (right.session.createdAt || 0))
 			if (kids.length === 0) return edge
 			// ⚠️ 撤回掉的那一轮虽然也是"本会话的延续"，但它是条废弃支线，
 			//    让它占住主列的话，还活着的下一轮反而被挤到旁边去了。
@@ -741,8 +836,12 @@ export function buildGraph(sessions, currentId, cuts, adopted, tree, focusKey, f
 	let maxColumn = layoutColumns()
 	// 列预算：上面按“分支条数”初选之后，再用真实列数收一次口。
 	// 只折自动展开的分支；用户手动展开的允许超预算，当前链自身超预算也不折。
+	// “展开所有分支”是一次性手动展开，不能再被列预算折掉任何一条。
 	const columnBudget = foldOptions && Number.isFinite(foldOptions.maxBranchColumns) ? foldOptions.maxBranchColumns : 0
-	if (columnBudget > 0 && maxColumn > columnBudget) {
+	// 只要存在用户显式展开的分支，列预算就不收口：否则一折回某条，
+	// 别的已展开分支会被自动折掉，看起来就像“直接收起所有分支”。
+	const skipBudget = foldOptions && (foldOptions.expandAll === true || (foldOptions.expanded instanceof Set && foldOptions.expanded.size > 0))
+	if (skipBudget !== true && columnBudget > 0 && maxColumn > columnBudget) {
 		while (maxColumn > columnBudget) {
 			let pick
 			for (const node of nodes) {
@@ -792,7 +891,7 @@ export function buildGraph(sessions, currentId, cuts, adopted, tree, focusKey, f
 		maxDepth = Math.max(maxDepth, node.depth)
 		maxColumn = Math.max(maxColumn, node.column || 0)
 	}
-	return { nodes, maxDepth, maxColumn, owner: mine.key }
+	return { nodes, maxDepth, maxColumn, owner: mine.key, allBranchKeys: root.allBranchKeys || [] }
 }
 
 /**

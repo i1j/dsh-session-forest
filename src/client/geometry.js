@@ -260,8 +260,14 @@ export function railRight(box, railWidth, viewWidth, gap) {
 	return Math.max(0, viewWidth - box.right) + pad
 }
 
-/** 浮层（详情卡 / 折叠列表）和触发点之间留多少空白（px）。 */
-export const CARD_GAP = 1
+/**
+ * 浮层（详情卡 / 折叠列表）和触发点之间留多少空白（px）。
+ *
+ * 规则：**小于一个列距**（`Z.lane`，默认 17px），但不要贴着点放。
+ * 留 10px，比原来再往左一点，提高下方行情的可见量；仍然小于一个列距。
+ * 进入左邻命中区靠 `restMs`（250ms）和浮层自己的 `onMouseEnter` 兜住。
+ */
+export const CARD_GAP = 10
 
 /**
  * 浮层的 `right`（离导轨**右**缘多远，值越大越靠左）。
@@ -415,6 +421,48 @@ export function segments(xFrom, xTo, yFrom, yTo, gapFrom, gapTo, sideFrom) {
 	return out
 }
 
+/**
+ * 分叉支线离开竖连接线的位置：靠近顶端，节点下沿只留 `stub` 像素，最晚半行。
+ * 折叠标识的横线和展开分支的拐点共用它，保证两者同高。
+ */
+export function branchTop(y, reach, rowH, stub) {
+	const keep = Number.isFinite(stub) ? Math.max(0, stub) : 2
+	return Math.min(y + rowH / 2, y + reach + keep)
+}
+
+/**
+ * 展开分支的支线：从父节点下方的竖向连接线拐出，但拐点靠近连接线**顶端**，
+ * 只在节点下沿留一小截竖茎。左侧分支画出来是 `┤`，右侧是 `├`。
+ *
+ * 三段各自返回：父节点下沿到拐点的短竖茎、拐点处的横段、再到子节点上沿的
+ * 竖段。拐点默认在父节点下沿 + `stub` 像素，最晚不超过半行，避免支线压到下一行。
+ * @param xFrom - 父节点列心
+ * @param xTo - 子节点列心
+ * @param yFrom - 父节点行心
+ * @param yTo - 子节点行心
+ * @param parentReach - 父节点形状让出的半径
+ * @param childReach - 子节点形状让出的半径
+ * @param rowH - 固定行高
+ * @param stub - 顶端保留多长一截竖茎，默认 2px
+ * @returns `{ branchY, stem, hz, down }`，没有的那段为 undefined
+ */
+export function branchBus(xFrom, xTo, yFrom, yTo, parentReach, childReach, rowH, stub) {
+	const half = 0.5
+	const branchY = branchTop(yFrom, parentReach, rowH, stub)
+	const stemTop = yFrom + parentReach
+	const childTop = yTo - childReach
+	const stem = branchY > stemTop
+		? { tag: 'v', left: xFrom - half, top: stemTop, width: 1, height: branchY - stemTop }
+		: undefined
+	const hz = xTo !== xFrom
+		? { tag: 'hz', left: Math.min(xFrom, xTo) - half, top: branchY - half, width: Math.abs(xTo - xFrom) + 1, height: 1 }
+		: undefined
+	const down = childTop > branchY
+		? { tag: 'v', left: xTo - half, top: branchY, width: 1, height: childTop - branchY }
+		: undefined
+	return { branchY, stem, hz, down }
+}
+
 /** 短到这个地步的残段直接丢掉：浮点减法留下的渣，画出来只是一个更黑的像素。 */
 export const MIN_RUN = 0.5
 
@@ -506,7 +554,8 @@ export function edgeOrder(nodes) {
  */
 export function hoverNext(hover, at) {
 	if (at === undefined || at === hover) return 'keep'
-	return hover === null ? 'now' : 'rest'
+	// 连第一张卡也要停够 restMs 才开：鼠标只是横扫过去时，任何节点都不弹 tip。
+	return 'rest'
 }
 
 /**

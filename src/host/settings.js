@@ -54,7 +54,10 @@ const FIELDS = {
 	emptyIconSize: Schema.natural().max(32).default(0).description('空节点 Unicode 图标字号；0 = 跟随全局'),
 	treeRootIconSize: Schema.natural().max(32).default(0).description('根节点 Unicode 图标字号；0 = 跟随全局'),
 	railBand: Schema.natural().max(600).default(240).description('聊天区右侧给会话森林留的带子宽度（像素）；0 = 不留'),
+	tipDelay: Schema.natural().min(50).max(1000).default(250).description('鼠标在节点或 n 上停多久才弹出提示（毫秒）'),
+	tipOpacity: Schema.natural().min(20).max(100).default(66).description('详情卡 / n 列表底色的不透明度（百分比）；越低越能看见下面的树'),
 	sidebarFold: Schema.boolean().default(true).description('左侧会话列表按会话森林折叠：一棵树一行，分支收在树头底下'),
+	pinCurrentPath: Schema.boolean().default(true).description('始终把从根到本树最后一次提问的路径固定在最右列；关掉后按焦点链 / 同会话延续选主干'),
 	showTopicBoundary: Schema.boolean().default(true).description('显示话题边界：切换处的折痕与断边；关掉后按连续对话链画'),
 	// 形状一维：只表达压缩 / 摘要状态。
 	plainShape: Schema.string().default('square').description('普通轮的 CSS 基准形状（没有被压缩或摘要）'),

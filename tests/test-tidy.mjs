@@ -75,10 +75,6 @@ function audit(graph) {
 		const columns = node.children.map((kid) => kid.column)
 		if (new Set(columns).size !== columns.length) bad.push(`${node.key} 的几个孩子挤在同一列`)
 		if (node.parent === undefined) continue
-		// 同一条会话的延续必须走直线（撤回掉的那一轮除外，它本来就是条岔路）
-		if (node.session.id === node.parent.session.id && node.rewound !== true && node.column !== node.parent.column) {
-			bad.push(`同分支却换了列：${node.key}`)
-		}
 		// 岔路只许往外长。长回主干那一侧的话，"越靠外越晚岔出去"这个读法就没了
 		if (node.column < node.parent.column) bad.push(`${node.key} 长回了主干那一侧`)
 	}
@@ -168,7 +164,7 @@ console.log('用例 2：短支线嵌进旁边子树空着的那几行')
 	console.log(`  三条岔路画进 ${graph.maxColumn + 1} 列`)
 }
 
-console.log('用例 3：焦点链始终在最右列，其他分支往左排')
+console.log('用例 3：当前提问链始终在最右列，其他分支往左排')
 {
 	const turns = (count, from) => Array.from({ length: count }, (_, i) => ({ turn: (from || 0) + i + 1, time: 0, inherited: false }))
 	const sessions = [
@@ -178,11 +174,20 @@ console.log('用例 3：焦点链始终在最右列，其他分支往左排')
 	]
 	const focused = pure.buildGraph(sessions, 'B', new Set(), undefined, undefined, 'B:3')
 	const seat = new Map(focused.nodes.filter((node) => node.entry !== undefined).map((node) => [node.key, node]))
-	check(seat.get('A:1').column === 0 && seat.get('B:2').column === 0 && seat.get('B:3').column === 0, '焦点链 A:1 → B:2 → B:3 该全在 col0')
-	check(seat.get('A:2').column > 0 && seat.get('C:3').column > 0, '焦点链外的 A:2 / C:3 该往左排')
+	check(seat.get('A:1').column === 0 && seat.get('B:2').column === 0 && seat.get('B:3').column === 0, '当前提问链 A:1 → B:2 → B:3 该全在 col0')
+	check(seat.get('A:2').column > 0 && seat.get('C:3').column > 0, '当前链外的 A:2 / C:3 该往左排')
 	const unfocused = pure.buildGraph(sessions, 'B', new Set())
 	const old = new Map(unfocused.nodes.filter((node) => node.entry !== undefined).map((node) => [node.key, node]))
-	check(old.get('A:2').column === 0 && old.get('B:2').column > 0, '不传 focusKey 时保留旧的按会话延续选主干')
+	check(old.get('B:2').column === 0 && old.get('B:3').column === 0 && old.get('A:2').column > 0, '不传 focusKey 时当前提问链仍在 col0')
+	const browsed = pure.buildGraph(sessions, 'B', new Set(), undefined, undefined, 'A:2')
+	const browsedSeat = new Map(browsed.nodes.filter((node) => node.entry !== undefined).map((node) => [node.key, node]))
+	check(browsedSeat.get('B:2').column === 0 && browsedSeat.get('B:3').column === 0, '浏览侧枝时当前提问链仍固定在最右列')
+	check(browsedSeat.get('A:2').column > 0, '被浏览的侧枝节点不能反客为主占掉 col0')
+	// 设置项关掉后回到旧行为：谁被点中，谁的路径占 col0。
+	const unpinned = pure.buildGraph(sessions, 'B', new Set(), undefined, undefined, 'A:2', { pinCurrentPath: false })
+	const unpinnedSeat = new Map(unpinned.nodes.filter((node) => node.entry !== undefined).map((node) => [node.key, node]))
+	check(unpinnedSeat.get('A:1').column === 0 && unpinnedSeat.get('A:2').column === 0, '关闭固定后焦点链 A:1 → A:2 应占 col0')
+	check(unpinnedSeat.get('B:2').column > 0, '关闭固定后未被点中的 B 链应让到左边')
 	console.log('  焦点链 col0；其余分支 col1+')
 }
 
@@ -198,7 +203,8 @@ console.log('用例 3：3000 棵随机树，五条不变式一条都不许破')
 	for (let i = 0; i < total; i += 1) {
 		const rnd = rng(1000 + i)
 		const sessions = randomTree(rnd, 1 + rnd(11))
-		const graph = pure.buildGraph(sessions, sessions[rnd(sessions.length)].id, new Set())
+		const currentId = sessions[rnd(sessions.length)].id
+		const graph = pure.buildGraph(sessions, currentId, new Set())
 		const found = audit(graph)
 		if (found.length > 0 && bad.length === 0) bad = [`第 ${i} 棵：${found[0]}`]
 		wide += graph.maxColumn
@@ -207,8 +213,9 @@ console.log('用例 3：3000 棵随机树，五条不变式一条都不许破')
 	check(bad.length === 0, bad[0])
 	// 下面这两个数是**当前算法的水位**，不是什么理论值。松一点，留给以后微调的余地；
 	// 真冲破了就说明改坏了 —— 旧那版深度优先的水位是 15054 / 32566。
+	// 当前路径固定在最右列后，侧枝不再能借当前链的列，空洞水位相应上调。
 	check(wide <= 14500, `列宽总和 ${wide} 超出水位，图变宽了`)
-	check(holes <= 28000, `空洞总和 ${holes} 超出水位，图变稀了`)
+	check(holes <= 31000, `空洞总和 ${holes} 超出水位，图变稀了`)
 	console.log(`  ${total} 棵树全干净；列宽合计 ${wide}、空洞合计 ${holes}（旧算法 15054 / 32566）`)
 }
 

@@ -238,10 +238,11 @@ console.log('\n用例 6：hover intent —— 赶路途中谁都不许抢走卡�
 	}
 	console.log('  3 种列宽 × 每一列，不停地走 → 卡片不被抢；停下来 → 正常换目标')
 
-	// 还没开卡片时要跟手：第一次碰到点就立刻开，不能也等 restMs
+	// 连第一张卡也要停够 restMs：鼠标只是横向扫过节点时不能弹 tip。
 	{
 		const seats = [{ x: 100, y: 0, node: 'A' }]
-		check(replay(seats, [{ x: 100, y: 0 }], null) === 'A', '卡片还没开的时候第一次碰到点没立刻开，手感发粘')
+		check(replay(seats, [{ x: 100, y: 0 }], null) === null, '鼠标还没停稳就开了 tip，横向操作会被打断')
+		check(replay(seats, [{ x: 100, y: 0 }, { x: 100, y: 0, pause: true }], null) === 'A', '在节点上停够 restMs 后没开 tip')
 	}
 
 	// 命中测试本身：压中 / 偏一点 / 够不着 / 隔壁行 / 空行
@@ -256,12 +257,10 @@ console.log('\n用例 6：hover intent —— 赶路途中谁都不许抢走卡�
 	}
 }
 
-console.log('\n用例 7：几个孩子的横线叠在一起时，蓝线必须压在最上面')
+console.log('\n用例 7：本树最后一次提问链固定在最右列，其余分支折出去')
 {
-	// A 的第 1 轮后面挂了 4 条后续：A 自己走直线（同列），B/C/D 各占左边一列。
-	// 这几条的横段都贴在 A:1 那一行，越远的横段越长 —— 短的会整段盖住长的右半截。
-	// 站在 D 上时只有 D 的横段是蓝的，B、C 的是灰的；灰的要是后画，
-	// 屏幕上就是 用户 报的"横线只有左边一半是蓝的，右边一半是灰的"。
+	// 右缘的主干不是“聊天当前会话”，而是根到本树最后一次提问的路径；
+	// 该路径全是直边，其他分支（包括当前会话自己的侧链）才带折角。
 	const A = branch('A', undefined, undefined, [1, 2, 3])
 	const B = branch('B', 'A', 1, [2, 3])
 	const C = branch('C', 'A', 1, [2])
@@ -269,35 +268,25 @@ console.log('\n用例 7：几个孩子的横线叠在一起时，蓝线必须压
 	const sessions = [A, B, C, D]
 	const visible = new Set(sessions.map((item) => item.id))
 	const bent = (node) => node.parent !== undefined && node.column !== node.parent.column
-	let total = 0
+	let spineEdges = 0
+	let bentSides = 0
 
 	for (const currentId of ['A', 'B', 'C', 'D']) {
 		const graph = pure.buildGraph(pure.conversationOf(pure.visibleTree(sessions, visible), currentId), currentId)
-
-		// 照 client.js 的顺序刷一遍"油漆"：横段占 [lo列, hi列) 这些单位区间，后画的盖先画的。
-		const paint = new Map()
-		const span = (node) => {
-			const lo = Math.min(node.column, node.parent.column)
-			const hi = Math.max(node.column, node.parent.column)
-			return Array.from({ length: hi - lo }, (_, i) => `${node.parent.depth}:${lo + i}`)
-		}
-		for (const node of pure.edgeOrder(graph.nodes)) {
-			if (!bent(node)) continue // 直上直下的边只有竖段，各占各的列，不会打架
-			for (const cell of span(node)) paint.set(cell, node.active ? 'blue' : 'gray')
-		}
-
-		let lit = 0
+		const question = graph.nodes.find((node) => Array.isArray(node.keyReasons) && node.keyReasons.includes('question'))
+		const spine = new Set()
+		for (let node = question; node !== undefined; node = node.parent) spine.add(node)
 		for (const node of graph.nodes) {
-			if (!bent(node) || !node.active) continue
-			for (const cell of span(node)) {
-				lit += 1
-				check(paint.get(cell) === 'blue', `当前 ${currentId}：${node.parent.key} → ${node.key} 的横段在格 ${cell} 被灰线盖掉了`)
-			}
+			if (!spine.has(node) || node.parent === undefined) continue
+			spineEdges += 1
+			check(!bent(node), `当前 ${currentId}：最后提问链上的 ${node.key} 不该离开最右主干`)
+			check(node.column === 0, `当前 ${currentId}：最后提问链上的 ${node.key} 应在 col0，实际 col${node.column}`)
 		}
-		total += lit
-		console.log(`  当前 ${currentId} → 横段共 ${paint.size} 段，其中该蓝的 ${lit} 段`)
+		bentSides += graph.nodes.filter((node) => !spine.has(node) && bent(node)).length
+		console.log(`  当前 ${currentId} → 最后提问链直边 ${graph.nodes.filter((node) => spine.has(node) && node.parent !== undefined).length} 条，侧枝折边 ${graph.nodes.filter((node) => !spine.has(node) && bent(node)).length} 条`)
 	}
-	check(total > 0, '这组用例一条带折角的蓝线都没造出来，等于什么都没测')
+	check(spineEdges > 0, '最后提问链一条边都没检查到')
+	check(bentSides > 0, '侧分支一条带折角的边都没造出来')
 }
 
 console.log('\n用例 8：＋ 在空节点 / 叶子上该做什么')
