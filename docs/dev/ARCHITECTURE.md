@@ -68,7 +68,7 @@ npm test          # 先构建再跑全部测试脚本
 | `labels.js` | 节点上的用户标注：改名 + 收藏 + 收藏图标 / 颜色（落盘在 host 的 labels.json，localStorage 只是缓存）；Unicode 最近 15 个也在这里，只存 localStorage |
 | `tree.js` | 选树、归组、节点 key、`shapeOps`、节点上能做什么 |
 | `fold.js` | 左侧会话列表怎么折：谁归哪棵树、座位怎么排（纯函数） |
-| `graph.js` | `buildGraph` —— 唯一一处定义"图长什么样"；关键节点写成 `keyNode` / `keyReasons`，运行中只标最后存活节点，焦点可跨会话 / 分叉展开，折叠层级 / N 入口 / 折回清理也在这里；展开分支内部的叉点和主继续必须保留，N 不能挂到数字省略段上 |
+| `graph.js` | `buildGraph` —— 唯一一处定义"图长什么样"；关键节点写成 `keyNode` / `keyReasons`，运行中只标最后存活节点，焦点可跨会话 / 分叉展开，折叠层级 / N 入口 / 折回清理也在这里；展开分支内部的叉点必须保留；无信号 / 无下一级展开头时主继续也保留，N 不能挂到数字省略段上 |
 | `elide.js` | 旧版省略 / 鱼眼淡出；rail 已改用 `window.js`，这里只保留兼容与旧测试 |
 | `window.js` | 纵向行窗口：容量、焦点窗口、固定窗口索引滚动（`indexView`，纯函数） |
 | `shapes.js` | 角色表 `ROLES`、12 个预设形状、配色、`dotStyle`；收藏图标的解析 `favShape` |
@@ -101,7 +101,7 @@ npm test          # 先构建再跑全部测试脚本
 | 加一个纯函数并想测它 | 写完往 `src/client/pure.js` 的 `__pure` 里加一行 |
 | 改导轨滚动 / 行窗口 | `src/client/window.js` 的 `windowView` / `indexView` + `src/client/rail.js` 的滚轮状态 + `tests/test-window.mjs` |
 | 改分支折叠 / 关键节点 | `src/client/graph.js` 的 `keyNode` 计算与 `foldBranches` + `tests/test-fold-tree.mjs` |
-| 改显示窗口 / 列预算 / 分支折回 | `src/client/graph.js` 的 `compactPath` / `layoutColumns` / `openBranches`，`rail.js` 的 `collapsedBranches` + `tests/test-fold-tree.mjs` |
+| 改显示窗口 / 列预算 / 分支折回 | `src/client/graph.js` 的 `compactPath` / `layoutColumns` / `openBranches` / `innerForks` / `innerKeep`，`rail.js` 的 `collapsedBranches` + `tests/test-fold-tree.mjs` |
 | 改折叠标识的文案 / 字号 / 颜色 / 高度 | 文案：`settings-model.js` 的 `branchMarkText`、`graph.js` 的 gap label；字号：`summaryFontOf`；颜色：`rail.js` 的 `lineInk`；高度：`geometry.js` 的 `branchTop` 与 `rail.js` 的 openBranches 折回区；测试：`test-layout.mjs`、`test-fold-tree.mjs`、`test-marks.mjs` |
 | 改 rail → 侧栏联动 / 选中卡样式 | `rail.js` 的节点 `onMouseEnter` + `panel-bridge.js` 的 `publishPanelFocus`；滚动到第四张、展开和 `#58a6ff` 蓝框在 `local-panel.js`；测试：`test-local-panel.mjs` |
 | 加一个画界面的模块 | 同上建 part；还要登记进 `tools/lint.mjs` 的 `UI_PARTS`（不登记 lint 报错：纯函数文件不许 import react）；组件也挂进 `__pure` 好用 react-lite 测 |

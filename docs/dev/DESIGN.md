@@ -903,9 +903,9 @@ N 只是挂在真实分叉节点上的**标识**，不是节点：不占一行�
 - `favorite` / `marked`：用户标星或改过名；
 - `unread` / `running`：未读 / 正在跑；`running` 只标该会话最后还活着的节点；
 
-普通分支首轮节点、压缩节点不自动算关键节点；但**手动展开的分支首节点和最后一个节点**都要算 `navigation` 关键节点，折回（从 `expanded` 移除）时下一帧自动退出清单。**展开分支内部的分叉点也必须保留**：即使它没有 `navigation` / `question` 原因，也不能折进数字省略段，否则下一级的 N 会挂到那个数字上，看起来像“从数字里长出来”。内部叉点的主继续也要保留，展开的分支才不在叉点处直接断掉。话题边界暂时也不参与关键节点判断。发送后只新增这个提问节点；回答到达后再按新数据重算整棵树。
+普通分支首轮节点、压缩节点不自动算关键节点；但**手动展开的分支首节点和最后一个节点**都要算 `navigation` 关键节点，折回（从 `expanded` 移除）时下一帧自动退出清单。**展开分支内部的分叉点也必须保留**：即使它没有 `navigation` / `question` 原因，也不能折进数字省略段，否则下一级的 N 会挂到那个数字上，看起来像“从数字里长出来”。如果这条展开分支内部还没有任何信号、也没有下一级手动展开头，叉点的主继续也一并保留，展开的分支才不会停在叉点；一旦已有信号 / 展开头，主继续交给正常的 `keepSet` 和省略段处理，不能借这个理由把中间轮次全铺开。话题边界暂时也不参与关键节点判断。发送后只新增这个提问节点；回答到达后再按新数据重算整棵树。
 
-实现顺序：`buildGraph` 先连节点、算 depth，再给每个真实节点写 `keyNode` / `keyReasons`，最后才调用 `foldBranches`；`foldBranches` 的 `isKey` 只认这个字段，不再在折叠里重复判断 unread / favorite / running。`keyReasons` 里 `mainline` 只参与骨架判定，`favorite` / `marked` / `unread` / `running` 参与分支强信号；`navigation` 只画足迹，`question` 只负责淡绿方块。手动展开的分支才用 `isSignal` 保留 navigation / question 节点；未展开分支的普通分叉点不再自动成为关键节点。**展开分支内部**的叉点例外：用 `innerForks` / `innerMains` 保留叉点和主继续，分支标识只挂真实叉点。
+实现顺序：`buildGraph` 先连节点、算 depth，再给每个真实节点写 `keyNode` / `keyReasons`，最后才调用 `foldBranches`；`foldBranches` 的 `isKey` 只认这个字段，不再在折叠里重复判断 unread / favorite / running。`keyReasons` 里 `mainline` 只参与骨架判定，`favorite` / `marked` / `unread` / `running` 参与分支强信号；`navigation` 只画足迹，`question` 只负责淡绿方块。手动展开的分支才用 `isSignal` 保留 navigation / question 节点；未展开分支的普通分叉点不再自动成为关键节点。**展开分支内部**的叉点例外：`foldBranches` 用 `innerForks` 找出子树内的真实叉点（必须进 `keepSet`）；当 `signals.length === 0 && extraHeads.length === 0` 时再加 `innerMains`（每个叉点的主继续）。两者同时写入 `innerKeep`，最后并进 `pathKeep`，防止后续 `compactPath` 再把叉点 / 主继续折掉。`branchRoots` 只允许挂在真实节点上；synthetic gap 不承接 N。
 足迹按分支会话记账：本次导航点过多个分支时，这些分支不因足迹自动展开；手动展开后才用 navigation 作为保留点。切换分支不会清空足迹；同一棵树里出现新轮次（seq 增长）时，树内所有会话的足迹一起清零，不按单会话各存一份。戳的计算先 `indexOf` 建一次索引再逐条 `treeOf`，不要在每个会话里重建 Map。
 
 点击规则（已定）：
