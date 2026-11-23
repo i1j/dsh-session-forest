@@ -140,6 +140,10 @@ function foldBranches(nodes, root, options) {
 		}
 	}
 	const removed = new Set()
+	// 展开分支内部的叉点和它们的主继续：
+	// 1. 叉点必须有节点承接下一级的 N；
+	// 2. 主继续不能在同一条展开分支里被 compactPath 折成数字，否则分支会断在叉点。
+	const innerKeep = new Set()
 	// 当前路径自己从分叉点岔出的孩子也是“可见的分支头”。它们不像侧分支那样
 	// 参与预算 / 自动展开，但必须和侧分支一样能折回：否则 rail 上同样是 ┌ / ┬，
 	// 有的能点、有的点不动。折回后整条子树收进分叉点的分支标识，点 N 再展开。
@@ -260,7 +264,20 @@ function foldBranches(nodes, root, options) {
 		const inside = new Set()
 		collect(branch.root, inside)
 		const extraHeads = forkHeads.filter(([, kid]) => expanded.has(kid.key) && !collapsed.has(kid.key) && inside.has(kid)).map(([, kid]) => kid)
-		if (signals.length === 0 && extraHeads.length === 0) {
+		// 展开分支内部的分叉点本身必须留下：它下面可能还有要展开 / 折回的次级分支。
+		// 只留分叉点到不了 rail —— 它会被当成普通隐藏轮次折进数字省略段，
+		// 分支标识就挂到那个数字上，看起来像“从数字里长出来”。
+		const innerForks = [...new Set(forkHeads.map(([parent]) => parent).filter((parent) => inside.has(parent)))]
+		// 没有任何信号、也没有下一级手动展开时，给内部叉点留一条主继续，
+		// 展开的分支不至于停在叉点。已经有关键节点 / 展开头时，主将继续由
+		// 正常的 keepSet + 省略段处理，不能把中间的每一轮都铺开。
+		const innerMains = signals.length === 0 && extraHeads.length === 0
+			? innerForks.map(primaryOf).filter((node) => node !== undefined && inside.has(node))
+			: []
+		for (const one of innerForks) innerKeep.add(one)
+		for (const one of innerMains) innerKeep.add(one)
+		// 分支内部没有任何关键节点、也没有叉时，才允许整条折成一个数字。
+		if (signals.length === 0 && extraHeads.length === 0 && innerForks.length === 0) {
 			const hidden = []
 			for (const kid of branch.root.children.slice()) { const one = new Set(); collect(kid, one); hidden.push(...one) }
 			// 只有 4 个以上才折；1–3 个直接保留在原分支下，不制造 n。
@@ -271,8 +288,9 @@ function foldBranches(nodes, root, options) {
 			}
 			continue
 		}
-		// 只保留根 + 关键节点；根到关键节点之间的普通轮次折成数字。
-		const keepSet = new Set([branch.root, ...signals, ...extraHeads])
+		// 只保留根 + 关键节点；内部叉点和它们的主继续也保留，根到关键节点之间的
+		// 普通轮次折成数字。主继续留着，展开的分支才不会在叉点处直接断掉。
+		const keepSet = new Set([branch.root, ...signals, ...extraHeads, ...innerForks, ...innerMains])
 		const visit = (node) => {
 			for (const kid of node.children.slice()) {
 				// 已经被“折回”收走的子树不能再走 keepSet，否则会在不存在的父节点下
@@ -344,6 +362,7 @@ function foldBranches(nodes, root, options) {
 	// 折叠后的可见窗口：本树最后一次提问前 5 个节点、当前会话最后一轮前 5 个节点、
 	// 显式焦点的前后 3 个节点，加上仍然有信息价值的 keyNode。其余连续轮次用 …n… 折起来。
 	const pathKeep = new Set([root])
+	for (const node of innerKeep) pathKeep.add(node)
 	if (question !== undefined) for (const node of rootChain(question).slice(-5)) pathKeep.add(node)
 	if (tail !== undefined) for (const node of rootChain(tail).slice(-5)) pathKeep.add(node)
 	if (options.focusMode === true && anchor !== undefined) {

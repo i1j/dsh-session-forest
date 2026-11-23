@@ -106,6 +106,19 @@ console.log('用例 4：没有关键节点时只留第一个节点，后续全�
 	check(!keys(closed).includes('LONG:10'), '折回后分支最后一个节点也退出关键节点清单')
 }
 
+console.log('用例 4b：展开分支内部的分叉点必须保留，分支标识不能挂到省略段')
+{
+	const sessions = tree([
+		{ id: 'A', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('A', 8, 3) },
+		{ id: 'B', createdAt: 3, parentId: 'A', forkTurn: 4, turns: turns('B', 6, 5) },
+	])
+	const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:5', opts({ expanded: new Set(['A:3']) }))
+	const fork = graph.nodes.find((node) => node.key === 'A:4')
+	check(fork !== undefined, '展开分支内部的 A:4 是分叉点，必须画出来，不能折进数字')
+	check((fork && fork.branchRoots || []).some((one) => one.key === 'B:5'), 'B:5 的 N 入口要挂在真实分叉节点 A:4 上')
+	check(!graph.nodes.some((node) => node.synthetic !== undefined && (node.branchRoots || []).length > 0), '分支标识不能挂到省略段数字上')
+}
+
 console.log('用例 5：不传 foldOptions 时保持旧图，不偷偷折叠')
 {
 	const sessions = tree([{ id: 'OLD', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('OLD', 2, 3) }])

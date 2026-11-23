@@ -68,7 +68,7 @@ npm test          # 先构建再跑全部测试脚本
 | `labels.js` | 节点上的用户标注：改名 + 收藏 + 收藏图标 / 颜色（落盘在 host 的 labels.json，localStorage 只是缓存）；Unicode 最近 15 个也在这里，只存 localStorage |
 | `tree.js` | 选树、归组、节点 key、`shapeOps`、节点上能做什么 |
 | `fold.js` | 左侧会话列表怎么折：谁归哪棵树、座位怎么排（纯函数） |
-| `graph.js` | `buildGraph` —— 唯一一处定义"图长什么样"；关键节点写成 `keyNode` / `keyReasons`，运行中只标最后存活节点，焦点可跨会话 / 分叉展开，折叠层级 / N 入口 / 折回清理也在这里 |
+| `graph.js` | `buildGraph` —— 唯一一处定义"图长什么样"；关键节点写成 `keyNode` / `keyReasons`，运行中只标最后存活节点，焦点可跨会话 / 分叉展开，折叠层级 / N 入口 / 折回清理也在这里；展开分支内部的叉点和主继续必须保留，N 不能挂到数字省略段上 |
 | `elide.js` | 旧版省略 / 鱼眼淡出；rail 已改用 `window.js`，这里只保留兼容与旧测试 |
 | `window.js` | 纵向行窗口：容量、焦点窗口、固定窗口索引滚动（`indexView`，纯函数） |
 | `shapes.js` | 角色表 `ROLES`、12 个预设形状、配色、`dotStyle`；收藏图标的解析 `favShape` |
