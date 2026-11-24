@@ -2524,7 +2524,7 @@ treeitem 的孩子，就到了 —— 不认 HoverCard 的类名，宿主哪天�
 
 ## 6. 测试
 
-三十个离线脚本，都不用开浏览器（`npm test` 会先构建再一起跑）。
+三十一个离线脚本，都不用开浏览器（`npm test` 会先构建再一起跑；现查用 `node tests/run.mjs --list`）。
 **每个断言都验证过"能抓住对应的 bug"**（把修复退回去会当场炸）。
 
 ```bash
@@ -2558,10 +2558,13 @@ node tests/test-labels.mjs       # 标注落盘：host 的 labels.json、老目�
 node tests/test-split.mjs        # 拆共用的 Claude 记录文件
 node tests/test-active.mjs       # 现在看到的是第几轮、钉住、未读三段式
 node tests/test-ca-fold.mjs      # CA-slim L2/L1、原生压缩、形状 / 线型 / 话题断边
+node tests/test-turn-hdl.mjs     # 轮要旨（turn_hdl）：首行优先、空值忽略、生成了就挂（不限 L2）
 ```
 
-全都从 `client.js` 的 `__pure` 出口或 `index.js` 的 `__test` 出口取函数 ——
-**测的是真代码，不是复制品**。共用的断言/加载器在 `test-kit.mjs`。
+浏览器半一律从 `client.js` 的 `__pure` 出口取函数和组件，host 半从 `index.js` 的 `__test` 出口取 ——
+**测的是真代码，不是复制品**。例外是 `tests/` 里直接 import `src/host/*.js` 的那五个文件（`test-http` / `test-detail` /
+`test-contract` / `test-split` / `test-turn-hdl`）：它们测的是不依赖 `ctx` 的 host 纯函数，
+或靠注入的库句柄（`test-turn-hdl.mjs` 用假库，不碰真实 SQLite）。共用的断言/加载器在 `test-kit.mjs`。
 
 浏览器控制台里 `__dshTree()` 可以把当前树的真实状态倒出来（每个节点的蓝/白、血缘、岔路点、归档集）。
 

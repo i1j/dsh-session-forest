@@ -416,7 +416,7 @@ Claude 会话同样中招，只是少一轮而不是全丢（`forkTurnOf` 看的
 
 ### 真机验证过的（桌面 host + 无头 Edge，2026-09-29）
 
-五条路由 200 / 无 cookie 401；index 注入里带 `dsh-session-forest`，合并 bundle 200；
+五条路由（`/outlines` `/detail` `/shape` `/icon` `/labels`）200 / 无 cookie 401；index 注入里带 `dsh-session-forest`，合并 bundle 200；
 新建会话后导轨出现在聊天区右缘、`__dshTree()` 报"可写=true 状态=ready 模式=host"；
 设置导航里有「会话森林」一节，3 条滑杆 + 12 个色值框。宿主日志里"2 entries did not activate"
 是 telemetry 缺 `serviceVersion`（不经 Electron 壳启动才有），与我们无关。

@@ -16,12 +16,23 @@
 | ① 规矩 lint | `node tools/lint.mjs` | ARCHITECTURE §4 那几条能机械查的：纯函数文件碰了 react、手拼节点 key、绕开 atomicWrite / route()、client.js 没重 build、漏 import、新文件没进文档 | 小模型"顺手"在 graph.js 里 import 了 h |
 | ② 两半契约 | `tests/test-contract.mjs` | host 和浏览器各写一份、必须一致的东西：设置字段 / 默认值 / 上下限、路由路径、SETTINGS_NS = entry id = 包名、`__pure` 没有 undefined | 改了浏览器的默认值忘了 host 的 schema |
 | ③ 纯函数 | `tests/test-*.mjs` 里的大多数 | 算法：建图、省略、几何、折叠、撤回、合并、HTTP 外壳、生命周期 | 树少画一个点、列距算错、停用后路由没摘 |
-| ④ 组件交互 | `test-card.mjs` / `test-ui-settings.mjs`（用 `tests/kit/react-lite.mjs`）| 卡片两档、改名锁、输入法、按钮回调、设置卡写的字段 | 双击展开失效、保存按钮回调带错 key |
+| ④ 组件交互 | `test-card.mjs` / `test-ui-settings.mjs` / `test-marks.mjs` / `test-local-panel.mjs`（用 `tests/kit/react-lite.mjs`）| 卡片两档、改名锁、输入法、按钮回调、设置卡写的字段、三层图例、局部卡片流 | 双击展开失效、保存按钮回调带错 key |
 
 ④ 是 2026-10-04 新加的：以前 UI 层一条断言都没有，所有卡片 bug 都靠 用户 在桌面版里手点。
 现在组件能在 node 里真的挂起来（见 §4）。
 
 **没有门兜着的改动不要派给省 token 的 agent。** 要么先补门（写一条会红的测试），要么派给高性能的。
+
+### 提交前跑哪条
+
+| 什么时候 | 命令 | 为什么 |
+|---|---|---|
+| 改完、自己看结果 | `npm test` | 先 build 再 lint 再测，四道门一次过 |
+| 交给别人复查 / 合入前 | `npm run check` | 不重 build：核对提交里的 `client.js` 是否和 `src/client/` 对得上（`build.mjs --check --strict`），再 lint + 测 |
+| 只想跑自己那块 | `node tests/run.mjs --only card,layout` | 按文件名匹配，逗号分隔 |
+
+`npm run check` 那道"生成物是否最新"是专门给提交准备的：只改 `src/client/` 却忘了 `npm run build`，
+`npm test` 会因为自己先 build 一遍而看不出问题，`npm run check` 会当场红。
 
 ---
 
@@ -60,7 +71,7 @@
    卡：T<编号>
    改了：<文件列表>
    新断言：<测试文件> 用例 N（变异过：改坏 X 会红）
-   npm test：22 个文件全过 / 哪个红了为什么
+   npm test：全部文件全过（`node tests/run.mjs --list` 现查个数）/ 哪个红了为什么
    没做 / 拿不准：<一条一条列>
    要不要真机验证：是 / 否，看什么
    ```

@@ -23,7 +23,16 @@ DeepSeek Harness（dsh）的插件，一个 npm 包，靠 `package.json` 里的 
 > `src/client/*.js` 拼出来的 —— 浏览器半必须是一个文件，这是 dsh 的规矩。
 
 host 半通过五条路由和浏览器半说话：`/plugins/dsh-session-forest/{outlines,detail,shape,icon,labels}`。
-两边的约定只有一条：**出错一律 `{error: string}`**。
+两边的约定只有一条：**出错一律 `{error: string}`**。每条路由的方法、参数、回什么、浏览器半谁在用，
+见 ARCHITECTURE.md §1 的那张表。
+
+host 半还会**只读**两个外部数据源，读不到就静默降级、不影响画树：
+
+- CA-slim 的轮要旨 `turn_hdl`（`src/host/turn-hdl.js`，`ca_topics.db` 的 `turn_stream` 表，`node:sqlite`
+  只读打开；库路径默认是本机路径，可用环境变量 `CA_TURN_DB` / `DSH_CA_TURN_DB` 指过去）；
+- CA-op-slim 的话题边界 sidecar（`src/host/ca-topics.js`，`$DSH_HOME/plugins/ca-op-slim/topics/*.jsonl`）。
+
+两样都是可选的：没装 CA / 换了机器 / 库不存在，树上就不出现轮要旨和折痕，其余照常。
 
 ## 2. 装成可开发的样子
 
@@ -109,7 +118,10 @@ node tests/test-labels.mjs       # 标注落盘：host 的 labels.json、老目�
 node tests/test-split.mjs        # 拆共用的 Claude 记录文件
 node tests/test-active.mjs       # 现在看到的是第几轮、钉住、未读三段式
 node tests/test-ca-fold.mjs      # CA-slim L2/L1、原生压缩、形状 / 线型 / 话题断边
+node tests/test-turn-hdl.mjs     # 轮要旨（turn_hdl）：首行优先、空值忽略、生成了就挂、库坏了当没有
 ```
+
+现查有哪些测试文件：`node tests/run.mjs --list`（**别照抄文档里的数字**，加一个文件它就不准了）。
 
 `test-branch.mjs` / `test.mjs` / `test-rewind.mjs` 要读真实会话日志，不在默认位置时设 `DSH_HOME_REAL` 指过去，
 否则它们自己跳过。

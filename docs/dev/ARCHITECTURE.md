@@ -31,6 +31,25 @@ npm test          # 先构建再跑全部测试脚本
 改了 `src/host/` 或 `index.js` 要**重启 dsh**；只改 `src/client/` 的话
 `npm run build` + 刷新浏览器就够了。
 
+### 两半之间的五条路由
+
+host 半（`index.js`）注册、浏览器半（`net.js` 的 `getJson` / `postJson`）调用，前缀都是
+`/plugins/dsh-session-forest`：
+
+| 路由 | 方法 | 参数 | 回什么 | 浏览器半谁在用 |
+|---|---|---|---|---|
+| `/outlines` | GET | `cwd` | 该工作目录下每条分支的自有轮次 + `shape` + `labels` | `hooks.js` 的 `useOutlines` |
+| `/detail` | GET | `session` / `turn` / `radius`（0–10，默认 2） | 焦点前后几轮（含 `turnHdl`） | `local-panel.js` |
+| `/labels` | GET / POST | 无 / 补丁对象 | 标注全量 / 合并后的标注 | `labels.js`（浏览器）、`sidebar.js`（兜底） |
+| `/shape` | GET / POST | 无 / 树形补丁 | 树形全量 / 合并后的树形 | `sidebar.js`、`apply.js` 的 `reshape` |
+| `/icon` | GET / POST | `id` / `{data}` | PNG 字节 / `{id}` | `shapes.js` 的 `iconUrl`（CSS `url()`，不走 fetch）、`icon-upload.js` |
+
+`/outlines` 对**同一个 `cwd` 的在途请求做合并**（`index.js` 的 `inflight`）：正在算的那份直接给后来者
+共用，不会排队重算 —— 浏览器半在一轮开始 / 结束 / 补拉上会连着催几次。
+
+> 加路由时两边都要动：host 用 `route(ctx, '/xxx', …)`，浏览器在 `net.js` 里加一处调用。
+> 路由清单本身没有"注册表"，两边各写各的，靠 `test-contract.mjs` 和上面这张表对齐。
+
 ---
 
 ## 2. 文件清单
@@ -43,7 +62,7 @@ npm test          # 先构建再跑全部测试脚本
 | `settings.js` | 设置 schema | 字段名要和 `src/client/settings-model.js` 的 `FIELDS` 一字不差 |
 | `outline.js` | 把日志事件折成轮次大纲 | **全部的日志格式知识都在这儿**，别在别处解析事件 |
 | `ca-topics.js` | 读 ca-op-slim 的话题边界 sidecar | 路径与 `v` 必须和 ca-op-slim `reality-topic.js` 一致；坏行忽略 |
-| `turn-hdl.js` | 从 `ca_topics.db` 的 `turn_stream` 只读补轮要旨（`turn_hdl`） | 只读、fail-open；有该轮就挂（不限 L2）；路径用 `CA_TURN_DB` 覆盖 |
+| `turn-hdl.js` | 从 `ca_topics.db` 的 `turn_stream` 只读补轮要旨（`turn_hdl`） | 只读、fail-open（`node:sqlite` 不可用 / 库不在 / 查询失败都当没有）；有该轮就挂（不限 L2）；路径用 `CA_TURN_DB` / `DSH_CA_TURN_DB` 覆盖，默认 `DEFAULT_TURN_DB`（本机路径，别当成通用默认值）；读库结果缓存 2 秒 |
 | `rewind.js` | 撤回过的轮次 | ⚠️ 顶上那段"读旁车会打断正在跑的那一轮"的规矩**不许放宽** |
 | `shape.js` | 哪几条对话算一棵树、哪条支线被拆了 | 存盘格式改了要能读老数据 |
 | `split.js` | 把被多条 dsh 会话共用的 Claude 记录文件拆开（`tools/split-shared-claude.mjs` 的逻辑） | 只在 dsh 停着时跑；DESIGN.md §4 缺陷二 |
@@ -63,7 +82,7 @@ npm test          # 先构建再跑全部测试脚本
 |---|---|
 | `const.js` | 设置命名空间、滑杆档位、基准尺寸 `Z`、配色 `C` |
 | `runtime.js` | 宿主给的 react（**只有画界面的模块才 import 它**） |
-| `net.js` | 五个路由的地址 + `getJson` / `postJson` / `warn`；直连被围栏拒了改走 `/remote`（`apiPrefix()` 供 CSS url 用）|
+| `net.js` | 路由前缀 `API` + `getJson` / `postJson` / `warn`；直连被围栏拒（401 / 403）了改走 `/remote` 重试一次，成了就钉住（`apiPrefix()` 供 CSS url 用，`iconUrl` 靠它）|
 | `theme.js` | 现在是亮色还是暗色（读宿主 `body[data-ds-dark-theme]`） |
 | `pointer.js` | 这块屏能不能悬停（`useHover`）、手指戳一下算什么（`tapNext`）、WebKit 必补的样式表 |
 | `labels.js` | 节点上的用户标注：改名 + 收藏 + 收藏图标 / 颜色（落盘在 host 的 labels.json，localStorage 只是缓存）；Unicode 最近 15 个也在这里，只存 localStorage |
@@ -85,7 +104,14 @@ npm test          # 先构建再跑全部测试脚本
 | `ui-settings.js` | 设置卡片 |
 | `rail.js` | 树本体；连线颜色 `lineInk`、省略段 `n` / 分支 N 标识和省略点都从这里画；展开分支从连接线顶端拐出（`branchTop`），折叠 N 的横线同高而 N 留在半行；折叠列表用 `foldAnchor` 贴标记打开，无表头、悬停自动收起，并与节点详情卡共用热座；折回热区在父行被窗口裁掉时改挂到分支头节点上；`markVisited` 统一记录点击足迹 |
 | `pure.js` | 离线测试出口 `__pure` |
-| `apply.js` | 宿主 API 转调层 + 挂 slot |
+| `apply.js` | 宿主 API 转调层 + 挂 slot；两代宿主的浏览器半分岔也在这里（`uiWorkspace.openSession` / `uiSession.sessionStatus`，用 `ctx.inject` 可选接，接不上走 0.1.5 的老路）|
+| `pure.js` | 离线测试出口 `__pure`（**纯函数和组件都挂在这张表里**，加一行就能被测到） |
+
+`hooks.js` 是浏览器半最大的一块（700 行上下），里面不止"拉数据"：`hideNativeRail` / `installBand`
+是往宿主 DOM 上贴的样式与带子，`useChatBox` 量聊天区，`useActiveTurn` + `pinActiveTurn` /
+`settlePin` 是"现在看到的是第几轮"和点节点后的钉住，`listStamp` / `settleDelay` / `rewindRetryDelay`
+决定什么时候重拉，收藏星点与未读光环的动效（`STAR_ANIM` / `READ_ANIM` / `readPhase`）也在这里。
+动它之前先确认要改的是哪一段 —— 这一段的名字就写在函数名上。
 
 ---
 
@@ -96,7 +122,7 @@ npm test          # 先构建再跑全部测试脚本
 | 加一项设置 | `src/host/settings.js` 的 schema + `src/client/settings-model.js` 的 `FIELDS` |
 | 加一个压缩 / 摘要形状 | `src/client/shapes.js` 的 `SHAPE_DEFAULTS` + `settings-model.js` 的 `SHAPE_ROWS` + host schema |
 | 加一个颜色 + 线型角色（比如"出错的那一轮"） | `shapes.js` 的 `PALETTE` / `LINE_DEFAULTS` / `ROLES` + `settings-model.js` 的 `INK_ROWS` + host schema |
-| 加一个 HTTP 路由 | `index.js` 里一个 `route(ctx, '/xxx', {GET, POST})`，逻辑放进对应的 `src/host/*.js` |
+| 加一个 HTTP 路由 | `index.js` 里一个 `route(ctx, '/xxx', {GET, POST})`，逻辑放进对应的 `src/host/*.js`；浏览器半在 `net.js` 里加调用；§1 那张路由表同步补一行 |
 | 加一种改树形的动作 | `src/client/tree.js` 的 `shapeOps` 加一条 + `src/host/shape.js` 的 `reshape` 认它 |
 | 加一个浏览器半的模块 | 新建 `src/client/xxx.js` + 往 `build.mjs` 的 `PARTS` 里登记（不登记会**直接报错**，不会静默） |
 | 加一个纯函数并想测它 | 写完往 `src/client/pure.js` 的 `__pure` 里加一行 |
@@ -107,6 +133,7 @@ npm test          # 先构建再跑全部测试脚本
 | 改 rail → 侧栏联动 / 选中卡样式 | `rail.js` 的节点 `onMouseEnter` + `panel-bridge.js` 的 `publishPanelFocus`；滚动到第四张、展开和 `#58a6ff` 蓝框在 `local-panel.js`；测试：`test-local-panel.mjs` |
 | 加一个画界面的模块 | 同上建 part；还要登记进 `tools/lint.mjs` 的 `UI_PARTS`（不登记 lint 报错：纯函数文件不许 import react）；组件也挂进 `__pure` 好用 react-lite 测 |
 | 加一个测试文件 | `tests/test-<名字>.mjs`，`tests/run.mjs` 按文件名自动发现，不用登记；以 `report()` 收尾（lint 盯着） |
+| 加一个轮要旨 / 话题数据源 | host 侧放 `src/host/turn-hdl.js`（只读 SQLite，fail-open）或 `src/host/ca-topics.js`（JSONL sidecar）旁边，别混进 `outline.js`；挂到轮次上走 `withTurnHdl` / `applyTopicStarts`，测试各自有 `test-turn-hdl.mjs` / `test-ca-fold.mjs` |
 
 ---
 
@@ -117,8 +144,9 @@ npm test          # 先构建再跑全部测试脚本
    构建会指名道姓告诉你是哪两个文件撞了。
 3. **`import` 要写全。** 漏了的话 bundle 照样能跑（同一个作用域），但 node 单独
    import 那个文件时会炸。构建会把漏掉的 import 列出来提醒（只提醒，不拦着）。
-4. **纯函数不 import `runtime.js`。** 碰了 react 就没法离线测了。
-   一个模块要是既要算又要画，先想想是不是该拆成两半。
+4. **纯函数不 import `runtime.js`。** 碰了 react 的模块走 `UI_PARTS` 那条路，纯函数文件一律不碰
+   （lint 会报）。一个模块要是既要算又要画，先想想是不是该拆成两半 —— 拆出来的纯函数
+   才进得了 `__pure`，也才能被 react-lite 之外的地方复用。
 5. **写盘走 `atomicWrite`，读 JSON 走 `readJsonFile`**（`src/host/paths.js`）。
 6. **出错一律 `{error: string}`**：host 的 `http.js` 和浏览器的 `net.js` 两边都认这个字段。
 7. **`src/host/rewind.js` 顶上那段警告照做**：会话在跑就一个字节都不读。
@@ -138,6 +166,8 @@ npm test          # 先构建再跑全部测试脚本
 - 改设置卡片 → `ui-settings.js`
 - 改撤回 → `rewind.js`
 - 改触摸／Safari 上的行为 → `pointer.js`（判据和两张样式表只此一份）
+- 改"现在看到的是第几轮"、重拉时机、带子 / 原生导轨的样式 → `hooks.js`
+- 改轮要旨（`turn_hdl`）→ `src/host/turn-hdl.js`；改话题边界 → `src/host/ca-topics.js`（读）+ `rail.js` / `graph.js`（画）
 
 三个文件是**公共地**，改之前先问一句是不是真的非改不可：
 
@@ -196,6 +226,10 @@ node tests/test-card.mjs        # 单跑一个文件（之前记得 npm run buil
 | 纯函数 | 其余 `tests/test-*.mjs` | 建图、省略、几何、折叠、撤回、合并、HTTP 外壳、生命周期…… |
 | 组件交互 | `tests/test-card.mjs`、`tests/test-ui-settings.mjs`、`tests/test-marks.mjs` | 组件用 `tests/kit/react-lite.mjs`（极简 react）+ `tests/kit/dom-lite.mjs`（假 DOM）真的挂起来，派事件看回调；三层图例与话题开关在 `test-marks.mjs` |
 | 折叠标识 | `tests/test-fold-tree.mjs`、`tests/test-marks.mjs` | gap label 的 `n`、`branchMarkText` 的 N、字号 8–20 的边界；模型与渲染文案各钉一头 |
+
+当前共 **31 个测试文件**（`node tests/run.mjs --list` 现查现数，别照抄这个数字）。
+`test-branch.mjs` / `test.mjs` / `test-rewind.mjs` 要读真实会话日志，找不到就自己跳过；
+`test-turn-hdl.mjs` 用假库句柄测，不碰真实 SQLite。完整清单见 AGENTS.md §3。
 
 共用的东西都在 `tests/test-kit.mjs`：
 

@@ -1,5 +1,5 @@
 /**
- * 三个路由共用的壳：读 body、发 JSON、报错怎么变成状态码。
+ * 五条路由共用的壳：读 body、发 JSON、报错怎么变成状态码。
  *
  * 【为什么单独一份】以前三个 `webServer.register` 各自写了一遍
  * "`for await` 收 chunk → `JSON.parse` → try/catch → `writeHead`"，

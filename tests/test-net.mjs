@@ -1,7 +1,7 @@
 /**
  * 浏览器半和 host 半之间那条线（src/client/net.js）的用例。
  *
- * 【为什么要测这个】host 半的三条路由现在问宿主的 `connection` 要判决，那道闸是
+ * 【为什么要测这个】host 半的五条路由现在问宿主的 `connection` 要判决，那道闸是
  * **loopback-only** 的。手机在局域网里开的页面，Host 是局域网 IP，直连必然被拒 ——
  * 于是 `net.js` 要在被拒时改走 `remote-web-ui` 的 `/remote` 通道。
  *

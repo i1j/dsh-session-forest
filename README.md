@@ -30,7 +30,9 @@ dsh plugin --profile web add github:YOUR_GITHUB/dsh-session-forest
 Replace `YOUR_GITHUB` with the repository owner; for local development use
 `link:<absolute path to the repository>`.
 
-Refresh your browser and it's live — no dsh restart, no other plugins needed.
+Refresh your browser and it's live — no dsh restart, no other plugins needed. If CA-slim
+(`ca-op-slim`) is installed, compression/summary shapes, topic creases and per-turn summaries
+appear on their own; without it you simply lose those extras.
 
 To remove it: `dsh plugin --profile web remove dsh-session-forest`. It also shows up under
 **Installed** in the plugin market, where the toggle turns it on and off in about a second.
@@ -126,12 +128,16 @@ The rail shows **shapes, colors and line styles only, no labels**. Shape and sta
 
 The hover card explains L2 / L1 / native compaction; the rail itself stays text-free.
 For any turn where CA generated a per-turn `turn_hdl`, the hover card and fold list use it and fall back to the original prompt. The card title gets its own line (up to two lines), so status chips and buttons no longer squeeze it to a dozen characters. The local detail card's question line always shows the original prompt; the summary never replaces it.
+`turn_hdl` is optional data: without CA-slim, or when its database cannot be read, everything
+else works exactly the same — you just don't get per-turn summaries.
 
 ## Make it yours
 
 <img src="docs/settings.png" alt="Settings card" width="470" align="right">
 
-**Settings → Plugins → Session forest**.
+Two entries edit the same config: on the desktop app (0.2) the **Session forest** section in the
+settings sidebar; on web (0.1.5) **Settings → Plugins → Session forest**. The generic form the
+desktop plugin page generates from the schema works too.
 
 **Row height**, **dot size**, **lane width**, **icon size** and **wheel step** are
 independent pixel/step values set with `<` / `>` or by typing a number; there is
@@ -140,7 +146,7 @@ unlimited): the wheel moves the window's start through the row index instead of
 enlarging it. Clicking a node jumps to that turn. The **︾** button at the
 bottom-right returns to the latest turn of the **whole tree**; the host's own
 return only goes to the latest turn of the current branch. A cut top has no text hint and no fade; nodes keep
-normal size and opacity. `railBand` is an upper bound and shrinks to the tree's
+normal size and opacity. **Tree band width** is an upper bound and shrinks to the tree's
 actual width. **Tip delay** (default 250 ms) controls how long the pointer must
 rest on a node or `n` before the detail card / fold list opens; **tip opacity**
 (default 66%) controls their background, so lowering it shows more of the tree
@@ -170,7 +176,7 @@ click folds one branch, so multiple open branches are folded one at a time,
 with no extra `−` glyph; folding also removes the subtree's omission segments
 instead of leaving a stray `n` at the bottom.
 If the window top lands on a branch head's next row, the window lifts one row to
-keep the head and hide the `…n…` instead. `maxBranchColumns` is enforced against real columns; over-budget
+keep the head and hide the `…n…` instead. **Max open columns** (default 5, 0 = no limit) is enforced against real columns; over-budget
 automatic branches fall back to the vertical-connector spur + count, while manual branches and the current
 chain may exceed. Root nodes are their own node type with separate shape/icon
 settings; color and line style follow the current path.
@@ -180,7 +186,9 @@ right below it; 0 follows the global value. Normal / L2 / L1 / compact / empty /
 root each have their own override.
 
 **Fold sidebar by conversation** switches the session list back to the host's
-flat layout, one row per branch, when turned off. **Show topic boundary** is on
+flat layout, one row per branch, when turned off. **Pin current path to right column** (on by
+default) keeps the chain from the root to the tree's latest question in the rightmost column.
+**Show topic boundary** is on
 by default; turning it off hides the fold mark and restores the cut edge, so the
 tree reads as one continuous chain.
 
@@ -213,15 +221,46 @@ settings. Once starred, clicking the tip icon opens a compact icon-only picker
 - up to five recent Unicode icons, skipped when there are none;
 - the default image, only when one exists.
 
-Names, favorites, icons and colors are all stored on the dsh side, so they
-follow you to another browser or your phone.
-- **A color** — 6 presets, a reset swatch, a color picker, or a typed hex value
+Names, favorites, icons and colors are all stored on the dsh side
+(`$DSH_HOME/plugins/dsh-session-forest/labels.json`), so they follow you to another
+browser or your phone — only the recent-Unicode list is kept in the browser.
+
+## Where it keeps things
+
+The plugin only writes inside its own directory under the dsh home (`$DSH_HOME`, or `~/.dsh` when
+unset); leaving those behind after uninstalling is harmless:
+
+| File | What |
+|---|---|
+| `plugins/dsh-session-forest/shape.json` | which sessions belong to the same tree, which branches were split off |
+| `plugins/dsh-session-forest/labels.json` | names, favorites, favorite icons and colors |
+| `plugins/dsh-session-forest/icons/` | custom node images (PNG, file name is a content hash; at most 200 kept) |
+
+Two things reach other people's files, and only when the other plugin is installed: with
+dsh-claude it writes a branch's sidecar early (the same file that plugin writes anyway); the
+CA-slim summaries, topic boundaries and the host's own session logs are **read only**.
+
+**It never writes your session logs.** The tree is recomputed every time from lineage, the logs
+and those sidecars, so uninstalling the plugin loses nothing — and there is no data to migrate.
+
+## Known limits
+
+- A branch forked while its parent session is **running** starts without the inherited memory for
+  a few seconds (the branch and the tree are still correct). dsh-claude reads its sidecar once at
+  startup; the fix-up has to wait until the parent goes idle.
+- Past 200 custom images the least recently used ones are dropped (loading an image refreshes its
+  timestamp, so images in use stay near the front); a dropped node falls back to a plain shape and
+  re-uploading fixes it.
+- Branches on Claude Code keep their memory only with a `forkSession` patch to dsh-claude — see
+  [AGENTS.md](AGENTS.md) §4 item 6.
 
 ---
 
 Using Claude Code through dsh-claude? Read the note in [AGENTS.md](AGENTS.md) first.
 
-Want to hack on it? [AGENTS.md](AGENTS.md)
+Want to hack on it? [AGENTS.md](AGENTS.md). Construction, design and testing live in
+[docs/dev/ARCHITECTURE.md](docs/dev/ARCHITECTURE.md), [docs/dev/DESIGN.md](docs/dev/DESIGN.md) and
+[docs/dev/WORKFLOW.md](docs/dev/WORKFLOW.md).
 
 ## Origin
 
