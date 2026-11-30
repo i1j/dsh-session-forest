@@ -54,13 +54,15 @@ console.log('用例 3：上下限 —— 滑杆的档位表不许超出 schema �
 	const row = SETTINGS_SCHEMA.dict.rowSpacing.meta
 	const depth = SETTINGS_SCHEMA.dict.visibleDepth.meta
 	const dot = SETTINGS_SCHEMA.dict.dotSize.meta
-	const lane = SETTINGS_SCHEMA.dict.laneWidth.meta
+	const lane = SETTINGS_SCHEMA.dict.laneSpacing.meta
+	const legacyLane = SETTINGS_SCHEMA.dict.laneWidth.meta
 	const icon = SETTINGS_SCHEMA.dict.iconSize.meta
 	const columns = SETTINGS_SCHEMA.dict.maxBranchColumns.meta
 	check(row.min === pure.ROW.min && row.max === pure.ROW.max, `rowSpacing：host ${row.min}..${row.max}，浏览器 ROW ${pure.ROW.min}..${pure.ROW.max}`)
 	check(depth.max === pure.ROWS.max, `visibleDepth：host max ${depth.max}，浏览器 ROWS.max ${pure.ROWS.max}`)
 	check(dot.min === pure.DOT.min && dot.max === pure.DOT.max, `dotSize：host ${dot.min}..${dot.max}，浏览器 DOT ${pure.DOT.min}..${pure.DOT.max}`)
-	check(lane.min === pure.LANE.min && lane.max === pure.LANE.max, `laneWidth：host ${lane.min}..${lane.max}，浏览器 LANE ${pure.LANE.min}..${pure.LANE.max}`)
+	check(lane.min === pure.LANE.min && lane.max === pure.LANE.max, `laneSpacing：host ${lane.min}..${lane.max}，浏览器 LANE ${pure.LANE.min}..${pure.LANE.max}`)
+	check(legacyLane.default === 17, `旧 laneWidth 还留在 schema 里，默认值该保持 17，实际 ${legacyLane.default}`)
 	check(icon.min === pure.ICON.min && icon.max === pure.ICON.max, `iconSize：host ${icon.min}..${icon.max}，浏览器 ICON ${pure.ICON.min}..${pure.ICON.max}`)
 	check(columns.max === pure.BRANCH.colsMax, `maxBranchColumns：host max ${columns.max}，浏览器 ${pure.BRANCH.colsMax}`)
 	const tipDelay = SETTINGS_SCHEMA.dict.tipDelay.meta

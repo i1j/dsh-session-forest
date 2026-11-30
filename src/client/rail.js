@@ -17,7 +17,8 @@ import { RAIL_MARK, STAR_ANIM_MS, hideNativeRail, installStarAnimation, nextRead
 import { useColorScheme } from './theme.js'
 import { foldReport, useSidebarFold } from './sidebar.js'
 import { TAPPABLE, overRail, tapNext, useHover } from './pointer.js'
-import { branchMarkText, dotPxOf, iconSizeOf, laneWidthOf, rowPitchOf, rowSpacingOf, summaryFontOf, themeFrom, tipBackgroundOf, tipDelayOf, topicBoundaryOn, visibleRows } from './settings-model.js'
+import { branchMarkText, dotPxOf, iconSizeOf, laneSpacingOf, rowPitchOf, rowSpacingOf, summaryFontOf, themeFrom, tipBackgroundOf, tipDelayOf, topicBoundaryOn, visibleRows } from './settings-model.js'
+import { SUMMARY_SOURCE_DEFAULT, turnSummaryOf } from './summary.js'
 import { CARD_MARK, Detail } from './ui-detail.js'
 import { LocalPanel, cardHeaderText } from './local-panel.js'
 import { panelHoverLabel, publishPanelFocus, publishPanelState, subscribePanelHover } from './panel-bridge.js'
@@ -27,14 +28,42 @@ import { panelHoverLabel, publishPanelFocus, publishPanelState, subscribePanelHo
  * 不把 L1 / L2 / 压缩 / 话题状态塞进来；那些在导轨形状和详情卡里表达。
  * @param entry - 轮次大纲
  * @param no - 全局节点编号；缺省用 turn
+ * @param source - 设置里的摘要来源：prompt（默认）/ hdl / 第三方 provider id
  * @returns 单行文本
  */
-export function foldItemText(entry, no) {
-	const source = entry === undefined || entry === null ? {} : entry
-	const label = typeof source.turnHdl === 'string' && source.turnHdl.trim() !== ''
-		? source.turnHdl.trim()
-		: (source.prompt || '（没有提问摘要）')
-	return '#' + (no === undefined ? source.turn : no) + ' ' + label
+export function foldItemText(entry, no, source = SUMMARY_SOURCE_DEFAULT) {
+	const item = entry === undefined || entry === null ? {} : entry
+	const label = turnSummaryOf(item, source) || '（没有提问摘要）'
+	return '#' + (no === undefined ? item.turn : no) + ' ' + label
+}
+
+/**
+ * 折叠列表一行前面的节点图标：形状、颜色、线型都来自导轨同一份 `look`
+ *（Rail 里的 `lookOf`），所以展开前后看到的是同一颗节点，不是另画一套摘要图标。
+ * 这里只少了连线、标记、编号和悬停放大。
+ * @param node - 被折叠的节点
+ * @param look - 已解析的形状 / 皮肤 / 线型；见 Rail 的 `lookOf`
+ * @param size - 导轨上这颗节点的直径
+ * @param stroke - 描边宽度
+ * @param iconPx - 单字符图标的字号
+ * @param hotspot - 是不是最后一次点开的节点
+ * @returns 图标元素
+ */
+export function foldItemIcon(node, look, size, stroke, iconPx, hotspot) {
+	const width = Math.max(size, drawnWidth(look.shape, size))
+	const dot = h('span', {
+		key: 'dot',
+		style: Object.assign(
+			{ position: 'relative', display: 'inline-block', flex: '0 0 auto' },
+			dotStyle(look.compression, node.active === true, false, size, look.focused, look.theme, undefined, look.star, look.shape, look.line, look.star === undefined ? look.skin : undefined, hotspot === true),
+		),
+	}, dotInside(look.shape, size, look.skin, stroke, look.line === 'dashed', undefined, iconPx))
+	return h('span', {
+		key: 'icon',
+		'data-fold-icon': '1',
+		'aria-hidden': 'true',
+		style: { position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: '0 0 auto', width: `${width}px`, height: `${size}px`, overflow: 'visible' },
+	}, dot)
 }
 
 /** 树本体。 */
@@ -68,7 +97,7 @@ export function Rail(props) {
 	// 没改过的颜色跟着配色方案 + 明暗走，改过的钉死（见 themeFrom）
 	const theme = themeFrom(tuned, settings.user)
 	const dotBase = dotPxOf(tuned)
-	const laneBase = laneWidthOf(tuned)
+	const laneSpacing = laneSpacingOf(tuned)
 	const iconSizeFor = (state) => iconSizeOf(tuned, state)
 	// 0.1.5 直接给 current，0.2 要从列表项的 retainedBy 里找（tree.js 的 currentOf）
 	const current = currentOf(listState)
@@ -636,6 +665,26 @@ export function Rail(props) {
 		if (node.kind === 'empty') return specialShapeOf('empty', theme, span)
 		return compressionShapeOf(compressionStateOf(node), theme, span)
 	}
+	/**
+	 * 这颗节点此刻的形状 / 皮肤 / 线型 / 图标字号来源。导轨和折叠列表共用这一份，
+	 * 展开前后才不会一个圆点、一个五角星，或者颜色对不上。
+	 * @param node - 图节点
+	 * @param span - 自定义字最多摊几倍宽
+	 * @param focused - 是否正看着这一轮；缺省按聊天当前位置判断
+	 * @returns 画这颗节点要的全部输入
+	 */
+	const lookOf = (node, span, focused) => {
+		const isFocused = focused === undefined ? isFocusedNode(node, activeTurn) : focused
+		const state = stateOf(node)
+		const compression = compressionStateOf(node)
+		const star = favorites.has(node.key)
+			? Object.assign(starSkin(isFocused, favStyleOf(node.key), favColors[node.key], theme, span), { keepShape: favoriteTintOnly })
+			: undefined
+		const iconState = star === undefined ? (node.root === true ? 'treeRoot' : compression) : 'favorite'
+		const shape = star === undefined ? shapeAt(node, span) : star.shape
+		const skin = star === undefined ? inkFor(state, isFocused, theme) : star
+		return { theme, state, focused: isFocused, compression, star, iconState, shape, skin, line: lineOf(state, theme) }
+	}
 	/** 卡片悬停时贴在节点旁边的 tip：只拼编号 / 压缩 / 话题，不读正文。 */
 	const panelTipOf = (node) => {
 		if (node.entry === undefined) return ''
@@ -719,7 +768,7 @@ export function Rail(props) {
 	// 加这个是因为"某些点莫名变白"这类问题光看代码猜不出来，
 	// 而每猜错一轮都要 用户 重启一次。
 	installDiagnostics({
-		current, cwd, activeTurn, view, dotBase, laneBase, tuned, settings, picked, archived,
+		current, cwd, activeTurn, view, dotBase, laneSpacing, tuned, settings, picked, archived,
 		radiusText: `${windowRows === 0 ? '不限制' : windowRows + ' 行'} / 容量 ${capacity} 行 / 行间距 ${rowSpacing}px（行高 ${rowHeight}px）`,
 		nodes: graph.nodes,
 		sessionCount: (listState.ids || []).length,
@@ -745,7 +794,10 @@ export function Rail(props) {
 	}
 	// 先算"自然宽度"，再把带子收缩到它：树窄的时候不该继续占 240px 的空白。
 	// 只有 graph / 设置 / 窗口变化才重算；滚轮和 hover 不会让带子来回跳。
-	const sizes = { dot: dotBase, lane: laneBase, hit: Math.max(dotBase * 2, laneBase) }
+	// ⚠️ sizes.lane 是**列间距**；实际列距由 railLayout 加上最宽形状的宽度算出来。
+	// ⚠️ hit 不能跟着列间距长：命中区变宽会跟着抬高第 0 列的 edge，横向不够时反而把
+	//    用户调大的列距压得更窄。它只跟点径有关。
+	const sizes = { dot: dotBase, lane: laneSpacing, hit: Math.max(Z.hit, dotBase * 2) }
 	const natural = railLayout(box, 100, Math.max(1, view.rows), graph.maxColumn, widestOf, undefined, rowHeight, sizes)
 	const wantedBand = bandDrag !== null
 		? bandWidth(bandDrag, box.width)
@@ -1077,19 +1129,17 @@ export function Rail(props) {
 		}
 		// 收藏过的点整个换成黄色五角星。收藏和"角色"（普通/当前/压缩/空）正交，
 		// 所以这里是**盖在上面**的一层：形状和颜色都让给 star，别的一概不动。
-		const star = favorites.has(node.key) ? Object.assign(starSkin(isFocused, favStyleOf(node.key), favColors[node.key], theme, spanFor(node, size)), { keepShape: favoriteTintOnly }) : undefined
-		// 三角这类多边形、以及自定义的字，方框画不出来，得往里放东西
-		const state = stateOf(node)
-		const compression = compressionStateOf(node)
-		const iconState = star === undefined ? (node.root === true ? 'treeRoot' : compression) : 'favorite'
-		const drawnShape = star === undefined ? shapeAt(node, spanFor(node, size)) : star.shape
+		// 三角这类多边形、以及自定义的字，方框画不出来，得往里放东西。
+		const look = lookOf(node, spanFor(node, size), isFocused)
+		const { star, compression, iconState } = look
+		const drawnShape = look.shape
 		// 字框在自己那块地盘里可能不居中（贴着导轨右缘、或者邻居那边挤）：挪多少交给 glyphBoxStyle。
 		// 单字符图标例外：它是点，必须钉在列心，旁支行的地盘再窄也不借位。
 		const placed = boxOf(node)
 		const shift = placed !== undefined && !(drawnShape.glyph !== undefined && drawnShape.icon === true) ? placed.shift : 0
 		const shape = shift === 0 ? drawnShape : Object.assign({}, drawnShape, { shift })
-		const skin = star === undefined ? inkFor(state, isFocused, theme) : star
-		const line = lineOf(state, theme)
+		const skin = look.skin
+		const line = look.line
 		const isHotspot = hotspot !== null && hotspot === node.key
 		// 列距压到比这个形状还窄时等比缩小（见上面 fitOf）；没压时 drawn === size
 		const drawn = size * fitOf(node, size)
@@ -1298,19 +1348,19 @@ export function Rail(props) {
 		}
 		const item = (one, index) => {
 			const entry = one.entry
-			if (entry === undefined) {
-				const text = one.session.title || one.session.id
-				return h('button', { key: 'f' + index, type: 'button', style: { display: 'block', width: '100%', padding: '4px 6px', border: 0, borderTop: index === 0 ? 0 : '1px solid ' + C.line, background: 'transparent', color: C.text, textAlign: 'left', font: '11px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, onClick: () => openTarget(one), title: text }, text)
-			}
-			// 节点列表只留「编号 + 摘要」；L1 / L2 / 压缩 / 话题这些状态牌
+			// 列表只留「图标 + 编号 + 摘要」；L1 / L2 / 压缩 / 话题这些状态牌
 			// 在导轨形状和详情卡里已经表达过，列表里再塞一遍只会挤掉摘要。
-			const text = foldItemText(entry, one.no)
+			// 图标走和导轨同一个 lookOf / dotStyle，所以展开前后形状、颜色、线型一致。
+			const text = entry === undefined ? (one.session.title || one.session.id) : foldItemText(entry, one.no, tuned.summarySource)
+			const size = dotSizeOf(compressionStateOf(one), dotBase)
+			const look = lookOf(one, spanAt(size), focusKey === undefined ? undefined : one.key === focusKey)
+			const icon = foldItemIcon(one, look, size, (1.5 * size) / dotBase, iconSizeFor(look.iconState), hotspot !== null && hotspot === one.key)
 			return h('button', {
 				key: 'f' + index, type: 'button',
-				style: { display: 'block', width: '100%', padding: '4px 6px', border: 0, borderTop: index === 0 ? 0 : '1px solid ' + C.line, background: 'transparent', color: C.text, textAlign: 'left', font: '11px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+				style: { display: 'flex', alignItems: 'center', gap: '6px', width: '100%', padding: '4px 6px', border: 0, borderTop: index === 0 ? 0 : '1px solid ' + C.line, background: 'transparent', color: C.text, textAlign: 'left', font: '11px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', cursor: 'pointer', overflow: 'hidden' },
 				onClick: () => openTarget(one),
 				title: text,
-			}, text)
+			}, [icon, h('span', { key: 'text', style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, text)])
 		}
 		// fixed 坐标：列表锚在标记旁边，而不是跟着 shell 的局部原点跑到左上角。
 		// 列表贴着标记打开：横向用 foldAnchor 锚在标记边缘，纵向只下移几像素。
@@ -1445,6 +1495,7 @@ export function Rail(props) {
 			parts,
 			h(Detail, {
 				tipBackground,
+				summarySource: tuned.summarySource,
 				node: hover ? hover.node : null,
 				y: hover ? hover.y : 0,
 				detachable: hover !== null && hover.node.canDetach === true,

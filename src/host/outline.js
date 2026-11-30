@@ -17,6 +17,20 @@
 /** 提问预览截断长度。宿主 turnOutline 也是这个量级，保持一致。 */
 export const PREVIEW_MAX = 64
 
+/**
+ * 用户提问的首句，超长再按 PREVIEW_MAX 截断。
+ * 默认摘要来源就是它；不依赖 CA / 任何外部插件。
+ * @param text - 原始提问
+ * @param max - 最大字数
+ * @returns 首句（压缩空白后）
+ */
+export function firstSentence(text, max = PREVIEW_MAX) {
+	const normalized = String(text === undefined || text === null ? '' : text).replace(/\s+/g, ' ').trim()
+	if (normalized === '') return ''
+	const stop = normalized.search(/[。！？!?；;]/)
+	return (stop >= 0 ? normalized.slice(0, stop) : normalized).slice(0, max)
+}
+
 /** 局部细节卡用的提问上限。 */
 /**
  * 取一条消息的首段纯文本。
@@ -148,8 +162,10 @@ export function compressionKindOf(event) {
 	const data = event && event.data
 	const source = data && data.source
 	if (source && source.kind === 'compact-checkpoint') return 'compact'
-	if (source && source.kind === 'ca-op-slim') {
-		const fold = typeof source.fold === 'string' ? source.fold.toLowerCase() : ''
+	// 自选接口：任何 provider 只要在 surface replace 的 source 上标了 fold=l1/l2，
+	// 就按模型侧折叠处理。CA-slim 只是其中一种，不再写死 source.kind === 'ca-op-slim'。
+	if (source && typeof source.fold === 'string') {
+		const fold = source.fold.toLowerCase()
 		if (fold === 'l2') return 'fold-l2'
 		if (fold === 'l1') return 'fold-l1'
 	}
@@ -286,7 +302,7 @@ export function foldOutline(events) {
 					// 要的正是它，不是 turn/start 的 seq —— turn/start 落在区间起点之前。
 					current.promptSeq = event.seq
 					const prompt = textOf(data).replace(/\s+/g, ' ').trim()
-					current.prompt = prompt.slice(0, PREVIEW_MAX)
+					current.prompt = firstSentence(prompt)
 					current.promptFull = prompt
 					// 桥接类 provider 的压缩兼容：走 dsh-claude 时 `/compact` 不会被 dsh 的
 					// 命令分发拦下，而是当普通提示词发给外部引擎，压缩全程在引擎内部

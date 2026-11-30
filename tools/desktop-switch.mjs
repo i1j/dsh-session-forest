@@ -22,11 +22,23 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const home = process.env.DSH_HOME || '<DSH_HOME>'
+const home = process.env.DSH_HOME
+const app = process.env.DSH_DESKTOP_APP
+if (home === undefined || home === '' || app === undefined || app === '') {
+	console.error('需要设置 DSH_HOME 和 DSH_DESKTOP_APP（桌面版 home 与安装目录）')
+	process.exit(2)
+}
 const profile = join(home, 'profiles', 'desktop')
-const app = process.env.DSH_DESKTOP_APP || '<DSH_DESKTOP_APP>'
 const electron = join(app, 'DeepSeek Harness.exe')
-const pnpm = join(app, 'resources', 'runtime', 'pnpm', 'bin', 'pnpm.mjs')
+const pnpmCandidates = [
+	join(app, 'resources', 'runtime', 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs'),
+	join(app, 'resources', 'runtime', 'pnpm', 'bin', 'pnpm.mjs'),
+]
+const pnpm = pnpmCandidates.find((path) => existsSync(path))
+if (pnpm === undefined) {
+	console.error(`找不到桌面版自带的 pnpm，试过：\n${pnpmCandidates.join('\n')}`)
+	process.exit(2)
+}
 const NAME = 'dsh-session-forest'
 
 const mode = process.argv[2]
@@ -34,7 +46,7 @@ if (!['status', 'local', 'npm'].includes(mode)) {
 	console.error('用法：node tools/desktop-switch.mjs status | local | npm')
 	process.exit(2)
 }
-for (const [what, path] of [['桌面 profile', profile], ['桌面版程序', electron], ['自带 pnpm', pnpm]]) {
+for (const [what, path] of [['桌面 profile', profile], ['桌面版程序', electron]]) {
 	if (!existsSync(path)) {
 		console.error(`找不到${what}：${path}（用 DSH_HOME / DSH_DESKTOP_APP 指过去）`)
 		process.exit(2)

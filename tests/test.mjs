@@ -28,7 +28,7 @@ import zlib from 'node:zlib'
 import path from 'node:path'
 import { foldOutline, __test } from '../index.js'
 
-const HOME = process.env.DSH_HOME || '<DSH_HOME>'
+const HOME = process.env.DSH_HOME || process.env.DSH_HOME_REAL || ''
 const PRINT = process.argv.includes('--print')
 
 // ===== 第 1 步：读盘 =====
@@ -73,8 +73,9 @@ function readSession(file) {
  * @returns {sessions, archived}
  */
 function collect(cwdFilter) {
-	const root = path.join(HOME, 'sessions')
 	const sessions = []
+	if (HOME === '') return { sessions, archived: new Set() }
+	const root = path.join(HOME, 'sessions')
 	if (!fs.existsSync(root)) return { sessions, archived: new Set() }
 	// ⚠️ 读 dsh-claude 的旁车会打断正在跑的那一轮（Windows 上开着读句柄，对面的
 	//    原子写 rename 就是 EPERM，整轮判失败 —— src/host/rewind.js 有完整说明）。
@@ -159,7 +160,9 @@ async function main() {
 	const { sessions, archived } = collect('')
 	console.log(`读到 ${sessions.length} 个会话，其中 ${sessions.filter((s) => archived.has(s.id)).length} 个已归档\n`)
 	if (sessions.length === 0) {
-		console.log(`跳过：${HOME}/sessions 下没有可读会话（设 DSH_HOME 或 DSH_HOME_REAL 指到真实 home）`)
+		console.log(HOME === ''
+			? '跳过：未设置 DSH_HOME / DSH_HOME_REAL，读不到真实会话'
+			: `跳过：${HOME}/sessions 下没有可读会话（设 DSH_HOME 或 DSH_HOME_REAL 指到真实 home）`)
 		report()
 	}
 

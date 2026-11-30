@@ -44,7 +44,9 @@ const FIELDS = {
 	maxBranchColumns: Schema.natural().max(20).default(5).description('最多展开几列；超出的自动分支折成 -N，0 = 不限制'),
 	wheelStep: Schema.natural().min(1).max(20).default(3).description('导轨滚轮一次移动几行'),
 	dotSize: Schema.natural().min(6).max(20).default(11).description('普通圆点直径（像素）'),
-	laneWidth: Schema.natural().min(10).max(40).default(17).description('列距（像素）；形状更宽时会自动让位'),
+	laneSpacing: Schema.natural().min(2).max(40).default(6).description('列间距（像素）；实际列距 = 列间距 + 最宽形状的宽度'),
+	// 旧版列距：只为了让已经写进 profile 的旧配置还能通过 schema，运行时完全忽略。
+	laneWidth: Schema.natural().min(10).max(40).default(17).description('旧版列距（已废弃，忽略）'),
 	iconSize: Schema.natural().min(8).max(32).default(13).description('单个 Unicode / emoji 图标的绝对字号（像素）'),
 	// 0 = 跟随 iconSize。只在该状态形状是单字符图标时有意义。
 	plainIconSize: Schema.natural().max(32).default(0).description('普通轮 Unicode 图标字号；0 = 跟随全局'),
@@ -59,6 +61,7 @@ const FIELDS = {
 	sidebarFold: Schema.boolean().default(true).description('左侧会话列表按会话森林折叠：一棵树一行，分支收在树头底下'),
 	pinCurrentPath: Schema.boolean().default(true).description('始终把从根到本树最后一次提问的路径固定在最右列；关掉后按焦点链 / 同会话延续选主干'),
 	showTopicBoundary: Schema.boolean().default(true).description('显示话题边界：切换处的折痕与断边；关掉后按连续对话链画'),
+	summarySource: Schema.string().default('prompt').description('轮摘要来源：prompt = 用户提问首句（默认）；hdl = CA 轮要旨；其它值 = 摘要插件注册的 provider id'),
 	// 形状一维：只表达压缩 / 摘要状态。
 	plainShape: Schema.string().default('square').description('普通轮的 CSS 基准形状（没有被压缩或摘要）'),
 	plainChar: Schema.string().default('').description('普通轮的 Unicode 覆盖；空 = 不用'),

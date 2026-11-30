@@ -1,8 +1,16 @@
 {
   "name": "dsh-session-forest",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Session forest for DeepSeek Harness: every branch of a conversation drawn as a clickable tree beside the chat / 把对话的分支画成可点击的会话森林",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/i1j/dsh-session-forest.git"
+  },
+  "homepage": "https://github.com/i1j/dsh-session-forest#readme",
+  "bugs": {
+    "url": "https://github.com/i1j/dsh-session-forest/issues"
+  },
   "scripts": {
     "build": "node build.mjs",
     "watch": "node build.mjs --watch",
@@ -24,8 +32,10 @@
     "build.mjs",
     "cordis.patch.yml",
     "README.md",
-    "README.zh-CN.md",
+    "README.en.md",
     "AGENTS.md",
+    "docs",
+    "tests",
     "tools",
     "LICENSE",
     "NOTICE"

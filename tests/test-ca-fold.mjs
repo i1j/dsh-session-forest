@@ -72,6 +72,16 @@ console.log('用例 1：CA L2 折叠是 folded，不是 rewound')
 	console.log('  turn 2 → folded.l2；turn 1 / 3 不动')
 }
 
+console.log('用例 1b：第三方 source.fold 也按自选折叠处理，不写死 CA')
+{
+	const outline = foldOutline([...base, l2Event(40, 21, 22, 2, 2, { kind: 'local-memory', label: '本地摘要' })])
+	const second = outline.turns[1]
+	check(second.folded !== undefined && second.folded.level === 'l2', '第三方 fold=l2 也该标 folded')
+	check(second.rewound !== true, '第三方折叠轮不该被当成用户撤回')
+	check(second.summary.includes('轮摘要'), '第三方折叠仍保留摘要正文')
+	console.log('  local-memory fold=l2 → folded.l2；不是 rewound')
+}
+
 console.log('用例 2：替换链取最终来源')
 {
 	// 提问 21 先被 L2 40 遮；40 又被原生压缩 50 遮。最终应该是 compacted，不是 folded。

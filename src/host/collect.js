@@ -6,6 +6,7 @@ import { isClaudeSession } from './graft.js'
 import { lineage } from './lineage.js'
 import { cache, effectiveForkTurn, outlineOf } from './outline.js'
 import { hiddenCache, markRewound, rewindStateOf, statusProbe } from './rewind.js'
+import { attachSummaries } from './summaries.js'
 import { readTurnHdls, withTurnHdl } from './turn-hdl.js'
 
 /**
@@ -66,7 +67,9 @@ export async function collect(ctx, cwd) {
 		const folded = markRewound(outline.turns, rewind.ranges)
 		// 只要 CA 生成过轮要旨就补上，不再只限 L2。
 		const hdls = readTurnHdls(header.id, { log: ctx.logger })
-		const turns = applyTopicStarts(withTurnHdl(folded, hdls), topicStartsOf(header.id))
+		const withTopics = applyTopicStarts(withTurnHdl(folded, hdls), topicStartsOf(header.id))
+		// 第三方摘要 provider 只能补 `summaries[id]`，不改变树的结构；没有 provider 时是原数组。
+		const turns = await attachSummaries(withTopics, { sessionId: header.id, cwd: header.cwd, title: outline.title, log: ctx.logger })
 		// /outlines 只发图上要用的字段；长提问 / 回答 / 摘要走按需的 /detail。
 		const publicTurns = turns.map((entry) => {
 			const copy = Object.assign({}, entry)

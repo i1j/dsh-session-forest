@@ -62,7 +62,7 @@ write('session-Z', { ...doc('claude-S', [{ turn: 1, uuid: 'a1' }]), schemaVersio
 	check(chainRecords(shared, 'zzz') === undefined, '锚点不在文件里该是 undefined')
 	check(chainRecords([row('x', 'ghost')], 'x') === undefined, '断链（祖先缺失）该是 undefined，不许抄半条')
 	check(chainRecords([row('p', 'q'), row('q', 'p')], 'p') === undefined, '成环该是 undefined')
-	check(bucketOf('D:\\JRJ\\DeepSeek-Harness\\INIT') === 'D--example-DeepSeek-Harness-INIT', 'Claude 的记录桶名算错了')
+	check(bucketOf('D:\\example\\DeepSeek-Harness\\INIT') === 'D--example-DeepSeek-Harness-INIT', 'Claude 的记录桶名算错了')
 	console.log('  a3 不在当前链上，祖先链照样抄出 r,a1,a2,a3；断链 / 成环 / 缺锚点一律不抄')
 }
 

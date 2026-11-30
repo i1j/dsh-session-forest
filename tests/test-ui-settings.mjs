@@ -79,16 +79,18 @@ console.log('用例 2：可写时每一项都在；默认读数是 18 行 / 24px
 	const store = fakeStore()
 	const card = open(store)
 	check(card.find((el) => el.props.role === 'status') === undefined, '可写时不该有"不可写"那行')
-	for (const label of ['行间距', '显示行数', '节点直径', '列距', '图标字号', '提示触发延时', '提示不透明度', '侧栏按对话折叠', '当前路径固定在右列', '显示话题边界', '压缩与摘要形状', '特殊形状', '颜色与线型', ...SHAPE_ROWS.map((row) => row.label), ...SPECIAL_SHAPE_ROWS.map((row) => row.label), ...INK_ROWS.map((row) => row.label)]) {
+	for (const label of ['行间距', '显示行数', '节点直径', '列间距', '图标字号', '提示触发延时', '提示不透明度', '轮摘要来源', '侧栏按对话折叠', '当前路径固定在右列', '显示话题边界', '压缩与摘要形状', '特殊形状', '颜色与线型', ...SHAPE_ROWS.map((row) => row.label), ...SPECIAL_SHAPE_ROWS.map((row) => row.label), ...INK_ROWS.map((row) => row.label)]) {
 		check(card.byText(label) !== undefined, `设置卡上该有「${label}」这一项`)
 	}
-	// 十个数值框：行高、显示行数、最多分支、滚轮步长、节点直径、列距、图标字号、占位、提示延时、提示不透明度
+	// 十个数值框：行间距、显示行数、最多分支、滚轮步长、节点直径、列间距、图标字号、占位、提示延时、提示不透明度
 	const boxes = numbers(card)
 	check(boxes.length === 10, `该有 10 个数值框，实际 ${boxes.length}`)
 	check(boxes[0].props.value === String(ROW.fallback) && boxes[1].props.value === String(ROWS.fallback), '行高 / 显示行数默认值不对')
 	check(boxes[2].props.value === String(BRANCH.colsFallback) && boxes[6].props.value === String(WHEEL.fallback), '最多分支 / 滚轮步长默认值不对')
-	check(boxes[3].props.value === String(DOT.fallback) && boxes[4].props.value === String(LANE.fallback) && boxes[5].props.value === String(ICON.fallback), '直径 / 列距 / 图标默认值不对')
+	check(boxes[3].props.value === String(DOT.fallback) && boxes[4].props.value === String(LANE.fallback) && boxes[5].props.value === String(ICON.fallback), '直径 / 列间距 / 图标默认值不对')
 	check(boxes[8].props.value === String(TIP.delayFallback) && boxes[9].props.value === String(TIP.opacityFallback), '提示延时 / 不透明度默认值不对')
+	const summary = card.find((el) => el.tag === 'input' && el.props.type === 'text' && el.props['aria-label'] === '轮摘要来源')
+	check(summary !== undefined && summary.props.value === 'prompt', '轮摘要来源默认该是 prompt')
 	card.unmount()
 }
 
@@ -131,7 +133,15 @@ console.log('用例 3：滑杆 / 开关写的是对的字段和档位值')
 
 	store.writes.length = 0
 	await commit(lane, LANE_STEPS[3])
-	check(store.writes.some((one) => one[1] === 'laneWidth' && one[2] === LANE_STEPS[3]), `填列距 ${LANE_STEPS[3]} 该写 laneWidth=${LANE_STEPS[3]}，实际 ${JSON.stringify(store.writes)}`)
+	check(store.writes.some((one) => one[1] === 'laneSpacing' && one[2] === LANE_STEPS[3]), `填列间距 ${LANE_STEPS[3]} 该写 laneSpacing=${LANE_STEPS[3]}，实际 ${JSON.stringify(store.writes)}`)
+
+	store.writes.length = 0
+	const summary = card.find((el) => el.tag === 'input' && el.props.type === 'text' && el.props['aria-label'] === '轮摘要来源')
+	summary.value = 'hdl'
+	card.fire(summary, 'onChange', { target: summary })
+	card.fire(summary, 'onBlur', { target: summary })
+	await tick()
+	check(store.writes.some((one) => one[0] === 'set' && one[1] === 'summarySource' && one[2] === 'hdl'), `轮摘要来源该写 summarySource=hdl，实际 ${JSON.stringify(store.writes)}`)
 
 	store.writes.length = 0
 	await commit(icon, ICON_STEPS[4])

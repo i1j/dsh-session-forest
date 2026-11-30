@@ -26,6 +26,7 @@ export function detailOf(outline, turn, radius) {
 			answer: entry.answer || '',
 			summary: entry.summary || '',
 			...(typeof entry.turnHdl === 'string' && entry.turnHdl !== '' ? { turnHdl: entry.turnHdl } : {}),
+			...(entry.summaries === undefined ? {} : { summaries: entry.summaries }),
 			...(entry.folded === undefined ? {} : { folded: entry.folded }),
 			...(entry.compacted === undefined ? {} : { compacted: entry.compacted }),
 			...(entry.l1Folds === undefined ? {} : { l1Folds: entry.l1Folds }),

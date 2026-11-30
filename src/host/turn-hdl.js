@@ -10,15 +10,15 @@
  *   2. 按 session 读回 Map<turn, turn_hdl>；
  *   3. 只要 CA 生成了 turn_hdl 就挂到该轮上（不限 L2），普通轮也显示轮要旨。
  *
- * 路径可用环境变量覆盖：CA_TURN_DB 或 DSH_CA_TURN_DB。
- * 未设置时使用本机 CA 的默认路径。
+ * 路径必须由环境变量 CA_TURN_DB 或 DSH_CA_TURN_DB 指定。
+ * 没有配置时直接跳过（不猜作者本机的目录，也不影响其它功能）。
  *
  * @module turn-hdl
  */
 import { createRequire } from 'node:module'
 
-/** CA 库默认位置。可用 CA_TURN_DB / DSH_CA_TURN_DB 覆盖。 */
-export const DEFAULT_TURN_DB = '<CA_TURN_DB>'
+/** 默认不猜路径：CA 库位置必须由 CA_TURN_DB / DSH_CA_TURN_DB 指定。 */
+export const DEFAULT_TURN_DB = ''
 
 /** 读库缓存时长：collect 每 120ms 左右拉一次，没必要每次都读 SQLite。 */
 export const TURN_HDL_CACHE_MS = 2000
@@ -98,6 +98,7 @@ export function readTurnHdls(sessionId, options = {}) {
 	if (hit !== undefined && ttl > 0 && now - hit.at <= ttl) return hit.map
 
 	const path = turnDbPath()
+	if (path === '') return new Map()
 	const Ctor = sqliteCtor()
 	if (Ctor === null) {
 		if (!warned) {

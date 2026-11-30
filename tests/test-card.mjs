@@ -386,10 +386,14 @@ console.log('用例 9：删除 —— 只在展开档；第一下摊开确认行
 	void deletePlan
 }
 
-console.log('用例 10：有轮要旨就取代原提问提示（不限 L2）')
+console.log('用例 10：默认显示提问首句；选了 hdl 才用轮要旨（不限 L2）')
 {
 	const l2 = Object.assign({}, a2, { entry: Object.assign({}, a2.entry, { folded: { level: 'l2' }, turnHdl: '交付修复并验证全覆盖' }) })
-	const { card } = openCard(l2)
+	const asPrompt = openCard(l2)
+	check(asPrompt.card.byText(a2.entry.prompt) !== undefined, '默认 summarySource=prompt 时该显示提问首句')
+	check(asPrompt.card.byText('交付修复并验证全覆盖') === undefined, '默认来源不该偷用 turn_hdl')
+	asPrompt.card.unmount()
+	const { card } = openCard(l2, { summarySource: 'hdl' })
 	check(card.byText('交付修复并验证全覆盖') !== undefined, 'L2 轮的 tip 该显示 turn_hdl')
 	check(card.byText(a2.entry.prompt) === undefined, '有 turn_hdl 时不该再拿原提问当标题')
 	const title = card.findAll((el) => el.props.title === '交付修复并验证全覆盖')[0]
@@ -398,7 +402,7 @@ console.log('用例 10：有轮要旨就取代原提问提示（不限 L2）')
 	card.unmount()
 
 	const ordinary = Object.assign({}, a2, { entry: Object.assign({}, a2.entry, { turnHdl: '普通轮的轮要旨' }) })
-	const normal = openCard(ordinary)
+	const normal = openCard(ordinary, { summarySource: 'hdl' })
 	check(normal.card.byText('普通轮的轮要旨') !== undefined, '普通轮生成了 turn_hdl 也要显示')
 	check(normal.card.byText(a2.entry.prompt) === undefined, '普通轮有 turn_hdl 时也不拿原提问当标题')
 	normal.card.unmount()
@@ -411,11 +415,47 @@ console.log('用例 10：有轮要旨就取代原提问提示（不限 L2）')
 
 console.log('用例 11：节点列表只拼 #编号 + 摘要')
 {
-	const withHdl = pure.foldItemText({ turn: 3, prompt: '原始提问', folded: { level: 'l2' }, l1Folds: 2, turnHdl: '轮要旨' }, 7)
-	check(withHdl === '#7 轮要旨', '该只显示编号和 hdl，实际 ' + withHdl)
+	const withHdl = pure.foldItemText({ turn: 3, prompt: '原始提问', folded: { level: 'l2' }, l1Folds: 2, turnHdl: '轮要旨' }, 7, 'hdl')
+	check(withHdl === '#7 轮要旨', '选了 hdl 才该只显示编号和 hdl，实际 ' + withHdl)
 	check(!withHdl.includes('L2') && !withHdl.includes('L1'), '节点列表不该带 L1 / L2 状态')
+	const defaultHdl = pure.foldItemText({ turn: 3, prompt: '原始提问', turnHdl: '轮要旨' }, 7)
+	check(defaultHdl === '#7 原始提问', '默认来源该用提问首句，实际 ' + defaultHdl)
+	const custom = pure.foldItemText({ turn: 4, prompt: '原始提问', summaries: { memory: '记忆摘要' } }, 8, 'memory')
+	check(custom === '#8 记忆摘要', '第三方 summary id 该生效，实际 ' + custom)
 	const fallback = pure.foldItemText({ turn: 9, prompt: '原始提问' })
 	check(fallback === '#9 原始提问', '没有 hdl 时退回提问摘要，实际 ' + fallback)
+}
+
+console.log('用例 12：节点列表每行前面的图标与导轨同形状、同颜色、同线型')
+{
+	const look = (want, state, line) => ({
+		theme: pure.THEME, compression: 'normal', focused: false, star: undefined, iconState: 'normal',
+		shape: pure.shapeSpec(want), skin: pure.inkFor(state, false, pure.THEME), line,
+	})
+	const node = { key: 'A:2', active: true, entry: { turn: 2 } }
+	const diamond = look('diamond', 'normal', 'solid')
+	const icon = pure.foldItemIcon(node, diamond, 11, 1.5, 13, false)
+	const dot = icon.props.children[0]
+	check(icon.props['data-fold-icon'] === '1', '折叠列表行首应有节点图标')
+	check(dot.props.style.borderColor === diamond.skin.ink, '图标颜色该和导轨的 ink 一致，实际 ' + dot.props.style.borderColor)
+	check(dot.props.style.transform.includes('rotate(45deg)'), '菱形该和导轨一样转 45°')
+	check(Number.parseFloat(icon.props.style.width) > 11, '菱形尖角要对齐外接宽度，不能按边长裁掉')
+
+	const triangle = look('triangle', 'normal', 'solid')
+	const polyIcon = pure.foldItemIcon(node, triangle, 11, 1.5, 13, false)
+	const svg = polyIcon.props.children[0].props.children[0]
+	const polygon = svg.props.children[0]
+	check(svg.type === 'svg' && polygon.type === 'polygon', '多边形节点在列表里也该画成同一个 polygon')
+	check(polygon.props.stroke === triangle.skin.ink && polygon.props.fill === triangle.skin.fill, 'polygon 的描边 / 填充该和导轨同源')
+
+	const empty = look('circle', 'empty', 'dashed')
+	const emptyDot = pure.foldItemIcon(node, empty, 13, 1.5, 13, false).props.children[0]
+	check(emptyDot.props.style.borderStyle === 'dashed', '空节点的虚线在列表里也要保留')
+
+	const star = pure.starSkin(false, 'star', undefined, pure.THEME, 1)
+	const fav = { theme: pure.THEME, compression: 'normal', focused: false, star, iconState: 'favorite', shape: star.shape, skin: star, line: 'solid' }
+	const favDot = pure.foldItemIcon(node, fav, 11, 1.5, 13, false).props.children[0]
+	check(favDot.props.style.borderColor === star.ink, '收藏节点在列表里也该用收藏色')
 }
 
 // 焦点守卫挂在 document 上的监听，卸载后必须摘干净

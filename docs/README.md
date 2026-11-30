@@ -1,17 +1,17 @@
-# docs/ (archived)
+# docs/
 
-> 本目录只说明「技术文档为什么不在仓库里」，不含任何技术内容。
+这个目录是公开仓库的技术文档入口。读代码前先看 [AGENTS.md](../AGENTS.md) 的上手部分；
+施工、设计、宿主基线、协作流程和待办分别在下面几份里。
 
-本项目的技术文档唯一事实在 OpenViking：
+| 文档 | 内容 |
+|---|---|
+| [ARCHITECTURE.md](dev/ARCHITECTURE.md) | 两个半边、五条路由、模块分工、测试地图、改哪里 |
+| [DESIGN.md](dev/DESIGN.md) | 设计取舍、踩过的坑、为什么不能改回去 |
+| [NATIVE-BASELINE.md](dev/NATIVE-BASELINE.md) | 宿主 0.1.5 / 0.2 的接口基线、压缩与 fork 的差异 |
+| [WORKFLOW.md](dev/WORKFLOW.md) | 多 agent 协作、任务卡格式、四道门 |
+| [BACKLOG.md](dev/BACKLOG.md) | 待办卡与已完成记录 |
 
-- `viking://resources/projects/dsh-session-forest/INDEX.md` — 总索引
-- `.../architecture/` — 空间维度：两个半边、host 半、导轨、成图、界面外壳、CA 集成
-- `.../decisions/` — 时间维度：10 条决策（切点、鉴权、旁车、三态、接管、graft、重拉、两维、窗口、标注）
-- `.../debugging/` — 故障记录 F1–F6：症状 / 已证伪的假设 / 根因 / 修复 / 测试 / 前提是否仍成立
-- `.../testing/` — 四道门与命令
+根目录的 [README.md](../README.md)（中文） / [README.en.md](../README.en.md)（English）是用户用法说明，
+不属于技术文档。图片素材（banner 与界面截图）直接放在本目录。
 
-仓库里的 `docs/dev/*.md`（ARCHITECTURE / DESIGN / NATIVE-BASELINE / WORKFLOW / BACKLOG）是 wiki 的
-**原始原料**，不是权威：和 wiki 页冲突时以 wiki 为准。`AGENTS.md` 里的 `docs/dev/...` 链接指向的
-也是原料，不是答案。
-
-`README.md` / `README.zh-CN.md` 留在仓库：那是用户可见的用法说明，不属于技术文档。
+> 仓库文档与代码同版本维护；公开仓库的读者只需要本目录，不依赖仓库外的私有笔记。

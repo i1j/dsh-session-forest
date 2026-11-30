@@ -39,6 +39,7 @@ const OUT = join(here, 'client.js')
  */
 const PARTS = [
 	'const.js',
+	'summary.js',
 	'runtime.js',
 	'net.js',
 	'theme.js',

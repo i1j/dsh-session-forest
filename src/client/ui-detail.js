@@ -16,6 +16,7 @@
 import { h, react } from './runtime.js'
 import { C, Z } from './const.js'
 import { branchAction, compressionStateOf, deleteBlockedWhy, deletePlan, forkBlockedWhy, isBranchHead } from './tree.js'
+import { SUMMARY_SOURCE_DEFAULT, turnSummaryOf } from './summary.js'
 import { NO_ZOOM, TAPPABLE, useHover } from './pointer.js'
 import { CUSTOM, GLYPH_STORE_MAX, PICTURE, RARE_SHAPES, SHAPES, favShape, preview } from './shapes.js'
 import { upload } from './icon-upload.js'
@@ -609,11 +610,11 @@ export function Detail(props) {
 	const isEmpty = shown && node.kind === 'empty'
 	// 节点 key 只从 node 上拿（树根那个的 key 由 graph.js 用 ROOT_KEY 造），这里不许再手写字面量
 	const key = !shown ? '' : node.key
-	// 只要有 CA 的轮要旨（turn_hdl）就用它代替原提问：不再限定 L2，
-	// 普通轮 / L1 / 压缩轮只要生成了轮要旨都显示。没有才退回原提问。
-	const turnHdl = shown && !isEmpty && node.entry !== undefined && typeof node.entry.turnHdl === 'string'
-		? node.entry.turnHdl.trim() : ''
-	const fallback = !shown ? '' : isEmpty ? node.session.title || '未命名对话' : turnHdl || node.entry.prompt || `第 ${node.entry.turn} 轮`
+	// 标题文字按设置里的 summarySource 选：prompt（默认）/ hdl / 第三方 provider。
+	// 拿不到就退回提问首句；仍然没有才用轮次号兜底。
+	const summarySource = typeof props.summarySource === 'string' ? props.summarySource : SUMMARY_SOURCE_DEFAULT
+	const summary = shown && !isEmpty && node.entry !== undefined ? turnSummaryOf(node.entry, summarySource) : ''
+	const fallback = !shown ? '' : isEmpty ? node.session.title || '未命名对话' : summary || node.entry.prompt || `第 ${node.entry.turn} 轮`
 	const text = labels[key] || fallback
 	const dirty = isDirty(draft, text)
 	const starred = shown && (props.favorites || new Set()).has(key)

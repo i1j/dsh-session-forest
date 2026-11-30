@@ -32,6 +32,7 @@ import { lineage } from './src/host/lineage.js'
 import { iconDir } from './src/host/paths.js'
 import { SIDECAR_QUIET_MS, markRewound, rewindStateOf, statusProbe, turnHidden } from './src/host/rewind.js'
 import { readShape, reshape } from './src/host/shape.js'
+import { registerSummaryProvider, summarySources, attachSummaries } from './src/host/summaries.js'
 import { SETTINGS_NS, SETTINGS_SCHEMA } from './src/host/settings.js'
 import { readTurnHdls, withTurnHdl } from './src/host/turn-hdl.js'
 
@@ -70,6 +71,7 @@ export const __test = {
 	collect, shadowedSeqs, surfaceReplacements, latestReplacementOf, compressionKindOf, foldedTurnRangeOf, flattenSeqs,
 	applyTopicStarts, parseTopicLog, topicLogPath, topicStartsOf,
 	effectiveForkTurn, cacheKeyOf, readLabels, patchLabels,
+	registerSummaryProvider, summarySources, attachSummaries,
 }
 
 /**
@@ -77,6 +79,22 @@ export const __test = {
  * @param ctx - 携带 webServer / sessionPersistence / agents / connection 的 context
  */
 export function apply(ctx) {
+	// 给本地摘要 / 记忆插件留的只读接口。第三方只能补每一轮的 `summaries[id]`，
+	// 不能改树的结构、形状或颜色。注册表随插件卸载一起消失。
+	ctx.effect(() => {
+		try {
+			const dispose = ctx.provide('sessionForestSummaries', {
+				register: registerSummaryProvider,
+				list: summarySources,
+				builtins: ['prompt', 'hdl'],
+			})
+			return () => { if (typeof dispose === 'function') dispose() }
+		} catch (error) {
+			ctx.logger?.warn?.(`dsh-session-forest: 注册摘要接口失败（不影响默认提问首句）：${error}`)
+			return () => {}
+		}
+	}, 'dsh-session-forest: 摘要 provider 接口')
+
 	ctx.effect(() => {
 		// 开机报到：看不到这行就说明监听没装上
 		ctx.logger?.info?.('dsh-session-forest: 已接管分支创建（agent/created）')
@@ -154,7 +172,10 @@ export function apply(ctx) {
 			const outline = await outlineOf(ctx, snapshot)
 			// 局部卡也要 L2 轮要旨；和 /outlines 共用同一条只读查询。
 			const hdls = readTurnHdls(id, { log: ctx.logger })
-			const body = detailOf({ ...outline, turns: withTurnHdl(outline.turns, hdls) }, turn, radius)
+			const turns = await attachSummaries(withTurnHdl(outline.turns, hdls), {
+				sessionId: id, cwd: snapshot.header.cwd, title: outline.title, log: ctx.logger,
+			})
+			const body = detailOf({ ...outline, turns }, turn, radius)
 			return { session: id, ...body }
 		},
 	})

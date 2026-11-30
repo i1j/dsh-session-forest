@@ -279,15 +279,19 @@ console.log('用例 10：缩放 —— 100% 必须与原尺寸逐字段相等，
 	check(big.card === Z.card, 'card 是文字卡片宽度，跟着放大只会挡住聊天区')
 	check(pure.scaleZ(undefined).dot === Z.dot && pure.scaleZ(0).dot === Z.dot, '非法百分比该退回 100%')
 
-	// 列间距和命中区必须一起缩放，否则放大后命中区盖不住相邻列 / 缩小后互相抢
+	// 列间距和命中区必须一起缩放，否则放大后命中区盖不住相邻列 / 缩小后互相抢。
+	// 实际列距 = 列间距 + 点直径，这两个几何量都按同一个百分比缩。
 	for (const percent of [50, 100, 150, 250]) {
 		const z = pure.scaleZ(percent)
-		check(Math.abs(z.hit / z.lane - Z.hit / Z.lane) < 1e-9, `${percent}% 时命中区与列距的比例变了`)
+		const got = z.hit / (z.dot + z.lane)
+		const want = Z.hit / (Z.dot + Z.lane)
+		check(Math.abs(got - want) < 1e-9, `${percent}% 时命中区与列距的比例变了`)
 	}
 	// 基准尺寸整体上调过一次：老基准要调到 120% 才顺眼，就把 120% 挪成了默认的 100%。
 	// 钉住这个换算，免得哪天有人"顺手"把 Z 改回去，默认又变小。
 	// （ell 是省略号那个字的字号，换成鱼眼淡出之后整个没了）
-	const was = { row: 20, rowMin: 7, dot: 9, dotMin: 6, dotPad: 5, lane: 14, hit: 18 }
+	// 列距拆成「列间距 + 点直径」后，间距的旧基准 = 老列距 14 − 老点径 9 = 5。
+	const was = { row: 20, rowMin: 7, dot: 9, dotMin: 6, dotPad: 5, lane: 5, hit: 18 }
 	for (const [key, before] of Object.entries(was)) {
 		check(Z[key] === Math.round(before * 1.2), `${key} 该是老基准 ${before} 的 1.2 倍取整（${Math.round(before * 1.2)}），实际 ${Z[key]}`)
 	}

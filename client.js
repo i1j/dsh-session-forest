@@ -51,8 +51,8 @@ window.__ModuleLoader__.load({
 		/** 普通圆点直径（像素）。 */
 		const DOT = { min: 6, max: 20, fallback: 11 }
 
-		/** 列距（像素）。 */
-		const LANE = { min: 10, max: 40, fallback: 17 }
+		/** 列间距（像素）。实际列距 = 列间距 + 最宽形状的宽度。 */
+		const LANE = { min: 2, max: 40, fallback: 6 }
 
 		/** 单字符 / emoji 图标的绝对字号（像素）。 */
 		const ICON = { min: 8, max: 32, fallback: 13 }
@@ -69,10 +69,10 @@ window.__ModuleLoader__.load({
 		// hit = 命中区宽度，同时也是导轨右侧留给第 0 列的**下限**（圆心在这条宽度的一半处）。
 		// 以前 18 和 9 是散在渲染里的魔数，收进来才能跟着缩放一起动。
 		//
-		// laneGap = 相邻两列的图形之间**至少**要留多少空白。
-		// ⚠️ `lane` 只是列距的下限，不是列距本身。列距真正由「这棵树上画得最宽的那个形状」
-		//    说了算（见 geometry.js 的 railLayout）：收藏的五角星是 1.67 倍，11px 的点画出来
-		//    18.4px，塞进 17px 的列里左右两个点就贴上了 —— 用户 报的就是这条。
+		// laneGap = 压列距时，图形和边界之间至少要留多少空白。
+		// ⚠️ `lane` 现在是**列间距**，不是列距本身。实际列距由「列间距 + 这棵树上画得最宽的那个
+		//    形状」算出来（见 geometry.js 的 railLayout）：收藏的五角星是 1.67 倍，11px 的点画出来
+		//    18.4px，列间距 6px 时两列相距 24.4px —— 和行间距 + 节点直径是同一种算法。
 		/**
 		 * 基准尺寸。滑杆上的 100% 指的就是这张表。
 		 *
@@ -81,14 +81,14 @@ window.__ModuleLoader__.load({
 		 * 代价是各项相对老基准差 ±2% 以内。
 		 * 老基准：row 20 / rowMin 7 / dot 9 / dotMin 6 / dotPad 5 / lane 14 / hit 18
 		 */
-		const Z = { row: 24, rowMin: 8, dot: 11, dotMin: 7, dotPad: 6, lane: 17, hit: 22, laneGap: 5, pad: 16, card: 270, cardOpen: 340, gap: 20, restMs: 250, tipLeaveMs: 500, graceMs: 600, rewindMs: 2000, settleMs: 1500 }
+		const Z = { row: 24, rowMin: 8, dot: 11, dotMin: 7, dotPad: 6, lane: 6, hit: 22, laneGap: 5, pad: 16, card: 270, cardOpen: 340, gap: 20, restMs: 250, tipLeaveMs: 500, graceMs: 600, rewindMs: 2000, settleMs: 1500 }
 
 		/**
 		 * 按百分比缩放尺寸。**只缩几何量** —— `restMs` / `tipLeaveMs` 是时间、`card` 是文字卡片宽度，
 		 * 跟着点一起放大只会挡住聊天区，所以都不动。
 		 *
-		 * 小例子（percent=150）：dot 11→16.5、lane 17→25.5、hit 22→33，
-		 * 于是点变大、列变宽、命中区同比变宽，图整体等比例放大。
+		 * 小例子（percent=150）：dot 11→16.5、lane 6→9、hit 22→33，
+		 * 于是点变大、列间距变大、命中区同比变宽，图整体等比例放大。
 		 *
 		 * @param percent - 百分比，100 = 原样
 		 * @returns 新的尺寸表；`scaleZ(100)` 必须与 Z 逐字段相等
@@ -134,6 +134,42 @@ window.__ModuleLoader__.load({
 			 * 不能用 `transparent`：那样连线会从半透明的点中间穿过去。
 			 */
 			bg: 'var(--dsw-alias-bg-layer-1)',
+		}
+
+		// ===== summary.js ==============================================
+
+		/**
+		 * 轮摘要显示源的选择：默认用户提问首句，其次是 CA 的 turn_hdl，或者别的插件注册的 id。
+		 *
+		 * 这里只做**纯选择**，不读盘、不碰 react；host 把可选的摘要挂在 `entry.summaries[id]`，
+		 * CA 的轮要旨仍在 `entry.turnHdl`。两条内置来源：
+		 *   · prompt —— 用户提问的首句（host 的 outline.js 已截好），默认；
+		 *   · hdl    —— CA-slim 的 turn_hdl；没有就退回 prompt。
+		 * 其它 id 先查 `entry.summaries[id]`，查不到也退回 prompt。
+		 */
+
+		/** 默认来源：用户提问首句。 */
+		const SUMMARY_SOURCE_DEFAULT = 'prompt'
+
+		/** 内置来源：CA-slim 的轮要旨。 */
+		const SUMMARY_SOURCE_HDL = 'hdl'
+
+		/**
+		 * 取这一轮要显示的摘要文字。
+		 * @param entry - 轮次大纲
+		 * @param source - 设置里的 summarySource；空值按默认
+		 * @returns 单行摘要；没有提问时返回空串
+		 */
+		function turnSummaryOf(entry, source) {
+			const item = entry === undefined || entry === null ? {} : entry
+			const id = typeof source === 'string' && source.trim() !== '' ? source.trim() : SUMMARY_SOURCE_DEFAULT
+			const custom = item.summaries && typeof item.summaries === 'object' ? item.summaries[id] : undefined
+			if (typeof custom === 'string' && custom.trim() !== '') return custom.trim()
+			if (id === SUMMARY_SOURCE_HDL) {
+				const hdl = typeof item.turnHdl === 'string' ? item.turnHdl.trim() : ''
+				if (hdl !== '') return hdl
+			}
+			return typeof item.prompt === 'string' ? item.prompt : ''
 		}
 
 		// ===== runtime.js ==============================================
@@ -4337,15 +4373,15 @@ window.__ModuleLoader__.load({
 		 * 从渲染里抽出来是因为它**全是纯算术**，却是最容易出"差半个像素"那类毛病的地方；
 		 * 留在组件里的话，只能靠人眼在浏览器里比对。
 		 *
-		 * 小例子（聊天区高 600、缩放 100%、12 行、最宽 2 列、全是圆点）：
+		 * 小例子（聊天区高 600、缩放 100%、12 行、最宽 2 列、全是圆点、列间距 6）：
 		 *   available = 600 - 16×2 = 568；rowH = min(24, 568/12) = 24；树高 288；
 		 *   dotSize = min(11, 24-6) = 11；最宽形状就是圆点本身 11，
-		 *   lane = max(17, 11+5) = 17（下限说了算）；edge = max(22, 16) = 22；
+		 *   lane = 6 + 11 = 17；edge = max(22, 17) = 22；
 		 *   railWidth = 22 + 2×17 = 56；第 0 列的圆心 x = 56 - 11 = 45。
 		 *
 		 * 同一棵树，把其中一个点收藏成五角星（1.67 倍）之后：
-		 *   最宽形状 = 11 × 1.67 = 18.4；lane = max(17, 23.4) = 23.4；edge = max(22, 23.4) = 23.4；
-		 *   railWidth = 23.4 + 2×23.4 = 70.2 —— 列自己撑开了，星星不再和隔壁贴脸。
+		 *   最宽形状 = 11 × 1.67 = 18.4；lane = 6 + 18.4 = 24.4；edge = max(22, 24.4) = 24.4；
+		 *   railWidth = 24.4 + 2×24.4 = 73.2 —— 列跟着最宽形状撑开，星星不再和隔壁贴脸。
 		 *
 		 * 横向也有"放不下就压"这一档，和行高一个道理（见下面的 `room`）。
 		 *
@@ -4356,6 +4392,7 @@ window.__ModuleLoader__.load({
 		 * @param widestOf - `(dotSize) => 这棵树上画得最宽的那个形状占多少像素`；
 		 *                   省略就按"最宽的就是点本身"算（退回老几何）
 		 * @param room - 横向最多能占多宽（`railRoom` 算的）。省略 = 不设限
+		 * @param sizes - 覆盖 `Z` 的尺寸；`sizes.lane` 是**列间距**，实际列距由它加最宽形状算出
 		 * @returns 尺寸表 + 两个换算函数
 		 */
 		function railLayout(box, scale, rows, maxColumn, widestOf, room, rowHeight, sizes) {
@@ -4369,14 +4406,17 @@ window.__ModuleLoader__.load({
 			const padY = Math.min(z.dotPad, rowH * 0.25)
 			// 行高 = 行间距 + 节点直径；给了固定行高时点径不再被行高二次压缩。
 			const dotSize = fixed && Number.isFinite(z.dot) && rowH >= z.dot + 2 ? z.dot : Math.max(Math.min(z.dotMin, rowH * 0.8), Math.min(z.dot, rowH - padY))
-			// ⚠️ 列距按**这棵树上真画出来最宽的那个形状**留，不能按点的直径留。
-			//    `Z.lane` 是圆点时代定的，只够放下 11px 的圆；收藏的五角星要 18.4px，
-			//    四角星（sparkle）更要 19.9px —— 硬塞进 17px 的列里，相邻两列就贴在一起。
+			// ⚠️ 列距 = **列间距 + 这棵树上真画出来最宽的那个形状**，不能只按下限留。
+			//    `Z.lane` 是设置里的列间距（默认 6px），收藏的五角星画出来 18.4px、
+			//    四角星（sparkle）更要 19.9px —— 按形状宽度加上间距，相邻两列才留得下空白。
 			//    这里只认"画多宽"，所以以后再加什么形状、用户传什么图标都自动跟着让。
+			//    ⚠️ 形状宽度是加在间距上的，不是 max 出来的；否则把列间距调小会被形状宽度吃掉，
+			//    设置看起来完全失效（2026-11 修的就是这条）。
 			const widest = Math.max(dotSize, typeof widestOf === 'function' ? widestOf(dotSize) : 0)
+			const spacing = Number.isFinite(z.lane) ? Math.max(0, z.lane) : 0
 			// 第 0 列靠着导轨右缘，留的宽度同理要够它自己画完，否则星星的右半边会探到导轨外面
-			let edge = Math.max(z.hit, widest + z.laneGap)
-			let lane = Math.max(z.lane, widest + z.laneGap)
+			let edge = Math.max(z.hit, widest + spacing)
+			let lane = widest + spacing
 			let railWidth = edge + maxColumn * lane
 			// ⚠️ 横向也得有"放不下就压"这一档，和上面的行高一模一样的道理。
 			//    列距现在跟着最宽的形状长，岔路一多、再挂几个宽图标，整棵树能一路长到
@@ -4425,7 +4465,7 @@ window.__ModuleLoader__.load({
 		 * 没压的时候列距本来就按最宽的形状留，算出来恒为 1，画法一个像素都不变。
 		 *
 		 * 小例子（点 11px、间隙 5px）：
-		 *   星星 18.4px、列距 23.4（没压）→ 房间 max(11, 18.4) = 18.4 → 1，原样；
+		 *   星星 18.4px、列距 24.4（没压）→ 房间 max(11, 18.4) = 18.4 → 1，原样；
 		 *   星星 18.4px、列距 13（压到底）→ 房间 max(11, 8) = 11 → 11/18.4 = 0.6，星星画成 11px。
 		 * @param wide - 这个形状按当前点直径画出来多宽（`drawnWidth`）
 		 * @param lane - 压完的列距
@@ -4588,7 +4628,7 @@ window.__ModuleLoader__.load({
 		/**
 		 * 浮层（详情卡 / 折叠列表）和触发点之间留多少空白（px）。
 		 *
-		 * 规则：**小于一个列距**（`Z.lane`，默认 17px），但不要贴着点放。
+		 * 规则：**小于一个列距**（默认 17px），但不要贴着点放。
 		 * 留 10px，比原来再往左一点，提高下方行情的可见量；仍然小于一个列距。
 		 * 进入左邻命中区靠 `restMs`（250ms）和浮层自己的 `onMouseEnter` 兜住。
 		 */
@@ -4999,7 +5039,7 @@ window.__ModuleLoader__.load({
 		function installDiagnostics(facts) {
 			if (typeof window === 'undefined') return
 			window.__dshTree = () => {
-				const { current, cwd, activeTurn, radiusText, view, dotBase, laneBase, tuned, settings, picked, nodes, archived, sessionCount, sidebar, browse, browseKey, scrollRow } = facts
+				const { current, cwd, activeTurn, radiusText, view, dotBase, laneSpacing, tuned, settings, picked, nodes, archived, sessionCount, sidebar, browse, browseKey, scrollRow } = facts
 				return {
 					当前会话: current,
 					// 侧栏一棵都没折时先看这行：认出 0 行 = 宿主的行结构变了（sidebar.js 的 sessionIdOf 认不出来）
@@ -5009,8 +5049,8 @@ window.__ModuleLoader__.load({
 					显示范围: radiusText,
 					浏览态: browse === true ? `是，焦点 ${browseKey || '无'}，窗口滚 ${scrollRow || 0}` : '否（跟聊天当前轮）',
 					藏起几行: `上 ${view.topHidden} / 下 ${view.bottomHidden}`,
-					尺寸: `点 ${dotBase}px / 列 ${laneBase}px`,
-					设置: `行间距=${tuned.rowSpacing} 行数=${tuned.visibleDepth} 点=${tuned.dotSize} 列=${tuned.laneWidth} 图标=${tuned.iconSize} 可写=${settings.writable} 状态=${settings.status} 模式=${settings.mode}`,
+					尺寸: `点 ${dotBase}px / 列间距 ${laneSpacing}px（实际列距 = 列间距 + 最宽形状）`,
+					设置: `行间距=${tuned.rowSpacing} 行数=${tuned.visibleDepth} 点=${tuned.dotSize} 列间距=${tuned.laneSpacing} 图标=${tuned.iconSize} 可写=${settings.writable} 状态=${settings.status} 模式=${settings.mode}`,
 					分支: picked.map(
 						(item) =>
 							`${shortId(item.id)} ← ${item.parentId ? shortId(item.parentId) : '根'} 岔路点=${item.forkTurn} 自有轮=${(item.turns || [])
@@ -6338,8 +6378,8 @@ window.__ModuleLoader__.load({
 		/** 圆点直径的档位：6..20px，每档 1。 */
 		const DOT_STEPS = Array.from({ length: DOT.max - DOT.min + 1 }, (_, i) => DOT.min + i)
 
-		/** 列距的档位：10..40px，每档 2；默认值 17 单独留一格。 */
-		const LANE_STEPS = Array.from({ length: (LANE.max - LANE.min) / 2 + 1 }, (_, i) => LANE.min + i * 2).concat([LANE.fallback]).sort((a, b) => a - b)
+		/** 列间距的档位：2..40px，每档 2；默认值 6 已经在档位里。 */
+		const LANE_STEPS = [...new Set([...Array.from({ length: (LANE.max - LANE.min) / 2 + 1 }, (_, i) => LANE.min + i * 2), LANE.fallback])].sort((a, b) => a - b)
 
 		/** 图标字号的档位：8..32px。 */
 		const ICON_STEPS = [8, 10, 12, 13, 14, 16, 18, 20, 24, 28, 32]
@@ -6364,10 +6404,22 @@ window.__ModuleLoader__.load({
 			return Math.max(DOT.min, Math.min(DOT.max, Number.isFinite(raw) ? raw : DOT.fallback))
 		}
 
-		/** 列距：缺省 / 脏值都回到 17px。 */
-		function laneWidthOf(values) {
-			const raw = values === undefined || values === null ? undefined : values.laneWidth
+		/** 列间距：缺省 / 脏值都回到 6px。实际列距 = 列间距 + 最宽形状的宽度。 */
+		function laneSpacingOf(values) {
+			const raw = values === undefined || values === null ? undefined : values.laneSpacing
 			return Math.max(LANE.min, Math.min(LANE.max, Number.isFinite(raw) ? raw : LANE.fallback))
+		}
+
+		/**
+		 * 实际列距：列间距 + 最宽形状的宽度。
+		 * 和 `rowPitchOf` 对称；不传 `widest` 时按节点直径算（全是圆点的树）。
+		 * @param values - 设置里存的值
+		 * @param widest - 这棵树上画得最宽的形状占多少像素
+		 * @returns 相邻两列圆心的距离（像素）
+		 */
+		function lanePitchOf(values, widest) {
+			const wide = Number.isFinite(widest) && widest > 0 ? widest : dotPxOf(values)
+			return laneSpacingOf(values) + wide
 		}
 
 		/**
@@ -6618,9 +6670,9 @@ window.__ModuleLoader__.load({
 			{ field: 'dotSize', kind: 'range', label: '节点直径', steps: DOT_STEPS, text: rowText, fallback: DOT.fallback,
 				accept: (value) => Number.isFinite(value) && value >= DOT.min && value <= DOT.max,
 				hint: '普通圆点的像素直径；压缩 / 收藏形状按比例画。' },
-			{ field: 'laneWidth', kind: 'range', label: '列距', steps: LANE_STEPS, text: rowText, fallback: LANE.fallback,
+			{ field: 'laneSpacing', kind: 'range', label: '列间距', steps: LANE_STEPS, text: rowText, fallback: LANE.fallback,
 				accept: (value) => Number.isFinite(value) && value >= LANE.min && value <= LANE.max,
-				hint: '相邻列的基准间距；形状更宽时自动让位。' },
+				hint: '相邻列的图形之间留多少；实际列距 = 列间距 + 最宽形状的宽度。' },
 			{ field: 'iconSize', kind: 'range', label: '图标字号', steps: ICON_STEPS, text: rowText, fallback: ICON.fallback,
 				accept: (value) => Number.isFinite(value) && value >= ICON.min && value <= ICON.max,
 				hint: '单个 Unicode / emoji 图标的绝对字号；多字标签和几何形状不受影响。' },
@@ -6649,8 +6701,14 @@ window.__ModuleLoader__.load({
 				hint: '开启时从根到本树最后一次提问固定占最右列；关闭后按焦点链 / 同会话延续选主干，点侧枝时右缘会跟着变。' },
 			{ field: 'showTopicBoundary', kind: 'switch', label: '显示话题边界', fallback: true, accept: (value) => typeof value === 'boolean',
 				hint: '画话题切换处的折痕和断边；关掉后整棵树按一条连续对话链画。' },
+			// 摘要文字的来源：默认 prompt（用户提问首句）；hdl 是 CA-slim 的 turn_hdl；
+			// 其它字符串是第三方插件用 sessionForestSummaries 注册的 provider id。
+			{ field: 'summarySource', kind: 'text', label: '轮摘要来源', fallback: SUMMARY_SOURCE_DEFAULT,
+				accept: (value) => typeof value === 'string' && value.trim() !== '',
+				hint: 'prompt = 用户提问首句（默认）；hdl = CA 轮要旨；其它值 = 摘要插件注册的 provider id。' },
 			// 旧字段只占 schema 位置，不参与 UI；避免旧 profile 让宿主因未知字段拒绝加载。
 			{ field: 'rowHeight', kind: 'legacy', fallback: 13, accept: (value) => Number.isFinite(value), hint: '' },
+			{ field: 'laneWidth', kind: 'legacy', fallback: 17, accept: (value) => Number.isFinite(value), hint: '' },
 			{ field: 'favoriteDefault', kind: 'legacy', fallback: 'star', accept: (value) => typeof value === 'string', hint: '' },
 			{ field: 'favoriteTintOnly', kind: 'switch', label: '收藏只改颜色', fallback: false, accept: (value) => typeof value === 'boolean', hint: '沿用节点原形状，只套收藏色；关掉才用收藏标记形状。' },
 			{ field: 'favoriteStyles', kind: 'legacy', fallback: {}, accept: (value) => value !== null && typeof value === 'object', hint: '' },
@@ -7399,11 +7457,11 @@ window.__ModuleLoader__.load({
 			const isEmpty = shown && node.kind === 'empty'
 			// 节点 key 只从 node 上拿（树根那个的 key 由 graph.js 用 ROOT_KEY 造），这里不许再手写字面量
 			const key = !shown ? '' : node.key
-			// 只要有 CA 的轮要旨（turn_hdl）就用它代替原提问：不再限定 L2，
-			// 普通轮 / L1 / 压缩轮只要生成了轮要旨都显示。没有才退回原提问。
-			const turnHdl = shown && !isEmpty && node.entry !== undefined && typeof node.entry.turnHdl === 'string'
-				? node.entry.turnHdl.trim() : ''
-			const fallback = !shown ? '' : isEmpty ? node.session.title || '未命名对话' : turnHdl || node.entry.prompt || `第 ${node.entry.turn} 轮`
+			// 标题文字按设置里的 summarySource 选：prompt（默认）/ hdl / 第三方 provider。
+			// 拿不到就退回提问首句；仍然没有才用轮次号兜底。
+			const summarySource = typeof props.summarySource === 'string' ? props.summarySource : SUMMARY_SOURCE_DEFAULT
+			const summary = shown && !isEmpty && node.entry !== undefined ? turnSummaryOf(node.entry, summarySource) : ''
+			const fallback = !shown ? '' : isEmpty ? node.session.title || '未命名对话' : summary || node.entry.prompt || `第 ${node.entry.turn} 轮`
 			const text = labels[key] || fallback
 			const dirty = isDirty(draft, text)
 			const starred = shown && (props.favorites || new Set()).has(key)
@@ -8221,6 +8279,7 @@ window.__ModuleLoader__.load({
 			stepper: { display: 'flex', alignItems: 'center', gap: '2px', flex: 'none' },
 			stepButton: (on) => ({ width: '22px', height: '24px', padding: 0, font: '13px/1 inherit', color: 'var(--dsw-alias-label-secondary)', background: 'none', borderWidth: '.5px', borderStyle: 'solid', borderColor: 'var(--dsw-alias-border-l4)', borderRadius: '5px', cursor: on ? 'pointer' : 'default', opacity: on ? 1 : 0.5 }),
 			stepInput: (on) => ({ width: '58px', height: '24px', boxSizing: 'border-box', padding: '0 4px', textAlign: 'center', font: 'inherit', fontSize: '12px', fontVariantNumeric: 'tabular-nums', color: 'var(--dsw-alias-label-primary)', background: 'none', borderWidth: '.5px', borderStyle: 'solid', borderColor: 'var(--dsw-alias-border-l4)', borderRadius: '5px', cursor: on ? 'text' : 'default' }),
+			textInput: (on) => ({ width: '150px', height: '24px', boxSizing: 'border-box', padding: '0 7px', font: 'inherit', fontSize: '12px', color: 'var(--dsw-alias-label-primary)', background: 'none', borderWidth: '.5px', borderStyle: 'solid', borderColor: 'var(--dsw-alias-border-l4)', borderRadius: '5px', cursor: on ? 'text' : 'default' }),
 			fieldHead: { display: 'flex', alignItems: 'center', gap: '8px' },
 			label: { flex: 1, minWidth: 0, color: 'var(--dsw-alias-label-primary)', fontSize: '13px', fontWeight: 500, lineHeight: 1.5 },
 			value: { color: 'var(--dsw-alias-label-primary)', fontSize: '13px', fontVariantNumeric: 'tabular-nums' },
@@ -8489,6 +8548,35 @@ window.__ModuleLoader__.load({
 				])
 			}
 
+			/** 文本项：一行输入；回车 / 失焦提交，空值退回默认。 */
+			const textRow = (spec) => {
+				const draft = textDraft[spec.field]
+				const now = draft === undefined ? String(valueOf(spec.field)) : draft
+				const changed = user[spec.field] === true
+				const commit = (raw) => {
+					const value = String(raw || '').trim()
+					setTextDraft((old) => { const next = Object.assign({}, old); delete next[spec.field]; return next })
+					if (value === '') clear([spec.field])
+					else put(spec.field, value)
+				}
+				return h('div', { key: spec.field, style: S.field }, [
+					h('div', { key: 'hd', style: S.fieldLine }, [
+						h('label', { key: 'l', style: S.label, title: spec.hint || spec.label }, spec.label),
+						changed ? h('span', { key: 'g', style: S.tag }, '已修改') : null,
+						changed
+							? h('button', { key: 'r', type: 'button', style: S.reset, disabled: !on, onClick: () => clear([spec.field]) }, '重置')
+							: null,
+						h('input', {
+							key: 'i', type: 'text', value: now, disabled: !on, 'aria-label': spec.label,
+							style: S.textInput(on), placeholder: 'prompt / hdl / provider id',
+							onChange: (event) => setTextDraft((old) => Object.assign({}, old, { [spec.field]: event.target.value })),
+							onBlur: (event) => commit(event.target.value),
+							onKeyDown: (event) => { if (event.key === 'Enter') commit(event.target.value) },
+						}),
+					]),
+				])
+			}
+
 			/** 开关项：标题一行，开关就在这一行右边（没有读数，开关本身就是读数）。 */
 			const flag = (spec) => {
 				const now = valueOf(spec.field) === true
@@ -8516,6 +8604,7 @@ window.__ModuleLoader__.load({
 			 */
 			// 「填字」那个框自己拿草稿 + 认拼字，理由见下面那段 ⚠️
 			// ⚠️ 名字别和上面那个色值回显用的 `draft` 撞 —— 两件事，两份状态。
+			const [textDraft, setTextDraft] = react.useState({})
 			const [glyph, setGlyph] = react.useState(null)
 			// 每种节点类型有自己的 Unicode 候选表；不把一份全局候选铺到所有形状行下面。
 			const [recent, setRecent] = react.useState(() => {
@@ -8742,6 +8831,7 @@ window.__ModuleLoader__.load({
 				open
 					? h('div', { key: 'b', style: S.body }, [
 							...FIELDS.filter((spec) => spec.kind === 'range' && spec.group !== 'iconSize').map(row),
+							...FIELDS.filter((spec) => spec.kind === 'text').map(textRow),
 							...FIELDS.filter((spec) => spec.kind === 'switch').map(flag),
 							group('shape', '压缩与摘要形状', '每行三层：CSS 形状打底，Unicode 覆盖优先级更高，图片再盖住前两者；清空覆盖就退回下一层。', SHAPE_ROWS.map(shapeRow)),
 							group('special', '特殊形状', '空节点、根节点和默认收藏图标不是压缩状态，但同样可以挑形状 / Unicode / 图片。', SPECIAL_SHAPE_ROWS.map(shapeRow)),
@@ -8764,14 +8854,42 @@ window.__ModuleLoader__.load({
 		 * 不把 L1 / L2 / 压缩 / 话题状态塞进来；那些在导轨形状和详情卡里表达。
 		 * @param entry - 轮次大纲
 		 * @param no - 全局节点编号；缺省用 turn
+		 * @param source - 设置里的摘要来源：prompt（默认）/ hdl / 第三方 provider id
 		 * @returns 单行文本
 		 */
-		function foldItemText(entry, no) {
-			const source = entry === undefined || entry === null ? {} : entry
-			const label = typeof source.turnHdl === 'string' && source.turnHdl.trim() !== ''
-				? source.turnHdl.trim()
-				: (source.prompt || '（没有提问摘要）')
-			return '#' + (no === undefined ? source.turn : no) + ' ' + label
+		function foldItemText(entry, no, source = SUMMARY_SOURCE_DEFAULT) {
+			const item = entry === undefined || entry === null ? {} : entry
+			const label = turnSummaryOf(item, source) || '（没有提问摘要）'
+			return '#' + (no === undefined ? item.turn : no) + ' ' + label
+		}
+
+		/**
+		 * 折叠列表一行前面的节点图标：形状、颜色、线型都来自导轨同一份 `look`
+		 *（Rail 里的 `lookOf`），所以展开前后看到的是同一颗节点，不是另画一套摘要图标。
+		 * 这里只少了连线、标记、编号和悬停放大。
+		 * @param node - 被折叠的节点
+		 * @param look - 已解析的形状 / 皮肤 / 线型；见 Rail 的 `lookOf`
+		 * @param size - 导轨上这颗节点的直径
+		 * @param stroke - 描边宽度
+		 * @param iconPx - 单字符图标的字号
+		 * @param hotspot - 是不是最后一次点开的节点
+		 * @returns 图标元素
+		 */
+		function foldItemIcon(node, look, size, stroke, iconPx, hotspot) {
+			const width = Math.max(size, drawnWidth(look.shape, size))
+			const dot = h('span', {
+				key: 'dot',
+				style: Object.assign(
+					{ position: 'relative', display: 'inline-block', flex: '0 0 auto' },
+					dotStyle(look.compression, node.active === true, false, size, look.focused, look.theme, undefined, look.star, look.shape, look.line, look.star === undefined ? look.skin : undefined, hotspot === true),
+				),
+			}, dotInside(look.shape, size, look.skin, stroke, look.line === 'dashed', undefined, iconPx))
+			return h('span', {
+				key: 'icon',
+				'data-fold-icon': '1',
+				'aria-hidden': 'true',
+				style: { position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: '0 0 auto', width: `${width}px`, height: `${size}px`, overflow: 'visible' },
+			}, dot)
 		}
 
 		/** 树本体。 */
@@ -8805,7 +8923,7 @@ window.__ModuleLoader__.load({
 			// 没改过的颜色跟着配色方案 + 明暗走，改过的钉死（见 themeFrom）
 			const theme = themeFrom(tuned, settings.user)
 			const dotBase = dotPxOf(tuned)
-			const laneBase = laneWidthOf(tuned)
+			const laneSpacing = laneSpacingOf(tuned)
 			const iconSizeFor = (state) => iconSizeOf(tuned, state)
 			// 0.1.5 直接给 current，0.2 要从列表项的 retainedBy 里找（tree.js 的 currentOf）
 			const current = currentOf(listState)
@@ -9373,6 +9491,26 @@ window.__ModuleLoader__.load({
 				if (node.kind === 'empty') return specialShapeOf('empty', theme, span)
 				return compressionShapeOf(compressionStateOf(node), theme, span)
 			}
+			/**
+			 * 这颗节点此刻的形状 / 皮肤 / 线型 / 图标字号来源。导轨和折叠列表共用这一份，
+			 * 展开前后才不会一个圆点、一个五角星，或者颜色对不上。
+			 * @param node - 图节点
+			 * @param span - 自定义字最多摊几倍宽
+			 * @param focused - 是否正看着这一轮；缺省按聊天当前位置判断
+			 * @returns 画这颗节点要的全部输入
+			 */
+			const lookOf = (node, span, focused) => {
+				const isFocused = focused === undefined ? isFocusedNode(node, activeTurn) : focused
+				const state = stateOf(node)
+				const compression = compressionStateOf(node)
+				const star = favorites.has(node.key)
+					? Object.assign(starSkin(isFocused, favStyleOf(node.key), favColors[node.key], theme, span), { keepShape: favoriteTintOnly })
+					: undefined
+				const iconState = star === undefined ? (node.root === true ? 'treeRoot' : compression) : 'favorite'
+				const shape = star === undefined ? shapeAt(node, span) : star.shape
+				const skin = star === undefined ? inkFor(state, isFocused, theme) : star
+				return { theme, state, focused: isFocused, compression, star, iconState, shape, skin, line: lineOf(state, theme) }
+			}
 			/** 卡片悬停时贴在节点旁边的 tip：只拼编号 / 压缩 / 话题，不读正文。 */
 			const panelTipOf = (node) => {
 				if (node.entry === undefined) return ''
@@ -9456,7 +9594,7 @@ window.__ModuleLoader__.load({
 			// 加这个是因为"某些点莫名变白"这类问题光看代码猜不出来，
 			// 而每猜错一轮都要 用户 重启一次。
 			installDiagnostics({
-				current, cwd, activeTurn, view, dotBase, laneBase, tuned, settings, picked, archived,
+				current, cwd, activeTurn, view, dotBase, laneSpacing, tuned, settings, picked, archived,
 				radiusText: `${windowRows === 0 ? '不限制' : windowRows + ' 行'} / 容量 ${capacity} 行 / 行间距 ${rowSpacing}px（行高 ${rowHeight}px）`,
 				nodes: graph.nodes,
 				sessionCount: (listState.ids || []).length,
@@ -9482,7 +9620,10 @@ window.__ModuleLoader__.load({
 			}
 			// 先算"自然宽度"，再把带子收缩到它：树窄的时候不该继续占 240px 的空白。
 			// 只有 graph / 设置 / 窗口变化才重算；滚轮和 hover 不会让带子来回跳。
-			const sizes = { dot: dotBase, lane: laneBase, hit: Math.max(dotBase * 2, laneBase) }
+			// ⚠️ sizes.lane 是**列间距**；实际列距由 railLayout 加上最宽形状的宽度算出来。
+			// ⚠️ hit 不能跟着列间距长：命中区变宽会跟着抬高第 0 列的 edge，横向不够时反而把
+			//    用户调大的列距压得更窄。它只跟点径有关。
+			const sizes = { dot: dotBase, lane: laneSpacing, hit: Math.max(Z.hit, dotBase * 2) }
 			const natural = railLayout(box, 100, Math.max(1, view.rows), graph.maxColumn, widestOf, undefined, rowHeight, sizes)
 			const wantedBand = bandDrag !== null
 				? bandWidth(bandDrag, box.width)
@@ -9814,19 +9955,17 @@ window.__ModuleLoader__.load({
 				}
 				// 收藏过的点整个换成黄色五角星。收藏和"角色"（普通/当前/压缩/空）正交，
 				// 所以这里是**盖在上面**的一层：形状和颜色都让给 star，别的一概不动。
-				const star = favorites.has(node.key) ? Object.assign(starSkin(isFocused, favStyleOf(node.key), favColors[node.key], theme, spanFor(node, size)), { keepShape: favoriteTintOnly }) : undefined
-				// 三角这类多边形、以及自定义的字，方框画不出来，得往里放东西
-				const state = stateOf(node)
-				const compression = compressionStateOf(node)
-				const iconState = star === undefined ? (node.root === true ? 'treeRoot' : compression) : 'favorite'
-				const drawnShape = star === undefined ? shapeAt(node, spanFor(node, size)) : star.shape
+				// 三角这类多边形、以及自定义的字，方框画不出来，得往里放东西。
+				const look = lookOf(node, spanFor(node, size), isFocused)
+				const { star, compression, iconState } = look
+				const drawnShape = look.shape
 				// 字框在自己那块地盘里可能不居中（贴着导轨右缘、或者邻居那边挤）：挪多少交给 glyphBoxStyle。
 				// 单字符图标例外：它是点，必须钉在列心，旁支行的地盘再窄也不借位。
 				const placed = boxOf(node)
 				const shift = placed !== undefined && !(drawnShape.glyph !== undefined && drawnShape.icon === true) ? placed.shift : 0
 				const shape = shift === 0 ? drawnShape : Object.assign({}, drawnShape, { shift })
-				const skin = star === undefined ? inkFor(state, isFocused, theme) : star
-				const line = lineOf(state, theme)
+				const skin = look.skin
+				const line = look.line
 				const isHotspot = hotspot !== null && hotspot === node.key
 				// 列距压到比这个形状还窄时等比缩小（见上面 fitOf）；没压时 drawn === size
 				const drawn = size * fitOf(node, size)
@@ -10035,19 +10174,19 @@ window.__ModuleLoader__.load({
 				}
 				const item = (one, index) => {
 					const entry = one.entry
-					if (entry === undefined) {
-						const text = one.session.title || one.session.id
-						return h('button', { key: 'f' + index, type: 'button', style: { display: 'block', width: '100%', padding: '4px 6px', border: 0, borderTop: index === 0 ? 0 : '1px solid ' + C.line, background: 'transparent', color: C.text, textAlign: 'left', font: '11px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, onClick: () => openTarget(one), title: text }, text)
-					}
-					// 节点列表只留「编号 + 摘要」；L1 / L2 / 压缩 / 话题这些状态牌
+					// 列表只留「图标 + 编号 + 摘要」；L1 / L2 / 压缩 / 话题这些状态牌
 					// 在导轨形状和详情卡里已经表达过，列表里再塞一遍只会挤掉摘要。
-					const text = foldItemText(entry, one.no)
+					// 图标走和导轨同一个 lookOf / dotStyle，所以展开前后形状、颜色、线型一致。
+					const text = entry === undefined ? (one.session.title || one.session.id) : foldItemText(entry, one.no, tuned.summarySource)
+					const size = dotSizeOf(compressionStateOf(one), dotBase)
+					const look = lookOf(one, spanAt(size), focusKey === undefined ? undefined : one.key === focusKey)
+					const icon = foldItemIcon(one, look, size, (1.5 * size) / dotBase, iconSizeFor(look.iconState), hotspot !== null && hotspot === one.key)
 					return h('button', {
 						key: 'f' + index, type: 'button',
-						style: { display: 'block', width: '100%', padding: '4px 6px', border: 0, borderTop: index === 0 ? 0 : '1px solid ' + C.line, background: 'transparent', color: C.text, textAlign: 'left', font: '11px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+						style: { display: 'flex', alignItems: 'center', gap: '6px', width: '100%', padding: '4px 6px', border: 0, borderTop: index === 0 ? 0 : '1px solid ' + C.line, background: 'transparent', color: C.text, textAlign: 'left', font: '11px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', cursor: 'pointer', overflow: 'hidden' },
 						onClick: () => openTarget(one),
 						title: text,
-					}, text)
+					}, [icon, h('span', { key: 'text', style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, text)])
 				}
 				// fixed 坐标：列表锚在标记旁边，而不是跟着 shell 的局部原点跑到左上角。
 				// 列表贴着标记打开：横向用 foldAnchor 锚在标记边缘，纵向只下移几像素。
@@ -10182,6 +10321,7 @@ window.__ModuleLoader__.load({
 					parts,
 					h(Detail, {
 						tipBackground,
+						summarySource: tuned.summarySource,
 						node: hover ? hover.node : null,
 						y: hover ? hover.y : 0,
 						detachable: hover !== null && hover.node.canDetach === true,
@@ -10335,13 +10475,14 @@ window.__ModuleLoader__.load({
 			// 未读节点读过之后的三段式节奏
 			readPhase, readAnimation, nextReadBoundary, READ_ANIM, READ_HOLD_MS, READ_FADE_MS, READ_MELT_MS,
 			// 设置（SETTINGS_NS 同时是 0.2 宿主眼里的 entry id，测试要核它）
-			SETTINGS_NS, settingsStore, scaleZ, DOT_STEPS, LANE_STEPS, ICON_STEPS, ICON_OVERRIDES, dotPxOf, laneWidthOf, iconSizeOf, iconSizeText, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, FAVORITE_CSS_BY_TYPE, favoriteCssCandidates, favoriteStyleOf, INK_ROWS, shapeLayersOf, isCharValue, isImageValue, branchMarkText, summaryFontOf, topicBoundaryOn, Z, C,
+			SETTINGS_NS, settingsStore, scaleZ, DOT_STEPS, LANE_STEPS, ICON_STEPS, ICON_OVERRIDES, dotPxOf, laneSpacingOf, lanePitchOf, iconSizeOf, iconSizeText, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, FAVORITE_CSS_BY_TYPE, favoriteCssCandidates, favoriteStyleOf, INK_ROWS, shapeLayersOf, isCharValue, isImageValue, branchMarkText, summaryFontOf, topicBoundaryOn, Z, C,
 			ROW, ROWS, DOT, LANE, ICON, BRANCH, BRANCH_COLUMNS, WHEEL, WHEEL_STEPS, TIP, TIP_DELAY_STEPS, TIP_OPACITY_STEPS, ROW_STEPS, ROW_COUNTS, rowText, rowsText, rowSpacingOf, rowPitchOf, visibleRows, tipDelayOf, tipOpacityOf, tipBackgroundOf,
 			// 给树留的带子：档位、读数、实际宽度的夹法、往宿主 DOM 上垫 padding 的那段样式
 			BAND, BANDS, bandText, bandWidth, installBand,
 			stepsAway, layersAway,
 			// 组件：离线测试用 react-lite 挂起来测交互（tests/test-card.mjs 是例子）
-			Detail, NameField, FavIconRow, HexField, MergeList, SettingsCard, LocalPanel, SidebarLocalView, Rail, foldItemText,
+			Detail, NameField, FavIconRow, HexField, MergeList, SettingsCard, LocalPanel, SidebarLocalView, Rail, foldItemText, foldItemIcon,
+			SUMMARY_SOURCE_DEFAULT, SUMMARY_SOURCE_HDL, turnSummaryOf,
 			CARD_TEXT_MAX, CARD_FONT_MAX, CARD_FONT_MIN, fitCardText, cardHeaderText, sortPanelCards,
 			panelState, publishPanelState, subscribePanel,
 			panelHover, panelHoverLabel, publishPanelHover, subscribePanelHover,

@@ -7,6 +7,7 @@
 import { BAND, BRANCH, DOT, ICON, LANE, ROW, ROWS, SETTINGS_NS, TIP, WHEEL } from './const.js'
 import { warn } from './net.js'
 import { CUSTOM, GLYPH_STORE_MAX, PICTURE, SHAPES, THEME, favShape, isLine, paletteOf, shapeSpec } from './shapes.js'
+import { SUMMARY_SOURCE_DEFAULT } from './summary.js'
 
 /** 占位带子的档位：0..600px，每档 20。 */
 export const BANDS = Array.from({ length: (BAND.max - BAND.min) / BAND.step + 1 }, (_, i) => BAND.min + i * BAND.step)
@@ -52,8 +53,8 @@ export const TIP_OPACITY_STEPS = [...new Set([66, ...Array.from({ length: 9 }, (
 /** 圆点直径的档位：6..20px，每档 1。 */
 export const DOT_STEPS = Array.from({ length: DOT.max - DOT.min + 1 }, (_, i) => DOT.min + i)
 
-/** 列距的档位：10..40px，每档 2；默认值 17 单独留一格。 */
-export const LANE_STEPS = Array.from({ length: (LANE.max - LANE.min) / 2 + 1 }, (_, i) => LANE.min + i * 2).concat([LANE.fallback]).sort((a, b) => a - b)
+/** 列间距的档位：2..40px，每档 2；默认值 6 已经在档位里。 */
+export const LANE_STEPS = [...new Set([...Array.from({ length: (LANE.max - LANE.min) / 2 + 1 }, (_, i) => LANE.min + i * 2), LANE.fallback])].sort((a, b) => a - b)
 
 /** 图标字号的档位：8..32px。 */
 export const ICON_STEPS = [8, 10, 12, 13, 14, 16, 18, 20, 24, 28, 32]
@@ -78,10 +79,22 @@ export function dotPxOf(values) {
 	return Math.max(DOT.min, Math.min(DOT.max, Number.isFinite(raw) ? raw : DOT.fallback))
 }
 
-/** 列距：缺省 / 脏值都回到 17px。 */
-export function laneWidthOf(values) {
-	const raw = values === undefined || values === null ? undefined : values.laneWidth
+/** 列间距：缺省 / 脏值都回到 6px。实际列距 = 列间距 + 最宽形状的宽度。 */
+export function laneSpacingOf(values) {
+	const raw = values === undefined || values === null ? undefined : values.laneSpacing
 	return Math.max(LANE.min, Math.min(LANE.max, Number.isFinite(raw) ? raw : LANE.fallback))
+}
+
+/**
+ * 实际列距：列间距 + 最宽形状的宽度。
+ * 和 `rowPitchOf` 对称；不传 `widest` 时按节点直径算（全是圆点的树）。
+ * @param values - 设置里存的值
+ * @param widest - 这棵树上画得最宽的形状占多少像素
+ * @returns 相邻两列圆心的距离（像素）
+ */
+export function lanePitchOf(values, widest) {
+	const wide = Number.isFinite(widest) && widest > 0 ? widest : dotPxOf(values)
+	return laneSpacingOf(values) + wide
 }
 
 /**
@@ -332,9 +345,9 @@ export const FIELDS = [
 	{ field: 'dotSize', kind: 'range', label: '节点直径', steps: DOT_STEPS, text: rowText, fallback: DOT.fallback,
 		accept: (value) => Number.isFinite(value) && value >= DOT.min && value <= DOT.max,
 		hint: '普通圆点的像素直径；压缩 / 收藏形状按比例画。' },
-	{ field: 'laneWidth', kind: 'range', label: '列距', steps: LANE_STEPS, text: rowText, fallback: LANE.fallback,
+	{ field: 'laneSpacing', kind: 'range', label: '列间距', steps: LANE_STEPS, text: rowText, fallback: LANE.fallback,
 		accept: (value) => Number.isFinite(value) && value >= LANE.min && value <= LANE.max,
-		hint: '相邻列的基准间距；形状更宽时自动让位。' },
+		hint: '相邻列的图形之间留多少；实际列距 = 列间距 + 最宽形状的宽度。' },
 	{ field: 'iconSize', kind: 'range', label: '图标字号', steps: ICON_STEPS, text: rowText, fallback: ICON.fallback,
 		accept: (value) => Number.isFinite(value) && value >= ICON.min && value <= ICON.max,
 		hint: '单个 Unicode / emoji 图标的绝对字号；多字标签和几何形状不受影响。' },
@@ -363,8 +376,14 @@ export const FIELDS = [
 		hint: '开启时从根到本树最后一次提问固定占最右列；关闭后按焦点链 / 同会话延续选主干，点侧枝时右缘会跟着变。' },
 	{ field: 'showTopicBoundary', kind: 'switch', label: '显示话题边界', fallback: true, accept: (value) => typeof value === 'boolean',
 		hint: '画话题切换处的折痕和断边；关掉后整棵树按一条连续对话链画。' },
+	// 摘要文字的来源：默认 prompt（用户提问首句）；hdl 是 CA-slim 的 turn_hdl；
+	// 其它字符串是第三方插件用 sessionForestSummaries 注册的 provider id。
+	{ field: 'summarySource', kind: 'text', label: '轮摘要来源', fallback: SUMMARY_SOURCE_DEFAULT,
+		accept: (value) => typeof value === 'string' && value.trim() !== '',
+		hint: 'prompt = 用户提问首句（默认）；hdl = CA 轮要旨；其它值 = 摘要插件注册的 provider id。' },
 	// 旧字段只占 schema 位置，不参与 UI；避免旧 profile 让宿主因未知字段拒绝加载。
 	{ field: 'rowHeight', kind: 'legacy', fallback: 13, accept: (value) => Number.isFinite(value), hint: '' },
+	{ field: 'laneWidth', kind: 'legacy', fallback: 17, accept: (value) => Number.isFinite(value), hint: '' },
 	{ field: 'favoriteDefault', kind: 'legacy', fallback: 'star', accept: (value) => typeof value === 'string', hint: '' },
 	{ field: 'favoriteTintOnly', kind: 'switch', label: '收藏只改颜色', fallback: false, accept: (value) => typeof value === 'boolean', hint: '沿用节点原形状，只套收藏色；关掉才用收藏标记形状。' },
 	{ field: 'favoriteStyles', kind: 'legacy', fallback: {}, accept: (value) => value !== null && typeof value === 'object', hint: '' },

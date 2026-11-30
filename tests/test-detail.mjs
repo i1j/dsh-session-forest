@@ -49,6 +49,8 @@ console.log('用例 2：字段只带局部卡需要的，L2 摘要和状态一�
 	check(plain.prompt === '问题 1 的完整提问，比 /outlines 的 64 字预览长。', '有 promptFull 时局部卡该拿完整提问')
 	const fallback = detailOf({ turns: [{ turn: 9, prompt: '只有短预览' }] }, 9, 0).turns[0]
 	check(fallback.prompt === '只有短预览', '没有 promptFull 时退回 prompt')
+	const custom = detailOf({ turns: [{ turn: 1, summaries: { memory: '记忆摘要' } }] }, 1, 0).turns[0]
+	check(custom.summaries !== undefined && custom.summaries.memory === '记忆摘要', '第三方摘要字段要带到局部卡')
 }
 
 report()

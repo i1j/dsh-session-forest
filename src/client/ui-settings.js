@@ -40,6 +40,7 @@ export const S = {
 	stepper: { display: 'flex', alignItems: 'center', gap: '2px', flex: 'none' },
 	stepButton: (on) => ({ width: '22px', height: '24px', padding: 0, font: '13px/1 inherit', color: 'var(--dsw-alias-label-secondary)', background: 'none', borderWidth: '.5px', borderStyle: 'solid', borderColor: 'var(--dsw-alias-border-l4)', borderRadius: '5px', cursor: on ? 'pointer' : 'default', opacity: on ? 1 : 0.5 }),
 	stepInput: (on) => ({ width: '58px', height: '24px', boxSizing: 'border-box', padding: '0 4px', textAlign: 'center', font: 'inherit', fontSize: '12px', fontVariantNumeric: 'tabular-nums', color: 'var(--dsw-alias-label-primary)', background: 'none', borderWidth: '.5px', borderStyle: 'solid', borderColor: 'var(--dsw-alias-border-l4)', borderRadius: '5px', cursor: on ? 'text' : 'default' }),
+	textInput: (on) => ({ width: '150px', height: '24px', boxSizing: 'border-box', padding: '0 7px', font: 'inherit', fontSize: '12px', color: 'var(--dsw-alias-label-primary)', background: 'none', borderWidth: '.5px', borderStyle: 'solid', borderColor: 'var(--dsw-alias-border-l4)', borderRadius: '5px', cursor: on ? 'text' : 'default' }),
 	fieldHead: { display: 'flex', alignItems: 'center', gap: '8px' },
 	label: { flex: 1, minWidth: 0, color: 'var(--dsw-alias-label-primary)', fontSize: '13px', fontWeight: 500, lineHeight: 1.5 },
 	value: { color: 'var(--dsw-alias-label-primary)', fontSize: '13px', fontVariantNumeric: 'tabular-nums' },
@@ -308,6 +309,35 @@ export function SettingsCard(props) {
 		])
 	}
 
+	/** 文本项：一行输入；回车 / 失焦提交，空值退回默认。 */
+	const textRow = (spec) => {
+		const draft = textDraft[spec.field]
+		const now = draft === undefined ? String(valueOf(spec.field)) : draft
+		const changed = user[spec.field] === true
+		const commit = (raw) => {
+			const value = String(raw || '').trim()
+			setTextDraft((old) => { const next = Object.assign({}, old); delete next[spec.field]; return next })
+			if (value === '') clear([spec.field])
+			else put(spec.field, value)
+		}
+		return h('div', { key: spec.field, style: S.field }, [
+			h('div', { key: 'hd', style: S.fieldLine }, [
+				h('label', { key: 'l', style: S.label, title: spec.hint || spec.label }, spec.label),
+				changed ? h('span', { key: 'g', style: S.tag }, '已修改') : null,
+				changed
+					? h('button', { key: 'r', type: 'button', style: S.reset, disabled: !on, onClick: () => clear([spec.field]) }, '重置')
+					: null,
+				h('input', {
+					key: 'i', type: 'text', value: now, disabled: !on, 'aria-label': spec.label,
+					style: S.textInput(on), placeholder: 'prompt / hdl / provider id',
+					onChange: (event) => setTextDraft((old) => Object.assign({}, old, { [spec.field]: event.target.value })),
+					onBlur: (event) => commit(event.target.value),
+					onKeyDown: (event) => { if (event.key === 'Enter') commit(event.target.value) },
+				}),
+			]),
+		])
+	}
+
 	/** 开关项：标题一行，开关就在这一行右边（没有读数，开关本身就是读数）。 */
 	const flag = (spec) => {
 		const now = valueOf(spec.field) === true
@@ -335,6 +365,7 @@ export function SettingsCard(props) {
 	 */
 	// 「填字」那个框自己拿草稿 + 认拼字，理由见下面那段 ⚠️
 	// ⚠️ 名字别和上面那个色值回显用的 `draft` 撞 —— 两件事，两份状态。
+	const [textDraft, setTextDraft] = react.useState({})
 	const [glyph, setGlyph] = react.useState(null)
 	// 每种节点类型有自己的 Unicode 候选表；不把一份全局候选铺到所有形状行下面。
 	const [recent, setRecent] = react.useState(() => {
@@ -561,6 +592,7 @@ export function SettingsCard(props) {
 		open
 			? h('div', { key: 'b', style: S.body }, [
 					...FIELDS.filter((spec) => spec.kind === 'range' && spec.group !== 'iconSize').map(row),
+					...FIELDS.filter((spec) => spec.kind === 'text').map(textRow),
 					...FIELDS.filter((spec) => spec.kind === 'switch').map(flag),
 					group('shape', '压缩与摘要形状', '每行三层：CSS 形状打底，Unicode 覆盖优先级更高，图片再盖住前两者；清空覆盖就退回下一层。', SHAPE_ROWS.map(shapeRow)),
 					group('special', '特殊形状', '空节点、根节点和默认收藏图标不是压缩状态，但同样可以挑形状 / Unicode / 图片。', SPECIAL_SHAPE_ROWS.map(shapeRow)),

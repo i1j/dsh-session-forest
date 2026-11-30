@@ -22,7 +22,7 @@
  *   第5步  断言 C —— 不该动的时候一个字节都不动
  *
  * 跑法：
- *   DSH_HOME_REAL='<DSH_HOME>' node tests/test-branch.mjs
+ *   DSH_HOME_REAL='<真实 home>' node tests/test-branch.mjs
  *
  * @module test-branch
  */
@@ -34,11 +34,11 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 
 // 注意顺序：先记下真实 home，后面才把 DSH_HOME 改指到临时目录。
-// 默认值和别的脚本保持一致。原来默认 `~/.dsh`，在这台机器上找不到 →
-// **整份脚本静默跳过**，而它恰好是唯一一个真跑 graft 的测试。
-const REAL_HOME = process.env.DSH_HOME_REAL || process.env.DSH_HOME || '<DSH_HOME>'
-const SESSIONS = path.join(REAL_HOME, 'sessions')
-const SIDECARS = path.join(REAL_HOME, 'plugins', 'dsh-claude', 'sessions')
+// 不内置任何作者本机路径：没设 DSH_HOME / DSH_HOME_REAL 时整份跳过。
+// 它恰好是唯一一个真跑 graft 的测试，所以 CI 里要显式给 DSH_HOME_REAL。
+const REAL_HOME = process.env.DSH_HOME_REAL || process.env.DSH_HOME || ''
+const SESSIONS = REAL_HOME === '' ? '' : path.join(REAL_HOME, 'sessions')
+const SIDECARS = REAL_HOME === '' ? '' : path.join(REAL_HOME, 'plugins', 'dsh-claude', 'sessions')
 
 
 /**
@@ -80,8 +80,10 @@ const say = (message) => (message.content || []).map((part) => part.text || `<${
 
 // ===== 第 1 步：准备 =====
 
-if (!fs.existsSync(SESSIONS)) {
-	console.log(`跳过：找不到 ${SESSIONS}（设 DSH_HOME_REAL 指向真实 home 再跑）`)
+if (SESSIONS === '' || !fs.existsSync(SESSIONS)) {
+	console.log(SESSIONS === ''
+		? '跳过：未设置 DSH_HOME / DSH_HOME_REAL，读不到真实会话'
+		: `跳过：找不到 ${SESSIONS}（设 DSH_HOME_REAL 指向真实 home 再跑）`)
 	process.exit(0)
 }
 

@@ -27,7 +27,7 @@
  *   第6步  用例 9-10：**读旁车不许打断正在跑的那一轮**（最要命的一条）+ 整条管线
  *   第7步  用例 12-14：宿主原生的就地撤回（surface replace）+ 岔路点按分支自己的眼光算
  *
- * 跑法：node tests/test-rewind.mjs
+ * 跑法：node tests/test-rewind.mjs（真实会话部分需要 DSH_HOME / DSH_HOME_REAL）
  *
  * @module test-rewind
  */
@@ -39,7 +39,7 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import { foldOutline, __test } from '../index.js'
 
-const HOME = process.env.DSH_HOME || '<DSH_HOME>'
+const HOME = process.env.DSH_HOME || process.env.DSH_HOME_REAL || ''
 
 
 // ===== 第 1 步：取两半的真函数 =====
@@ -281,13 +281,13 @@ console.log('用例 7：真实日志 + 真实旁车')
 			.filter(Boolean)
 	}
 
-	const root = path.join(HOME, 'sessions')
+	const root = HOME === '' ? '' : path.join(HOME, 'sessions')
 	let looked = 0
 	let found = 0
 	// ⚠️ 正在跑的会话一个字节都不许读（用例 9 讲了为什么）。测试在 dsh 外面，
 	//    拿不到 ctx.agents，所以拿"日志近十分钟动过"当"可能在跑"。
 	const LIVE_MS = 10 * 60 * 1000
-	if (fs.existsSync(root)) {
+	if (root !== '' && fs.existsSync(root)) {
 		for (const bucket of fs.readdirSync(root)) {
 			for (const dir of fs.readdirSync(path.join(root, bucket))) {
 				const file = path.join(root, bucket, dir, 'session.v3.jsonl.zstd')
@@ -312,7 +312,9 @@ console.log('用例 7：真实日志 + 真实旁车')
 			}
 		}
 	}
-	if (looked === 0) console.log(`  跳过：${root} 下没有可读会话（设 DSH_HOME 或 DSH_HOME_REAL 指到真实 home）`)
+	if (looked === 0) console.log(root === ''
+		? '  跳过：未设置 DSH_HOME / DSH_HOME_REAL，读不到真实会话'
+		: `  跳过：${root} 下没有可读会话（设 DSH_HOME 或 DSH_HOME_REAL 指到真实 home）`)
 	if (looked > 0 && found === 0) console.log('  （这台机器上没有撤回过的会话，只跑了"不误伤"那一半）')
 }
 

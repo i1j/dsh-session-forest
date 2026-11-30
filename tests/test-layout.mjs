@@ -30,34 +30,44 @@
 import { check, loadClientPure, report } from './test-kit.mjs'
 
 const pure = await loadClientPure()
-const { Z, railLayout, railRight, railRoom, drawnWidth, shapeBox, contentRightOf, isCovered, trimRuns, segments, branchBus, branchTop, MIN_RUN, SHAPES, STAR, cardAnchor, foldAnchor, CARD_GAP } = pure
+const { Z, LANE, railLayout, railRight, railRoom, drawnWidth, shapeBox, contentRightOf, isCovered, trimRuns, segments, branchBus, branchTop, MIN_RUN, SHAPES, STAR, cardAnchor, foldAnchor, CARD_GAP, laneSpacingOf, lanePitchOf } = pure
 
 /** 一个够高够宽的聊天区，免得 rowH 被压到下限、dotSize 跟着缩。 */
 const BOX = { top: 0, height: 600, right: 1600 }
 
-// ===== 第2步：用例 1 —— 列距跟着最宽的形状走 =====
+// ===== 第2步：用例 1 —— 列距 = 列间距 + 最宽形状 =====
 {
-	console.log('用例 1：列距按"画出来最宽的那个形状"留，不按点的直径留')
+	console.log('用例 1：列距 = 列间距 + 画出来最宽的那个形状')
 
-	// 全是圆点：最宽就是点本身，下限 Z.lane 说了算 —— 老几何一点没变
+	// 全是圆点：列间距 6 + 点直径 11 = 17，和改前的默认列距一样。
 	const plain = railLayout(BOX, 100, 12, 2, (size) => size)
-	check(plain.lane === Z.lane, `全是圆点时列距该维持 ${Z.lane}，实际 ${plain.lane}`)
+	const pitch = plain.dotSize + Z.lane
+	check(Z.lane === LANE.fallback, `Z.lane 该就是列间距默认值 ${LANE.fallback}，实际 ${Z.lane}`)
+	check(plain.lane === pitch, `全是圆点时列距该是 ${pitch}（11 + 6），实际 ${plain.lane}`)
 	check(plain.edge === Z.hit, `全是圆点时第 0 列该维持 ${Z.hit}，实际 ${plain.edge}`)
-	check(plain.railWidth === Z.hit + 2 * Z.lane, `全是圆点时导轨宽该是 ${Z.hit + 2 * Z.lane}，实际 ${plain.railWidth}`)
+	check(plain.railWidth === Z.hit + 2 * pitch, `全是圆点时导轨宽该是 ${Z.hit + 2 * pitch}，实际 ${plain.railWidth}`)
 
 	// 不传 widestOf 必须和"最宽就是点本身"给出一模一样的结果（老调用方不受影响）
 	const bare = railLayout(BOX, 100, 12, 2)
 	check(bare.railWidth === plain.railWidth && bare.xOf(1) === plain.xOf(1), '省略 widestOf 时该退回老几何')
 
-	// 收藏成五角星（1.67 倍）：11px 的点画出来 18.4px，塞不进 17px 的列
-	const starW = shapeBox(STAR, plain.dotSize)
-	check(starW > Z.lane, `这条用例的前提是星星比列宽（星星 ${starW.toFixed(1)}px / 列 ${Z.lane}px），前提没了就该重写用例`)
-	const starred = railLayout(BOX, 100, 12, 2, () => starW)
-	check(starred.lane >= starW + Z.laneGap, `有星星时列距该至少 ${(starW + Z.laneGap).toFixed(1)}，实际 ${starred.lane.toFixed(1)}`)
+	// 设置必须真的改变列距：把列间距从 2 调到 20，相邻两列正好拉开 18px。
+	// 这条抓的是"laneWidth 只管下限、被形状宽度吃掉"的老 bug。
+	const narrow = railLayout(BOX, 100, 12, 2, (size) => size, undefined, undefined, { lane: LANE.min })
+	const wide = railLayout(BOX, 100, 12, 2, (size) => size, undefined, undefined, { lane: 20 })
+	check(wide.lane - narrow.lane === 20 - LANE.min, `列间距 ${LANE.min}→20 该让列距正好拉开 ${20 - LANE.min}px，实际 ${narrow.lane}→${wide.lane}`)
+	check(laneSpacingOf({}) === LANE.fallback && laneSpacingOf({ laneSpacing: 999 }) === LANE.max, '列间距缺省 6、上限 40')
+	check(lanePitchOf({ laneSpacing: 6, dotSize: 11 }, 11) === 17, '实际列距 = 列间距 + 最宽形状')
 
-	// 这才是 用户 报的症状本身：相邻两列的星星之间**必须留得下空白**
+	// 收藏成五角星（1.67 倍）：11px 的点画出来 18.4px；列距跟着长的同时，间距不变。
+	const starW = shapeBox(STAR, plain.dotSize)
+	check(starW > pitch, `这条用例的前提是星星比默认列距宽（星星 ${starW.toFixed(1)}px / 列 ${pitch}px），前提没了就该重写用例`)
+	const starred = railLayout(BOX, 100, 12, 2, () => starW)
+	check(starred.lane === starW + Z.lane, `有星星时列距该是 ${(starW + Z.lane).toFixed(1)}，实际 ${starred.lane.toFixed(1)}`)
+
+	// 这才是 用户 报的症状本身：相邻两列的星星之间**必须留得下设置的间距**
 	const clear = Math.abs(starred.xOf(0) - starred.xOf(1)) - starW
-	check(clear >= Z.laneGap - 1e-9, `两颗相邻的星星之间只剩 ${clear.toFixed(1)}px 空白，至少要 ${Z.laneGap}px`)
+	check(Math.abs(clear - Z.lane) < 1e-9, `两颗相邻的星星之间该留 ${Z.lane}px，实际 ${clear.toFixed(1)}px`)
 	const clearWas = Math.abs(plain.xOf(0) - plain.xOf(1)) - starW
 	check(clearWas < 0, `改动前该是"贴上甚至叠上"（算出来 ${clearWas.toFixed(1)}px），否则这条用例抓不到 bug`)
 
@@ -66,10 +76,12 @@ const BOX = { top: 0, height: 600, right: 1600 }
 
 	// 最宽的形状是哪个都认，包括以后新加的
 	for (const shape of [...SHAPES, STAR]) {
-		const wide = drawnWidth(shape, plain.dotSize)
-		const laid = railLayout(BOX, 100, 12, 2, () => wide)
-		const gap = Math.abs(laid.xOf(0) - laid.xOf(1)) - wide
-		check(gap >= Z.laneGap - 1e-9, `形状「${shape.value}」相邻两列只剩 ${gap.toFixed(1)}px 空白`)
+		const wideShape = drawnWidth(shape, plain.dotSize)
+		const laid = railLayout(BOX, 100, 12, 2, () => wideShape)
+		const gap = Math.abs(laid.xOf(0) - laid.xOf(1)) - wideShape
+		// 比圆点还窄的形状（fold2）以圆点为基准，留出的空白会比设置值多出这点差。
+		const wantGap = Z.lane + Math.max(0, plain.dotSize - wideShape)
+		check(Math.abs(gap - wantGap) < 1e-9, `形状「${shape.value}」相邻两列该留 ${wantGap.toFixed(1)}px，实际 ${gap.toFixed(1)}px`)
 	}
 
 	// 菱形是正方形转 45°，横向占的是**对角线**，不是边长
@@ -78,7 +90,7 @@ const BOX = { top: 0, height: 600, right: 1600 }
 	check(Math.abs(drawnWidth(diamond, 10) - 10 * Math.SQRT2) < 1e-9, `菱形横向该占对角线 ${(10 * Math.SQRT2).toFixed(2)}，实际 ${drawnWidth(diamond, 10).toFixed(2)}`)
 	check(drawnWidth(SHAPES[0], 10) === 10, '圆点横向就占直径，不该被 √2 顺手乘上')
 
-	console.log(`  圆点 ${plain.lane}px / 星星 ${starred.lane.toFixed(1)}px；十三种形状相邻两列都留得下 ${Z.laneGap}px`)
+	console.log(`  圆点 ${plain.lane}px / 星星 ${starred.lane.toFixed(1)}px；十三种形状相邻两列都留得下 ${Z.lane}px`)
 }
 
 // ===== 第3步：用例 2 —— 靠右钉死 + 放不下就压列距 =====

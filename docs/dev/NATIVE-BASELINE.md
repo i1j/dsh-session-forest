@@ -244,7 +244,7 @@ profile 的 `patchReload: live` 使改了即生效。
 
 **B. 包依赖（带 client 半 / 要发布时）**
 ```
-dsh plugin --profile web pnpm add file:<repository-path>
+dsh plugin --profile web pnpm add file:<仓库绝对路径>
 ```
 进 profile 的 `package.json` dependencies + `dsh.profile.bundles`。
 带浏览器半的插件必须在 package.json 里声明：
@@ -377,9 +377,12 @@ Claude 会话同样中招，只是少一轮而不是全丢（`forkTurnOf` 看的
 - 桌面版自带的 `dsh` CLI（Electron 当 node 跑 `app.asar/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js`）
   **拒绝** `--profile desktop`：`profile "desktop" is managed exclusively by the Electron application`。
 - 应用没开时也可以手改：profile `package.json` 加 `dependencies["dsh-session-forest"] = "link:…"`、
-  `dsh.profile.bundles` 追加 `"dsh-session-forest"`，然后用自带的 pnpm 11.7
-  （`resources/runtime/pnpm/bin/pnpm.mjs`，同样 Electron 当 node 跑）`pnpm --dir <profile> install`。
+  `dsh.profile.bundles` 追加 `"dsh-session-forest"`，然后用自带的 pnpm
+  （0.2.2-rc.5 是 11.28.5，路径 `resources/runtime/primary-runtime/dependencies/pnpm/bin/pnpm.mjs`；
+  rc.2 及更早是 `resources/runtime/pnpm/bin/pnpm.mjs`）`pnpm --dir <profile> install`。
   这和管理页做的事一样，`node_modules/dsh-session-forest` 是指向工作目录的符号链接，改完 build 刷新即生效。
+  跑 pnpm 用同一目录下的 `.../dependencies/node/bin/node.exe` 最稳（Electron 当 node 跑要带
+  `--expose-internals`，少了它会只起一个空壳、退出码仍是 0）。
 - 装在 profile 外的插件也能 `import '@deepseek-ai/…'`：`dsh-app-boot` 的 `installRuntimeInterception`
   把安装范围内的包（含 `@deepseek-ai/schemastery`）从 asar 里解析给任何路径。我们没用，
   npm 版 schemastery 的 `extra('volatile', true)` 就够。
@@ -420,3 +423,31 @@ Claude 会话同样中招，只是少一轮而不是全丢（`forkTurnOf` 看的
 新建会话后导轨出现在聊天区右缘、`__dshTree()` 报"可写=true 状态=ready 模式=host"；
 设置导航里有「会话森林」一节，3 条滑杆 + 12 个色值框。宿主日志里"2 entries did not activate"
 是 telemetry 缺 `serviceVersion`（不经 Electron 壳启动才有），与我们无关。
+
+### 0.2.2-rc.5 复查（2026-11-25）
+
+桌面版从 rc.2 升到 **0.2.2-rc.5**（Electron 44.7.0，Node 24.21.0，host protocol 4，pnpm 11.28.5）。
+把 asar 里的相关包抄出来逐项对了插件用到的接口：
+
+| 插件用到的 | rc.5 状态 |
+|---|---|
+| `webServer.register({kind:'exact'})`、`connection.requestRejection` | 未变；无 cookie 仍是 401 |
+| `sessionPersistence.list/open/read`、`agent/created` 载荷 | 未变 |
+| `sessions.fork({sessionId, atSeq, increaseTitle})` | 签名未变，`atSeq` 仍是精确包含式切点 |
+| 浏览器半 `sessions.list`、`binding`、`workspaces.archiveSession(id,{stopActivity})` | 未变 |
+| `uiWorkspace.openSession`、`uiSession.sessionStatus` | 未变（`running / pendingInteraction / completionUnread`） |
+| `configForms.get(entryId)` 快照 | `value/base/user/writable/status` 都在；`mode` 字段没了，插件本来不依赖它 |
+| `settings.section` / `shell.overlay` / `sidebar.right.pane.tab` | 都在；侧栏页的 body 仍按 tab **type id** 派发 |
+| `dsh.client.inject`、`window.__ModuleLoader__.load`、合并 bundle | 未变；插件行在 boot graph 的第二批 combo 里 |
+| `[data-conversation-scroll]` / `[data-chat-turn]` / `[data-chat-flow]` / `[data-composer-seat]` | 都在；Windows 标题栏只把聊天区整体往下让，导轨按 chat box 量，不用改 |
+
+**结论：源码不需要为 rc.5 改动。** 更新的是打包产物本身（v0.1.1）。
+
+真机验证方式：在独立 `DSH_HOME` 里复制 profile、`node_modules` 用 junction 指回原 profile，
+用 `dsh-desktop-host` 起第二个 host（port 0，不碰正在运行的应用），把会话和 `storages` 复制进去。
+结果：`/outlines` `/labels` `/shape` 200、无 cookie 401（五条路由共用同一个
+`webServer` + `connection.requestRejection` 外壳；`/outlines` 返回 shape+labels）/
+index 注入和 `plugins/??dsh-session-forest/client.js&rev=…` 200 / 设置导航出现「会话森林」
+且整张卡可读写（写行间距后 profile 的 `cordis.patch.yml` 真的多出 `rowSpacing: 14`）/
+真实 323 轮会话上导轨出现，`__dshTree()` 报 `可写=true 状态=ready`、`行间距=13 行数=14`。
+宿主日志没有本插件的警告或报错。

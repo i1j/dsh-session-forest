@@ -5,7 +5,7 @@
  * 跑法（dsh **必须停着**）：
  *   node tools/split-shared-claude.mjs            # 只看，不写
  *   node tools/split-shared-claude.mjs --apply    # 真写
- *   DSH_HOME=<DSH_HOME> node tools/split-shared-claude.mjs --apply
+ *   DSH_HOME=<真实 DSH home> node tools/split-shared-claude.mjs --apply
  *
  * 为什么必须停着：会话在跑时 dsh-claude 每 150ms 原子覆盖一次旁车，这边哪怕只是读，
  * 开着的句柄也会让它 rename EPERM、整轮判失败（src/host/rewind.js 开头）。

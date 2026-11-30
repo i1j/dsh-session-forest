@@ -12,15 +12,15 @@ import { STAR, dotSizeOf, shapeHeight, shapeOf } from './shapes.js'
  * 从渲染里抽出来是因为它**全是纯算术**，却是最容易出"差半个像素"那类毛病的地方；
  * 留在组件里的话，只能靠人眼在浏览器里比对。
  *
- * 小例子（聊天区高 600、缩放 100%、12 行、最宽 2 列、全是圆点）：
+ * 小例子（聊天区高 600、缩放 100%、12 行、最宽 2 列、全是圆点、列间距 6）：
  *   available = 600 - 16×2 = 568；rowH = min(24, 568/12) = 24；树高 288；
  *   dotSize = min(11, 24-6) = 11；最宽形状就是圆点本身 11，
- *   lane = max(17, 11+5) = 17（下限说了算）；edge = max(22, 16) = 22；
+ *   lane = 6 + 11 = 17；edge = max(22, 17) = 22；
  *   railWidth = 22 + 2×17 = 56；第 0 列的圆心 x = 56 - 11 = 45。
  *
  * 同一棵树，把其中一个点收藏成五角星（1.67 倍）之后：
- *   最宽形状 = 11 × 1.67 = 18.4；lane = max(17, 23.4) = 23.4；edge = max(22, 23.4) = 23.4；
- *   railWidth = 23.4 + 2×23.4 = 70.2 —— 列自己撑开了，星星不再和隔壁贴脸。
+ *   最宽形状 = 11 × 1.67 = 18.4；lane = 6 + 18.4 = 24.4；edge = max(22, 24.4) = 24.4；
+ *   railWidth = 24.4 + 2×24.4 = 73.2 —— 列跟着最宽形状撑开，星星不再和隔壁贴脸。
  *
  * 横向也有"放不下就压"这一档，和行高一个道理（见下面的 `room`）。
  *
@@ -31,6 +31,7 @@ import { STAR, dotSizeOf, shapeHeight, shapeOf } from './shapes.js'
  * @param widestOf - `(dotSize) => 这棵树上画得最宽的那个形状占多少像素`；
  *                   省略就按"最宽的就是点本身"算（退回老几何）
  * @param room - 横向最多能占多宽（`railRoom` 算的）。省略 = 不设限
+ * @param sizes - 覆盖 `Z` 的尺寸；`sizes.lane` 是**列间距**，实际列距由它加最宽形状算出
  * @returns 尺寸表 + 两个换算函数
  */
 export function railLayout(box, scale, rows, maxColumn, widestOf, room, rowHeight, sizes) {
@@ -44,14 +45,17 @@ export function railLayout(box, scale, rows, maxColumn, widestOf, room, rowHeigh
 	const padY = Math.min(z.dotPad, rowH * 0.25)
 	// 行高 = 行间距 + 节点直径；给了固定行高时点径不再被行高二次压缩。
 	const dotSize = fixed && Number.isFinite(z.dot) && rowH >= z.dot + 2 ? z.dot : Math.max(Math.min(z.dotMin, rowH * 0.8), Math.min(z.dot, rowH - padY))
-	// ⚠️ 列距按**这棵树上真画出来最宽的那个形状**留，不能按点的直径留。
-	//    `Z.lane` 是圆点时代定的，只够放下 11px 的圆；收藏的五角星要 18.4px，
-	//    四角星（sparkle）更要 19.9px —— 硬塞进 17px 的列里，相邻两列就贴在一起。
+	// ⚠️ 列距 = **列间距 + 这棵树上真画出来最宽的那个形状**，不能只按下限留。
+	//    `Z.lane` 是设置里的列间距（默认 6px），收藏的五角星画出来 18.4px、
+	//    四角星（sparkle）更要 19.9px —— 按形状宽度加上间距，相邻两列才留得下空白。
 	//    这里只认"画多宽"，所以以后再加什么形状、用户传什么图标都自动跟着让。
+	//    ⚠️ 形状宽度是加在间距上的，不是 max 出来的；否则把列间距调小会被形状宽度吃掉，
+	//    设置看起来完全失效（2026-11 修的就是这条）。
 	const widest = Math.max(dotSize, typeof widestOf === 'function' ? widestOf(dotSize) : 0)
+	const spacing = Number.isFinite(z.lane) ? Math.max(0, z.lane) : 0
 	// 第 0 列靠着导轨右缘，留的宽度同理要够它自己画完，否则星星的右半边会探到导轨外面
-	let edge = Math.max(z.hit, widest + z.laneGap)
-	let lane = Math.max(z.lane, widest + z.laneGap)
+	let edge = Math.max(z.hit, widest + spacing)
+	let lane = widest + spacing
 	let railWidth = edge + maxColumn * lane
 	// ⚠️ 横向也得有"放不下就压"这一档，和上面的行高一模一样的道理。
 	//    列距现在跟着最宽的形状长，岔路一多、再挂几个宽图标，整棵树能一路长到
@@ -100,7 +104,7 @@ export function railLayout(box, scale, rows, maxColumn, widestOf, room, rowHeigh
  * 没压的时候列距本来就按最宽的形状留，算出来恒为 1，画法一个像素都不变。
  *
  * 小例子（点 11px、间隙 5px）：
- *   星星 18.4px、列距 23.4（没压）→ 房间 max(11, 18.4) = 18.4 → 1，原样；
+ *   星星 18.4px、列距 24.4（没压）→ 房间 max(11, 18.4) = 18.4 → 1，原样；
  *   星星 18.4px、列距 13（压到底）→ 房间 max(11, 8) = 11 → 11/18.4 = 0.6，星星画成 11px。
  * @param wide - 这个形状按当前点直径画出来多宽（`drawnWidth`）
  * @param lane - 压完的列距
@@ -263,7 +267,7 @@ export function railRight(box, railWidth, viewWidth, gap) {
 /**
  * 浮层（详情卡 / 折叠列表）和触发点之间留多少空白（px）。
  *
- * 规则：**小于一个列距**（`Z.lane`，默认 17px），但不要贴着点放。
+ * 规则：**小于一个列距**（默认 17px），但不要贴着点放。
  * 留 10px，比原来再往左一点，提高下方行情的可见量；仍然小于一个列距。
  * 进入左邻命中区靠 `restMs`（250ms）和浮层自己的 `onMouseEnter` 兜住。
  */

@@ -29,16 +29,16 @@ host 半通过五条路由和浏览器半说话：`/plugins/dsh-session-forest/{
 host 半还会**只读**两个外部数据源，读不到就静默降级、不影响画树：
 
 - CA-slim 的轮要旨 `turn_hdl`（`src/host/turn-hdl.js`，`ca_topics.db` 的 `turn_stream` 表，`node:sqlite`
-  只读打开；库路径默认是本机路径，可用环境变量 `CA_TURN_DB` / `DSH_CA_TURN_DB` 指过去）；
+  只读打开；库路径必须用环境变量 `CA_TURN_DB` / `DSH_CA_TURN_DB` 指定，未配置时跳过）；
 - CA-op-slim 的话题边界 sidecar（`src/host/ca-topics.js`，`$DSH_HOME/plugins/ca-op-slim/topics/*.jsonl`）。
 
-两样都是可选的：没装 CA / 换了机器 / 库不存在，树上就不出现轮要旨和折痕，其余照常。
+两样都是可选的：没装 CA / 换了机器 / 库不存在，树上就不出现轮要旨和折痕，其余照常。轮摘要默认取用户提问首句；`summarySource` 可选 `prompt`（默认）/ `hdl` / 第三方 provider id，接口见 ARCHITECTURE.md。
 
 ## 2. 装成可开发的样子
 
 ```sh
 npm install                                        # 只有一个依赖：schemastery
-dsh plugin --profile web add link:<绝对路径>/dsh-session-forest
+dsh plugin --profile web add link:<仓库绝对路径>
 ```
 
 `node_modules/dsh-session-forest` 会是一个指向工作目录的符号链接：插件市场照样把它列进「已安装」，
@@ -46,7 +46,7 @@ dsh plugin --profile web add link:<绝对路径>/dsh-session-forest
 
 **桌面版（dsh 0.2）**：profile 在 `$DSH_HOME/profiles/desktop`（没设 `DSH_HOME` 才是
 `~/.dsh/…`；本机设了，和网页版共用同一个 home —— 会话、树形、旁车都是同一份），CLI 拒绝碰它。应用里
-**设置 → 插件 → 安装** 填 `link:<绝对路径>/dsh-session-forest`；或者应用没开时手改 profile 的
+**设置 → 插件 → 安装** 填 `link:<仓库绝对路径>`；或者应用没开时手改 profile 的
 `package.json`（`dependencies` + `dsh.profile.bundles`）再用自带的 pnpm 装，见
 NATIVE-BASELINE.md 末尾。host 半改完要**重启应用**（浏览器半 build 完 Ctrl+R 刷新窗口即可）。
 两代宿主的差异（设置、当前会话、开会话、跑完未读、**fork 的切点**、重拉指纹）都在
@@ -97,7 +97,7 @@ node tests/test-detail.mjs       # /detail 的焦点前后几轮、L2 摘要 / �
 node tests/test-local-panel.mjs  # 局部细节视图：整树 + 摘要卡、窄屏上下、点树只改焦点
 node tests/test-layout.mjs       # 列距、贴右缘、横线去重、被浮层盖住时收起
 node tests/test-pointer.mjs      # 触摸设备：点按代替悬停、输入法、焦点守卫
-node tests/test-card.mjs         # 详情卡：两档、改名锁、输入法、收藏图标候选、合并清单、删除确认（组件级）
+node tests/test-card.mjs         # 详情卡：两档、改名锁、输入法、收藏图标候选、合并清单、删除确认；折叠列表行首图标（组件级）
 node tests/test-delete.mjs       # 删除 = 归档整条支线：删哪些、为什么删不了、先切到哪
 node tests/test-ui-settings.mjs  # 设置卡：每项 / 默认收藏图标都在，开关与字段写对（组件级）
 node tests/test-marks.mjs        # 图例三层、最近字符分节点、默认收藏图标、话题开关、分支标识
@@ -119,11 +119,12 @@ node tests/test-split.mjs        # 拆共用的 Claude 记录文件
 node tests/test-active.mjs       # 现在看到的是第几轮、钉住、未读三段式
 node tests/test-ca-fold.mjs      # CA-slim L2/L1、原生压缩、形状 / 线型 / 话题断边
 node tests/test-turn-hdl.mjs     # 轮要旨（turn_hdl）：首行优先、空值忽略、生成了就挂、库坏了当没有
+node tests/test-summaries.mjs    # 第三方摘要 provider：注册 / 异步 / 失败降级 / 保留字
 ```
 
 现查有哪些测试文件：`node tests/run.mjs --list`（**别照抄文档里的数字**，加一个文件它就不准了）。
 
-`test-branch.mjs` / `test.mjs` / `test-rewind.mjs` 要读真实会话日志，不在默认位置时设 `DSH_HOME_REAL` 指过去，
+`test-branch.mjs` / `test.mjs` / `test-rewind.mjs` / `test-shape.mjs` 要读真实会话日志，不在默认位置时设 `DSH_HOME_REAL` 指过去，
 否则它们自己跳过。
 
 > **加断言的规矩：写完先把被测的那行改坏，确认它真的变红，再改回来。**

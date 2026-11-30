@@ -4,5 +4,6 @@ Upstream: https://github.com/JRJRJPRO/dsh-chat-tree
 Author: Rongjie Jiang
 License: MIT (see LICENSE)
 
-This fork continues independently under the name dsh-session-forest. The original
-copyright notice is retained in LICENSE.
+This fork continues independently under the name dsh-session-forest, maintained
+by dsh-session-forest contributors. The original copyright notice is retained
+in LICENSE. Thank you to the upstream author for the original project.

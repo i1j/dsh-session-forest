@@ -23,8 +23,8 @@ export const ROWS = { min: 6, max: 80, fallback: 18, off: 0 }
 /** 普通圆点直径（像素）。 */
 export const DOT = { min: 6, max: 20, fallback: 11 }
 
-/** 列距（像素）。 */
-export const LANE = { min: 10, max: 40, fallback: 17 }
+/** 列间距（像素）。实际列距 = 列间距 + 最宽形状的宽度。 */
+export const LANE = { min: 2, max: 40, fallback: 6 }
 
 /** 单字符 / emoji 图标的绝对字号（像素）。 */
 export const ICON = { min: 8, max: 32, fallback: 13 }
@@ -41,10 +41,10 @@ export const TIP = { delayMin: 50, delayMax: 1000, delayFallback: 250, opacityMi
 // hit = 命中区宽度，同时也是导轨右侧留给第 0 列的**下限**（圆心在这条宽度的一半处）。
 // 以前 18 和 9 是散在渲染里的魔数，收进来才能跟着缩放一起动。
 //
-// laneGap = 相邻两列的图形之间**至少**要留多少空白。
-// ⚠️ `lane` 只是列距的下限，不是列距本身。列距真正由「这棵树上画得最宽的那个形状」
-//    说了算（见 geometry.js 的 railLayout）：收藏的五角星是 1.67 倍，11px 的点画出来
-//    18.4px，塞进 17px 的列里左右两个点就贴上了 —— 用户 报的就是这条。
+// laneGap = 压列距时，图形和边界之间至少要留多少空白。
+// ⚠️ `lane` 现在是**列间距**，不是列距本身。实际列距由「列间距 + 这棵树上画得最宽的那个
+//    形状」算出来（见 geometry.js 的 railLayout）：收藏的五角星是 1.67 倍，11px 的点画出来
+//    18.4px，列间距 6px 时两列相距 24.4px —— 和行间距 + 节点直径是同一种算法。
 /**
  * 基准尺寸。滑杆上的 100% 指的就是这张表。
  *
@@ -53,14 +53,14 @@ export const TIP = { delayMin: 50, delayMax: 1000, delayFallback: 250, opacityMi
  * 代价是各项相对老基准差 ±2% 以内。
  * 老基准：row 20 / rowMin 7 / dot 9 / dotMin 6 / dotPad 5 / lane 14 / hit 18
  */
-export const Z = { row: 24, rowMin: 8, dot: 11, dotMin: 7, dotPad: 6, lane: 17, hit: 22, laneGap: 5, pad: 16, card: 270, cardOpen: 340, gap: 20, restMs: 250, tipLeaveMs: 500, graceMs: 600, rewindMs: 2000, settleMs: 1500 }
+export const Z = { row: 24, rowMin: 8, dot: 11, dotMin: 7, dotPad: 6, lane: 6, hit: 22, laneGap: 5, pad: 16, card: 270, cardOpen: 340, gap: 20, restMs: 250, tipLeaveMs: 500, graceMs: 600, rewindMs: 2000, settleMs: 1500 }
 
 /**
  * 按百分比缩放尺寸。**只缩几何量** —— `restMs` / `tipLeaveMs` 是时间、`card` 是文字卡片宽度，
  * 跟着点一起放大只会挡住聊天区，所以都不动。
  *
- * 小例子（percent=150）：dot 11→16.5、lane 17→25.5、hit 22→33，
- * 于是点变大、列变宽、命中区同比变宽，图整体等比例放大。
+ * 小例子（percent=150）：dot 11→16.5、lane 6→9、hit 22→33，
+ * 于是点变大、列间距变大、命中区同比变宽，图整体等比例放大。
  *
  * @param percent - 百分比，100 = 原样
  * @returns 新的尺寸表；`scaleZ(100)` 必须与 Z 逐字段相等

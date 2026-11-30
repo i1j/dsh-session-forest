@@ -62,7 +62,8 @@ host 半（`index.js`）注册、浏览器半（`net.js` 的 `getJson` / `postJs
 | `settings.js` | 设置 schema | 字段名要和 `src/client/settings-model.js` 的 `FIELDS` 一字不差 |
 | `outline.js` | 把日志事件折成轮次大纲 | **全部的日志格式知识都在这儿**，别在别处解析事件 |
 | `ca-topics.js` | 读 ca-op-slim 的话题边界 sidecar | 路径与 `v` 必须和 ca-op-slim `reality-topic.js` 一致；坏行忽略 |
-| `turn-hdl.js` | 从 `ca_topics.db` 的 `turn_stream` 只读补轮要旨（`turn_hdl`） | 只读、fail-open（`node:sqlite` 不可用 / 库不在 / 查询失败都当没有）；有该轮就挂（不限 L2）；路径用 `CA_TURN_DB` / `DSH_CA_TURN_DB` 覆盖，默认 `DEFAULT_TURN_DB`（本机路径，别当成通用默认值）；读库结果缓存 2 秒 |
+| `turn-hdl.js` | 从 `ca_topics.db` 的 `turn_stream` 只读补轮要旨（`turn_hdl`） | 只读、fail-open（`node:sqlite` 不可用 / 库不在 / 查询失败都当没有）；有该轮就挂（不限 L2）；路径必须由 `CA_TURN_DB` / `DSH_CA_TURN_DB` 指定；未配置时直接跳过，不内置任何作者本机路径；读库结果缓存 2 秒 |
+| `summaries.js` | 第三方摘要 provider 注册表（`sessionForestSummaries`） | provider 只能补 `entry.summaries[id]`；同步 / Promise 都收；重复 id 覆盖、内置 `prompt` / `hdl` 保留；抛错只告警一次 |
 | `rewind.js` | 撤回过的轮次 | ⚠️ 顶上那段"读旁车会打断正在跑的那一轮"的规矩**不许放宽** |
 | `shape.js` | 哪几条对话算一棵树、哪条支线被拆了 | 存盘格式改了要能读老数据 |
 | `split.js` | 把被多条 dsh 会话共用的 Claude 记录文件拆开（`tools/split-shared-claude.mjs` 的逻辑） | 只在 dsh 停着时跑；DESIGN.md §4 缺陷二 |
@@ -98,11 +99,12 @@ host 半（`index.js`）注册、浏览器半（`net.js` 的 `getJson` / `postJs
 | `hooks.js` | 量聊天区、跟踪当前轮次、订阅宿主快照、拉大纲 |
 | `sidebar.js` | 往宿主的会话行上贴折叠记号（全插件唯一碰 React fiber 的地方，认不出来就不折） |
 | `settings-model.js` | 设置项总表 + store；折叠标识的文案 / 字号（`branchMarkText` / `summaryFontOf`）也在这里 |
+| `summary.js` | 轮摘要来源选择：prompt（默认）/ hdl / 第三方 provider id；纯函数，不读盘 |
 | `ui-detail.js` | 悬停详情卡（收起／展开两档）、改名框、收藏图标选择器、合并清单 |
 | `panel-bridge.js` | Rail → 右侧栏局部页的当前树快照、节点焦点与悬停 label 通道（只传引用 / key / 标签，不读盘） |
 | `local-panel.js` | 局部细节视图：按 `node.no` 升序的卡片流；rail 焦点滚动到第四张并展开，选中卡带蓝框；卡片编号用节点编号，提问保持原文，回答顶格 |
 | `ui-settings.js` | 设置卡片 |
-| `rail.js` | 树本体；连线颜色 `lineInk`、省略段 `n` / 分支 N 标识和省略点都从这里画；展开分支从连接线顶端拐出（`branchTop`），折叠 N 的横线同高而 N 留在半行；折叠列表用 `foldAnchor` 贴标记打开，无表头、悬停自动收起，并与节点详情卡共用热座；折回热区在父行被窗口裁掉时改挂到分支头节点上；`markVisited` 统一记录点击足迹 |
+| `rail.js` | 树本体；连线颜色 `lineInk`、省略段 `n` / 分支 N 标识和省略点都从这里画；展开分支从连接线顶端拐出（`branchTop`），折叠 N 的横线同高而 N 留在半行；折叠列表用 `foldAnchor` 贴标记打开，无表头、悬停自动收起，并与节点详情卡共用热座；列表每行前面的节点图标和导轨共用 `lookOf` / `dotStyle` / `dotInside`（`foldItemIcon`，外接宽按 `drawnWidth` 防止菱形 / 星星被裁），文字仍单行省略；折回热区在父行被窗口裁掉时改挂到分支头节点上；`markVisited` 统一记录点击足迹 |
 | `pure.js` | 离线测试出口 `__pure` |
 | `apply.js` | 宿主 API 转调层 + 挂 slot；两代宿主的浏览器半分岔也在这里（`uiWorkspace.openSession` / `uiSession.sessionStatus`，用 `ctx.inject` 可选接，接不上走 0.1.5 的老路）|
 | `pure.js` | 离线测试出口 `__pure`（**纯函数和组件都挂在这张表里**，加一行就能被测到） |
@@ -114,6 +116,30 @@ host 半（`index.js`）注册、浏览器半（`net.js` 的 `getJson` / `postJs
 动它之前先确认要改的是哪一段 —— 这一段的名字就写在函数名上。
 
 ---
+
+### 摘要 provider（第三方只读接口）
+
+设置里的 `summarySource` 决定**卡片 / 折叠列表显示哪段文字**，不影响树的结构：
+
+- `prompt`（默认）：`outline.js` 的 `firstSentence()` 取用户提问首句，最多 64 字；
+- `hdl`：`turn-hdl.js` 从 CA 库补的 `entry.turnHdl`，没配置 `CA_TURN_DB` / `DSH_CA_TURN_DB` 时自动退回 prompt；
+- 其它 id：host 的 `sessionForestSummaries` 服务里注册的 provider。
+
+host 在 `apply()` 里 `ctx.provide('sessionForestSummaries', { register, list, builtins })`。第三方插件可以：
+
+```js
+ctx.inject(['sessionForestSummaries'], (ctx) => {
+  ctx.sessionForestSummaries.register({
+    id: 'my-memory',
+    label: '我的本地记忆',
+    summaryOf: ({ sessionId, cwd, title, entry }) => text, // string | Promise<string>
+  })
+})
+```
+
+provider 只能返回一段文字，host 会压空白、截到 2000 字并挂到 `entry.summaries[id]`；不能改结构 / 形状 / 颜色。抛错只告警一次，这一轮退回 prompt。重复 id 后注册者覆盖，disposer 只移除自己那一次注册；`prompt` / `hdl` 是保留字。
+
+CA-slim 的 L2 / L1 只是 `source.fold` 的一种，任何 provider 在 `surfaceOp: replace` 的 `source.fold` 上标 `l1` / `l2` 都会被识别；不再写死 `source.kind === 'ca-op-slim'`。原生 `compact-checkpoint` 仍单独识别。
 
 ## 3. 加东西要动哪几处
 

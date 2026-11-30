@@ -35,7 +35,7 @@ import os from 'node:os'
 import path from 'node:path'
 import zlib from 'node:zlib'
 
-const REAL_HOME = process.env.DSH_HOME || '<DSH_HOME>'
+const REAL_HOME = process.env.DSH_HOME || process.env.DSH_HOME_REAL || ''
 
 
 // ===== 第 1 步：读盘 =====
@@ -87,6 +87,12 @@ function readSession(file) {
 // reshape 要落盘，先把家挪到临时目录 —— 绝不动真的 shape.json
 const lab = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-session-forest-shape-'))
 process.env.DSH_HOME = lab
+
+if (REAL_HOME === '') {
+	console.log('跳过：未设置 DSH_HOME / DSH_HOME_REAL，读不到真实会话')
+	report()
+	process.exit(0)
+}
 
 const { foldOutline, reshape, __test } = await import('../index.js')
 

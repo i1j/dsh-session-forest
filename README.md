@@ -1,271 +1,262 @@
 <p align="center">
-  <img src="docs/banner.jpg" alt="dsh-session-forest — Session forest for dsh" width="860">
+  <img src="docs/icon.png" alt="dsh-session-forest 图标" width="72">
+</p>
+
+<p align="center">
+  <img src="docs/banner.jpg" alt="dsh-session-forest — 把对话画成一棵树" width="860">
 </p>
 
 <h1 align="center">dsh-session-forest</h1>
 
 <p align="center">
-  Every branch of a conversation, drawn as a tree down the right edge of
-  <a href="https://github.com/deepseek-ai">DeepSeek Harness</a>.<br>
-  Click a dot to jump to that turn. Click <b>＋</b> to continue from it.
+  把一个对话的所有分支画成一棵树，贴在
+  <a href="https://github.com/deepseek-ai">DeepSeek Harness</a> 聊天区右缘。<br>
+  点节点跳到那一轮，点 <b>＋</b> 从那儿接着问。
 </p>
 
 <p align="center">
-  <b>English</b> · <a href="README.zh-CN.md">中文</a>
+  <b>中文</b> · <a href="README.en.md">English</a>
 </p>
 
 ---
 
-## Install
+## 安装
 
-**Desktop app** (DeepSeek Harness 0.2): open **Settings → Plugins → Install** and enter
-`dsh-session-forest`. Its settings live under **Settings → Session forest**.
+**桌面版**（DeepSeek Harness 0.2）：打开 **设置 → 插件 → 安装**，填
+`github:i1j/dsh-session-forest`（npm 包发布后也可以直接填 `dsh-session-forest`）。
+设置在 **设置 → 会话森林** 里。
 
-**Web / CLI** (dsh 0.1.5):
+**网页版 / 命令行**（dsh 0.1.5）：
 
 ```sh
-dsh plugin --profile web add github:YOUR_GITHUB/dsh-session-forest
+# GitHub
+dsh plugin --profile web add github:i1j/dsh-session-forest
+
+# Gitee 镜像
+dsh plugin --profile web add https://gitee.com/dsh-session-forest contributors/dsh-session-forest.git
 ```
 
-Replace `YOUR_GITHUB` with the repository owner; for local development use
-`link:<absolute path to the repository>`.
+本机开发时改成 `link:<仓库绝对路径>`。
 
-Refresh your browser and it's live — no dsh restart, no other plugins needed. If CA-slim
-(`ca-op-slim`) is installed, compression/summary shapes, topic creases and per-turn summaries
-appear on their own; without it you simply lose those extras.
+安装后刷新浏览器。改到 host 半的升级需要重启 dsh，只改浏览器半则刷新页面即可。
+不依赖任何其它插件。装了 CA-slim（`ca-op-slim`）的话，压缩 / 摘要形状和话题边界折痕会自动出现；
+轮要旨还需要用 `CA_TURN_DB` 或 `DSH_CA_TURN_DB` 指向 `ca_topics.db`，不配就只少这一样。
 
-To remove it: `dsh plugin --profile web remove dsh-session-forest`. It also shows up under
-**Installed** in the plugin market, where the toggle turns it on and off in about a second.
+卸载：`dsh plugin --profile web remove dsh-session-forest`。它也会出现在**插件市场的「已安装」**里，
+那儿的开关就是启用 / 停用，约 1 秒生效。
 
-## The tree draws itself
+## 树会自己出现
 
-<img src="docs/rail.png" alt="The conversation tree" width="300" align="right">
+<img src="docs/rail.png" alt="会话森林" width="300" align="right">
 
-Refresh the page and it's already there, next to your chat.
+刷新页面，树已经在正文右边了。
 
-Every dot is one turn. **Click one to jump to it** — the turn you're looking at
-is filled in solid as you scroll.
+一个点就是一轮对话，**单击跳到那一轮** —— 滚到哪一轮，哪个点就填实。
 
-Branches sit side by side, so you can see at a glance where a conversation split
-and which path you're on. Named nodes carry their label right on the tree.
+分支并排画，一眼看得出对话在哪儿岔开、你现在走在哪条路上。起过名字的节点，
+名字直接写在树上。
 
 <br clear="right">
 
-## The sidebar folds too
+## 左边的列表也跟着折
 
-In the session list on the left, a tree takes up one row: branches tuck under
-the root, and a chevron at the front of the row unfolds them. While folded, the
-row shows how many conversations the tree holds; a blue dot on the chevron means
-a branch inside is still running, a green one means it finished while you
-weren't looking. Prefer the flat list? Turn off **Fold sidebar by conversation** in settings.
-The favorite tip starts gray and uses the default favorite icon (CSS / Unicode /
-image). Click it once to favorite with that icon and the favorite color. Click
-the now-colored icon to get a compact icon-only picker: cancel, five CSS
-shapes for the node type, up to five recent Unicode icons, and the default image
-when one exists. Picking one reclassifies the node.
+左侧会话列表里，一棵树只占一行：分支收在树头底下，行首的箭头一点摊开。收起时标题右边
+写着这棵树一共几条对话；里面有分支在跑，箭头角上亮一个蓝点，跑完了你还没看就是绿点。
+不想要的话，设置里关掉「侧栏按对话折叠」就回到原样。
 
-**Fold sidebar by conversation**
-in settings.
+## 每个节点都有一张卡片
 
-## Every node has a card
+<img src="docs/card.png" alt="节点详情卡" width="470" align="right">
 
-<img src="docs/card.png" alt="Node detail card" width="470" align="right">
+悬浮到节点上出缩略卡，**双击卡片展开** —— 改名、挑形状、挑颜色、传张图都在这一档。
 
-Hover a dot for a preview. **Double-click the card to expand it** — rename the
-node, pick a shape, pick a color, or upload an image.
+展开档最右那颗红色的 ✕ 是**删除**：把这个节点起的整条支线（它所在的会话，加上树上挂在它底下的分支）
+归档进宿主的归档列表 —— 点第二下才真删，随时能从归档里恢复。只有支线的头一轮能删：日志删不了半截，
+中间几轮要去掉，用消息行上的撤回。
 
-The red ✕ at the far right of the expanded card **deletes** a branch: the node's
-session plus every branch hanging under it on the tree is archived into the host's
-archive list — a second click confirms, and anything archived can be restored.
-Only the first turn of a branch can be deleted: a log can't lose its middle, so to
-drop a few turns use rewind on the message row.
+展开着的卡片，点聊天区任意处就整张消失。
 
-An expanded card closes as soon as you click anywhere in the chat.
+树左边有一条看不见的分隔线，按住左右拖能给树多留或少留地方（正文栏会在剩下的宽度里居中）；
+设置里的「会话森林占位宽度」是同一个值，0 就是不留。
 
-There is an invisible divider on the left edge of the tree: drag it to give the tree more or
-less room (the chat column re-centres in what is left). The same value is the "tree band
-width" setting; 0 turns it off.
-
-On touch devices, a tap does what hovering does.
+手机、平板这类没有悬停的设备上，点一下就是悬浮。
 
 <br clear="right">
 
 | | |
 |---|---|
-| **＋** | Continue from this turn as a new branch. On the empty root node, starts a fresh conversation in the same tree |
-| **☆** | Favorite. The dot becomes a gold star, and you can give it its own icon and color |
-| **⇥ / ⇤** | Split a branch off into its own tree, or put it back |
-| **⊕ / ⊖** | Merge another conversation from this folder into the tree, or pull it back out |
-| **Root node** | Click to expand side branches at every level (each branch still folds its middle turns into n); click again to fold them and keep only the path to this tree's latest question |
+| **＋** | 从这一轮之后接着问，开一条新支线；在根节点的空节点上则是在同一棵树里新开一条对话 |
+| **☆** | 收藏。这个点变成金色五角星，还能单独换图标和颜色 |
+| **⇥ / ⇤** | 把一条支线拆成独立的树 / 再接回去 |
+| **⊕ / ⊖** | 把本目录下别的对话整棵合并进来 / 拆回去 |
+| **根节点** | 点一下展开所有层级的侧分支（分支内部仍折成 n）；再点一下收起侧枝，只留本树最后一次提问的主干 |
 
-A greyed-out button means you can't do it right now — hover it and it will say why.
+灰掉的按钮表示现在做不了，鼠标停上去会写明原因。
 
-## The colors mean something
-
-| | |
-|---|---|
-| Blue outline | This node is part of your current conversation |
-| Solid blue | The turn you're looking at |
-| Pale green solid square | The node of the latest question; moves there on send, before the answer arrives |
-| Thin blue frame | A node visited in this navigation; survives branch switches and resets only on a new turn |
-| Thick blue frame | The last node opened |
-| Orange triangle | This turn was compacted |
-| Green | Another branch finished while you weren't looking. Open it and the node goes back to normal |
-| Faded branch | Turns you rewound — no longer pretending to be part of the conversation |
-
-## Shapes and status
-
-The rail shows **shapes, colors and line styles only, no labels**. Shape and status are two dimensions:
+## 颜色是有含义的
 
 | | |
 |---|---|
-| Large square | A normal turn, not folded in model context |
-| Diamond | Folded by a CA-slim L2 turn summary. It stays on the current path and does not turn grey |
-| Square with two folded corners | A CA-slim L1 operation fold |
-| Triangle | A native /compact turn |
-| Color + line style | One row each for normal / current / compact / unread / empty / favorite; solid for read, dashed for unread by default |
-| Crease | A topic-switch boundary. No edge is drawn between the two nodes across it; the crease spans only its own branch columns, not parallel branches. Not a node: no click, fork, or favorite. **Show topic boundary** hides it globally |
+| 蓝色描边 | 这个节点在你当前的对话里 |
+| 蓝色填充 | 你正看着这一轮 |
+| 淡绿色实心方块 | 最后一次提问的节点；发送后立刻移到这里，不等回答 |
+| 细蓝方框 | 本次导航点过的节点；切换分支不会清空，新轮次到达才清零 |
+| 粗蓝方框 | 最后一次点开的节点 |
+| 橙色倒三角 | 这一轮做过压缩 |
+| 绿色 | 别的分支跑完了，你还没去看。点开那条分支就变回普通 |
+| 灰掉的支线 | 撤回掉的轮次，不再假装还在对话里 |
 
-The hover card explains L2 / L1 / native compaction; the rail itself stays text-free.
-For any turn where CA generated a per-turn `turn_hdl`, the hover card and fold list use it and fall back to the original prompt. The card title gets its own line (up to two lines), so status chips and buttons no longer squeeze it to a dozen characters. The local detail card's question line always shows the original prompt; the summary never replaces it.
-`turn_hdl` is optional data: without CA-slim, or when its database cannot be read, everything
-else works exactly the same — you just don't get per-turn summaries.
+## 形状与状态
 
-## Make it yours
+导轨上**只画形状、颜色和线型、不写文字**。形状和状态是两维：
 
-<img src="docs/settings.png" alt="Settings card" width="470" align="right">
+| | |
+|---|---|
+| 大方形 | 普通轮，还没被模型侧折叠 |
+| 菱形 | CA-slim 的 L2 轮摘要折叠。它仍在当前路径上，不会因为折叠变灰 |
+| 方形折两角 | CA-slim 的 L1 操作折叠 |
+| 三角 | 原生 /compact 压缩轮 |
+| 颜色 + 线型 | 普通 / 当前 / 压缩 / 未读 / 空节点 / 收藏各自一份；默认已阅实线、未阅虚线 |
+| 折痕 | 话题切换边界。跨越边界的两个节点之间不画连线；折痕只画在这条支线自己的列宽上，不横穿并行的其他支线。它不是节点，不参与点击 / 开分支 / 收藏。设置里的「显示话题边界」可以整体关掉 |
 
-Two entries edit the same config: on the desktop app (0.2) the **Session forest** section in the
-settings sidebar; on web (0.1.5) **Settings → Plugins → Session forest**. The generic form the
-desktop plugin page generates from the schema works too.
+L2 和原生压缩的区别在卡片里：L2 是 CA-slim 的轮摘要，原生压缩是 compaction checkpoint。
+两者都只改模型上下文，人类 transcript 里的原始轮次仍然保留。
+只要该轮生成了 CA 的轮要旨（`turn_hdl`），提示卡和折叠列表就优先显示它，读不到才退回原提问；
+提示卡标题独占一行、最多两行。局部细节卡的提问行**始终显示原提问**，摘要不替换提问。
+`turn_hdl` 是可选数据：没装 CA-slim、或 CA 库读不到时，一切照常，只是没有轮要旨。
 
-**Row height**, **dot size**, **lane width**, **icon size** and **wheel step** are
-independent pixel/step values set with `<` / `>` or by typing a number; there is
-no percentage scaling. **Visible rows** is a fixed window (default 18; 0 =
-unlimited): the wheel moves the window's start through the row index instead of
-enlarging it. Clicking a node jumps to that turn. The **︾** button at the
-bottom-right returns to the latest turn of the **whole tree**; the host's own
-return only goes to the latest turn of the current branch. A cut top has no text hint and no fade; nodes keep
-normal size and opacity. **Tree band width** is an upper bound and shrinks to the tree's
-actual width. **Tip delay** (default 250 ms) controls how long the pointer must
-rest on a node or `n` before the detail card / fold list opens; **tip opacity**
-(default 66%) controls their background, so lowering it shows more of the tree
-underneath. Both take effect immediately.
+## 轮摘要从哪里来
 
-The setting is **row spacing**: effective row height = row spacing + node diameter.
-The whole tree now uses one display window: the five nodes before the latest
-question, plus three nodes either side of an explicit click. Everything else
-shows only key nodes; hidden runs of four or more collapse to a count (1–3
-stay as nodes; 4–99 show the count; 100 or more use lowercase `n`). Hovering a count opens the fold list immediately; touch devices
-tap it. Clicking a count pins the list: it stays after the pointer leaves and
-closes only on a blank click or another control. Each row shows only `#number + summary`; L1/L2 chips are omitted, the text stays on one line, and the list is 280px wide. Branches without key nodes draw no nodes: a short spur in the trunk
-colour leaves the vertical connector below the fork, with a bold count at its
-end — always `├N` on the right of the connector (`3`; uppercase `N` beyond
-nine). Clicking a count opens only that layer; the next fork stays as `N` until
-it is clicked itself. Its line leaves the top of the connector at the same
-height as an open branch, while the count stays at the half-row position; the
-spur keeps only its lead-in and the count sits in the gap between adjacent
-node columns. Open branches always keep their head node, and a fork inside an
-open branch keeps its own fork node; `N` attaches only to a real fork node,
-never to an omission count. Their spur leaves the top of the vertical connector
-(about 2px below the dot,
-all levels at the same height; `┤` left / `├` right), and the fold-back targets sit on that high seam and the
-child column (hover shows the “折叠分支” hint tip, not the native browser title),
-or the branch head node itself when the fork row is clipped by the window. Each
-click folds one branch, so multiple open branches are folded one at a time,
-with no extra `−` glyph; folding also removes the subtree's omission segments
-instead of leaving a stray `n` at the bottom.
-If the window top lands on a branch head's next row, the window lifts one row to
-keep the head and hide the `…n…` instead. **Max open columns** (default 5, 0 = no limit) is enforced against real columns; over-budget
-automatic branches fall back to the vertical-connector spur + count, while manual branches and the current
-chain may exceed. Root nodes are their own node type with separate shape/icon
-settings; color and line style follow the current path.
+每一轮的短摘要默认取**用户提问的首句**（压缩空白，超过 64 字截断），不依赖 CA 或任何插件。设置里的 **轮摘要来源** 可以改成：
 
-When a shape row uses a one-character icon, an **icon size** dropdown appears
-right below it; 0 follows the global value. Normal / L2 / L1 / compact / empty /
-root each have their own override.
+| 值 | 含义 |
+|---|---|
+| `prompt` | 用户提问首句，默认 |
+| `hdl` | CA-slim 的 `turn_hdl`；需要 `CA_TURN_DB` / `DSH_CA_TURN_DB` 指向 `ca_topics.db` |
+| 其它 id | 本地文本摘要 / 记忆插件注册的 provider |
 
-**Fold sidebar by conversation** switches the session list back to the host's
-flat layout, one row per branch, when turned off. **Pin current path to right column** (on by
-default) keeps the chain from the root to the tree's latest question in the rightmost column.
-**Show topic boundary** is on
-by default; turning it off hides the fold mark and restores the cut edge, so the
-tree reads as one continuous chain.
+CA-slim 的 L2 / L1 摘要文字不再默认使用；它们只作为可选的 `hdl` 或第三方 provider。树上的 L2 / L1 **形状**仍按日志里的 `fold` 标记画，这一节说的是摘要文字。第三方 provider 只能补**文字**，不能改树的结构、形状或颜色。注册入口是 host 的 `sessionForestSummaries` 服务：
 
-**Compression and summary shapes** are one row per state: normal turn / L2 turn
-summary / L1 operation summary / native compaction. Shape expresses only this
-dimension — the defaults are square / diamond / folded square / triangle. Each
-row has three layers: CSS shape, Unicode override, then image override; clearing
-a layer falls back to the one below. Each node type keeps its own last 15 Unicode characters
-globally for quick reuse.
+```js
+ctx.inject(['sessionForestSummaries'], (ctx) => {
+  ctx.sessionForestSummaries.register({
+    id: 'my-memory',
+    label: '我的本地记忆',
+    summaryOf: ({ entry }) => mySummaryFor(entry.turn), // 返回字符串或 Promise<string>
+  })
+})
+```
 
-**Colors and line styles** keep the plugin's original rows: normal, current path,
-compact, unread, empty and favorite. Pick a color with the wheel or type a hex
-value; choose solid or dashed for the line. The line style is the shape's own
-outline (circle / square / diamond / polygon edge), not an extra ring; image
-shapes have no outline. Read is solid and unread is dashed by default, and empty
-is dashed. Shape and color never override each other.
-**Reset** hands a row back to the default.
+## 调成你喜欢的样子
+
+两个入口都能改，改的是同一份配置：桌面版（0.2）在**设置导航里的「会话森林」一节**，网页版（0.1.5）在
+**设置 → 插件 → 会话森林**；桌面版插件管理页里那张按 schema 自动生成的表单也照样生效。
+
+**行间距**是相邻节点之间的距离；实际行高 = **行间距 + 节点直径**。**列间距**是相邻列的图形之间留出的空白；实际列距 = **列间距 + 最宽形状的宽度**（全是圆点时就是列间距 + 节点直径）。**显示行数**是纵向窗口最多显示几行，默认 18 行，0 = 不限制。
+窗口比屏幕小就居中；窗口比屏幕大时用滚轮在固定行窗口内移动，不把窗口放大到整棵树。
+点节点跳到该轮；导轨右下角的 **︾** 回到**整棵树**最新一轮，原版聊天的返回只回到本分支最新。
+顶部被截断时不写文字提示，节点也不再按距离缩放 / 淡化。
+「会话森林占位宽度」是上限，树窄时会自动收缩到实际树宽。
+
+**行间距 / 节点直径 / 列间距 / 图标字号**都是独立的像素值，用 `<` / `>` 或直接填数字调节；不再用百分比缩放。
+**滚轮步长**控制导轨每次滚几行，默认 3。
+**提示触发延时**是鼠标在节点或 `n` 上停多久才弹出详情卡 / 折叠列表，默认 250ms；**提示不透明度**是这两类提示的底色不透明度，默认 66%，调低后下面的树更清楚。拖动滑杆或直接填数字即可，改完立即生效。
+每个形状行选了单字符 Unicode 图标后，下面会直接出现「图标大小」下拉；0 = 跟随全局。普通 / L2 / L1 / 压缩 / 空 / 根节点各自独立。
+
+**侧栏按对话折叠**关掉就回到宿主原样，每条分支各占一行。
+**当前路径固定在右列**默认开：从根到本树最后一次提问的那条链固定占最右列；关掉后按焦点链 / 同会话延续选主干。
+
+导轨上的折叠现在是**整棵树**共用的窗口：最后提问前 5 个节点、显式点选时焦点前后各 3 个节点；点中的若是分叉节点，它的每条直接分支也各展开 3 个节点，
+其余只显示关键节点；连续没显示的轮次满 4 轮才折成数字（1–3 轮直接显示，4–99 轮显示数字，100 轮以上显示小写 `n`），
+鼠标移上去直接打开折叠列表，触摸设备点一下打开。点一下数字会把列表**固定住**：鼠标移开不消失，只有点空白处或其它控件才关。列表每行前面是这颗节点在导轨上的同形状、同颜色图标，后面只显示 `#编号 + 摘要`，不重复 L1 / L2 状态，单行省略，宽度 280px。
+没有关键节点的侧分支不画节点，在分叉节点的竖向连接线上画主干同色短杈 + 粗体分支数：
+统一在右侧显示 `├N`；1–9 条显示 `3`，超过 9 条显示大写 `N`。点 N 只展开这一层，
+下一级分叉仍是 N，不会跟着一起撑开；横线从连接线顶端拐出、跟展开分支同高，数字 N 仍留在半行处，
+短杈只留起笔，数字紧贴列间空处，不再伸到下一列。
+展开中的分支头始终保留；展开分支内部若还有分叉，叉点本身也必须画出，`N` 只挂真实叉点，不会挂到省略段数字上。
+支线从竖连接线顶端拐出（节点圆点下沿只留约 2px 竖茎，左 `┤` / 右 `├`；各层级同高），
+折回热区贴在这条高位接缝和子列拐点上，父行被窗口裁掉时改挂到分支头节点上；
+折回后整条子树连同省略段一起收走，不会在最下面留孤立的 `n`。
+悬停显示“折叠分支”说明 tip，点一次只折当前这一条（多条就一条条点），不再额外画 `−`；
+窗口顶行碰到分支头时向上补父行，不会只剩 `…n…`；折回优先于未读 / 收藏等强信号。**最多展开列数**按真实列数收口（设置里这一项，默认 5，0 = 不限制），
+自动展开超预算时降级成横线 + 数字，手动展开和当前链允许超出。
+根节点是独立的节点类型，可以在设置里单独选形状 / 图标；颜色和线型跟当前路径走。
+
+**收藏**：设置里的普通“默认收藏图标”行就是 CSS / Unicode / 图片三层。未收藏时 tip 上是灰色的默认图标；点它直接按默认图标收藏，节点变成默认图标和收藏色。收藏后 tip 图标也变收藏色；再点它才弹出图标候选（取消 + 本节点类型的 5 个 CSS + 最近 Unicode，最多 5 个 + 有图才出现的图片），候选只有图标、没有类型文字，选一个等于重新分类。还可勾选“收藏只改颜色”，保留原节点形状、只套收藏色。
+
+**显示话题边界**默认开；关掉后折痕不画、断边恢复，树按一条连续对话链读。
+
+**压缩与摘要形状**一行一档：普通轮 / L2 轮摘要 / L1 操作摘要 / 原生压缩。形状只表达这一维，
+默认是大方形 / 菱形 / 折两角 / 三角。每行三层：CSS 形状打底，Unicode 覆盖，图片再覆盖；
+清空覆盖就退回下一层。每种节点类型各记最近用过的 15 个 Unicode，点一下就能切回来，互不串候选。
+
+**颜色与线型**保留原插件那几行：普通节点、当前路径、压缩节点、未读节点、空节点、收藏。
+颜色用取色盘或六位色值；线型在实线 / 虚线里选。线型画在**形状的轮廓**上（圆 / 方 / 菱形 / 多边形的边），
+不是额外套一圈；图片形状没有轮廓，线型对它不生效。默认已阅实线、未阅虚线，空节点虚线。
+形状和颜色互不覆盖，选什么画什么；按「重置」交还默认。
 
 <br clear="right">
 
-## Favorite icons
+## 收藏图标
 
-Clicking an unstarred tip icon favorites the node with the default icon from
-settings. Once starred, clicking the tip icon opens a compact icon-only picker
-(no type labels, not the full tip width):
+未收藏时，tip 上的收藏图标是灰色的，画的就是设置里的默认收藏图标（CSS / Unicode / 图片）。点一下直接收藏，不弹菜单。
 
-- cancel;
-- five CSS shapes for the node's type (normal favorites use favorite-themed shapes;
-  compressed / empty / root nodes keep their own context);
-- up to five recent Unicode icons, skipped when there are none;
-- the default image, only when one exists.
+收藏后，tip 图标变收藏色；再点一下才打开候选，候选只有图标：
 
-Names, favorites, icons and colors are all stored on the dsh side
-(`$DSH_HOME/plugins/dsh-session-forest/labels.json`), so they follow you to another
-browser or your phone — only the recent-Unicode list is kept in the browser.
+- 取消收藏；
+- 当前节点类型固定的 5 个 CSS 形状（普通轮收藏后用收藏联想形状，压缩 / 空 / 根节点保留各自语境）；
+- 最近用过的 Unicode，最多 5 个，没有就跳过；
+- 默认图片，有才出现。
 
-## Where it keeps things
+选一个图标即重新分类。
 
-The plugin only writes inside its own directory under the dsh home (`$DSH_HOME`, or `~/.dsh` when
-unset); leaving those behind after uninstalling is harmless:
+改名、收藏、图标、颜色都存在 dsh 这边（`$DSH_HOME/plugins/dsh-session-forest/labels.json`），
+换浏览器、上手机都还在 —— 只有「最近用过的 Unicode」记在浏览器本地。
 
-| File | What |
+## 它把东西存在哪
+
+插件只往 dsh home（`$DSH_HOME`，没设时是 `~/.dsh`）底下自己的目录里写东西，卸载后留着也无害：
+
+| 文件 | 内容 |
 |---|---|
-| `plugins/dsh-session-forest/shape.json` | which sessions belong to the same tree, which branches were split off |
-| `plugins/dsh-session-forest/labels.json` | names, favorites, favorite icons and colors |
-| `plugins/dsh-session-forest/icons/` | custom node images (PNG, file name is a content hash; at most 200 kept) |
+| `plugins/dsh-session-forest/shape.json` | 哪几条会话算同一棵树、哪条支线被拆出去了 |
+| `plugins/dsh-session-forest/labels.json` | 改名、收藏、收藏图标与颜色 |
+| `plugins/dsh-session-forest/icons/` | 自定义节点图片（PNG，文件名是内容哈希；全局最多保留 200 张） |
 
-Two things reach other people's files, and only when the other plugin is installed: with
-dsh-claude it writes a branch's sidecar early (the same file that plugin writes anyway); the
-CA-slim summaries, topic boundaries and the host's own session logs are **read only**.
+另外两种情况会碰别人的文件，都只在**装了对方插件时**发生：装了 dsh-claude 会给新分支提前写好它的
+旁车（就是那个插件自己也会写的东西）；CA-slim 的轮要旨和话题边界、宿主自己的会话日志，都**只读不写**。
 
-**It never writes your session logs.** The tree is recomputed every time from lineage, the logs
-and those sidecars, so uninstalling the plugin loses nothing — and there is no data to migrate.
+**它不写会话日志。** 树的形状是每次现算的（血缘 + 日志 + 那两样 sidecar），所以插件删了之后，
+对话本身不会少一个字节，也没有需要迁移的数据。
 
-## Known limits
+## 已知限制
 
-- A branch forked while its parent session is **running** starts without the inherited memory for
-  a few seconds (the branch and the tree are still correct). dsh-claude reads its sidecar once at
-  startup; the fix-up has to wait until the parent goes idle.
-- Past 200 custom images the least recently used ones are dropped (loading an image refreshes its
-  timestamp, so images in use stay near the front); a dropped node falls back to a plain shape and
-  re-uploading fixes it.
-- Branches on Claude Code keep their memory only with a `forkSession` patch to dsh-claude — see
-  [AGENTS.md](AGENTS.md) §4 item 6.
+- 父会话**正在跑**的时候开的岔路，那几秒里新分支拿不到父分支的继承记忆（分支本身照开，树的形状也对）。
+  根子在 dsh-claude 只在启动时读一次旁车，插件的修补要等父会话空下来再补接。
+- 自定义图片超过 200 张时，按最后使用时间淘汰（取图会刷新时间，所以正在用的会被顶在前面；
+  真被淘汰了，那个节点就退回纯色形状，重新传一张即可）。
+- 用 Claude Code 的分支要带记忆，需要 dsh-claude 打一个 `forkSession` 补丁，见 [AGENTS.md](AGENTS.md) §4 第 6 条。
 
 ---
 
-Using Claude Code through dsh-claude? Read the note in [AGENTS.md](AGENTS.md) first.
+通过 dsh-claude 用 Claude Code？先看 [AGENTS.md](AGENTS.md) 里那条说明。
 
-Want to hack on it? [AGENTS.md](AGENTS.md). Construction, design and testing live in
-[docs/dev/ARCHITECTURE.md](docs/dev/ARCHITECTURE.md), [docs/dev/DESIGN.md](docs/dev/DESIGN.md) and
-[docs/dev/WORKFLOW.md](docs/dev/WORKFLOW.md).
+想改代码：[AGENTS.md](AGENTS.md)；施工、设计和测试分别在 [docs/dev/ARCHITECTURE.md](docs/dev/ARCHITECTURE.md)、
+[docs/dev/DESIGN.md](docs/dev/DESIGN.md)、[docs/dev/WORKFLOW.md](docs/dev/WORKFLOW.md)。
 
-## Origin
+## 来源与致谢
 
-This project is derived from [dsh-session-forest](https://github.com/JRJRJPRO/dsh-session-forest)
-(MIT, Rongjie Jiang). The original license and copyright notice are retained in
-[LICENSE](LICENSE) and [NOTICE](NOTICE).
+本项目派生自 [dsh-chat-tree](https://github.com/JRJRJPRO/dsh-chat-tree)（MIT，作者 Rongjie Jiang）。感谢作者把对话树的想法、实现和踩坑记录公开出来；没有这个上游项目，就没有现在的会话森林。原始版权声明保留在 [LICENSE](LICENSE) 和 [NOTICE](NOTICE) 中。
+
+### 代码使用估算
+
+以 dsh-chat-tree 0.3.0（commit `0e53e30`）为基线，按行级 diff 估算：
+
+- **运行时源码**：当前 13,855 行；9,216 行原样保留（66.5%），3,667 行改写（26.5%），972 行来自新增文件（7.0%）。
+- **上游运行时**：9,967 行；其中 92.5% 的行仍保留在当前代码里。
+- **测试 / 工具**：当前 11,076 行；8,749 行原样保留（79.0%）。
+- **全部代码**（运行时 + 测试 / 工具）：当前 24,931 行；17,965 行原样保留（72.1%）。
+
+生成物 `client.js` 不计入，避免和 `src/client/` 重复统计。这是按文件逐行 diff 的估算，不是法律审计；具体许可与归属见 [LICENSE](LICENSE) 和 [NOTICE](NOTICE)。
 
 MIT

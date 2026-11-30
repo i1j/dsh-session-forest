@@ -216,8 +216,11 @@ console.log('\n用例 6：hover intent —— 赶路途中谁都不许抢走卡�
 	}
 
 	for (const maxColumn of [1, 2, 5]) {
-		const railWidth = Z.hit + maxColumn * Z.lane
-		const xOf = (column) => railWidth - Z.hit / 2 - column * Z.lane
+		// 默认列距 = 列间距 6 + 点直径 11 = 17；第 0 列留白取命中区和列距里大的那个。
+		const pitch = Z.dot + Z.lane
+		const edge = Math.max(Z.hit, pitch)
+		const railWidth = edge + maxColumn * pitch
+		const xOf = (column) => railWidth - edge / 2 - column * pitch
 		const seats = Array.from({ length: maxColumn + 1 }, (_, column) => ({ x: xOf(column), y: 0, node: `c${column}` }))
 
 		for (let hovered = 0; hovered <= maxColumn; hovered++) {
@@ -764,7 +767,7 @@ console.log('\n用例 14：倒三角、自定义字符、自定义图片')
 	check(pure.clampGlyph('') === '' && pure.clampGlyph(undefined) === '', '空值不该炸')
 
 	// 字是横着摊开的：宽度跟着内容长，高度**所有带框的字一律相同**。
-	// 列距按宽度留（否则隔壁列被糊住），连线让位按高度留（否则上下凭空空两倍）。
+	// 列距 = 列间距 + 最宽形状（否则隔壁列被糊住），连线让位按高度留（否则上下凭空空两倍）。
 	// 单字走图标模式（不套框），这里用两个字测字框
 	const one = pure.shapeSpec('char:甲甲')
 	const three = pure.shapeSpec('char:甲乙丙')
