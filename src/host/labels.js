@@ -17,7 +17,7 @@ export function labelsPath() {
 }
 
 /** 空白文档。 */
-export const EMPTY_LABELS = { version: 1, labels: {}, favorites: [], favIcons: {}, favColors: {} }
+export const EMPTY_LABELS = { version: 1, labels: {}, favorites: [], favIcons: {}, favColors: {}, treeIcons: {} }
 
 const dict = (value) => (value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {})
 const strings = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string' && item.length > 0) : [])
@@ -40,6 +40,7 @@ export function readLabels() {
 		favorites: strings(document.favorites),
 		favIcons: stringDict(document.favIcons),
 		favColors: stringDict(document.favColors),
+		treeIcons: stringDict(document.treeIcons),
 	}
 }
 
@@ -66,7 +67,9 @@ export function patchLabels(patch) {
 	for (const [key, value] of Object.entries(dict(patch?.favIcons))) favIcons = nextFavIcons(favIcons, key, value)
 	let favColors = current.favColors
 	for (const [key, value] of Object.entries(dict(patch?.favColors))) favColors = nextFavColors(favColors, key, value)
-	const next = { version: 1, labels, favorites: [...favorites], favIcons, favColors }
+	let treeIcons = current.treeIcons
+	for (const [key, value] of Object.entries(dict(patch?.treeIcons))) treeIcons = nextFavIcons(treeIcons, key, value)
+	const next = { version: 1, labels, favorites: [...favorites], favIcons, favColors, treeIcons }
 	atomicWrite(labelsPath(), `${JSON.stringify(next)}\n`)
 	return next
 }

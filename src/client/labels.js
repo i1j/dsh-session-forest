@@ -12,6 +12,7 @@
 
 import { postJson, warn } from './net.js'
 import { ROOT_KEY } from './tree.js'
+import { WORKSPACE_RECENT_MAX } from './const.js'
 
 /**
  * 老版本的树根 key：所有树共用一个裸 `root`，给一棵树的空节点起的名字会出现在每棵树上。
@@ -47,6 +48,8 @@ export function adoptLabels(doc) {
 	setItem(FAVORITES_KEY, Array.isArray(doc.favorites) ? doc.favorites : [])
 	setItem(FAVICONS_KEY, doc.favIcons || {})
 	setItem(FAVCOLORS_KEY, doc.favColors || {})
+	// 老宿主（没有 treeIcons 字段）不要拿空对象把本地树图标冲掉；等宿主升级后以宿主为准。
+	if (doc.treeIcons !== undefined) setItem(TREEICONS_KEY, doc.treeIcons || {})
 }
 
 /**
@@ -57,13 +60,15 @@ export function adoptLabels(doc) {
 export function seedFromLocal(doc) {
 	const hostEmpty = Object.keys(doc.labels || {}).length === 0 && (doc.favorites || []).length === 0
 		&& Object.keys(doc.favIcons || {}).length === 0 && Object.keys(doc.favColors || {}).length === 0
+		&& Object.keys(doc.treeIcons || {}).length === 0
 	if (!hostEmpty) return false
 	const labels = readLabels()
 	const favorites = readFavorites()
 	const favIcons = readFavIcons()
 	const favColors = readFavColors()
-	if (Object.keys(labels).length === 0 && favorites.size === 0 && Object.keys(favIcons).length === 0 && Object.keys(favColors).length === 0) return false
-	const patch = { labels, favorites: {}, favIcons, favColors }
+	const treeIcons = readTreeIcons()
+	if (Object.keys(labels).length === 0 && favorites.size === 0 && Object.keys(favIcons).length === 0 && Object.keys(favColors).length === 0 && Object.keys(treeIcons).length === 0) return false
+	const patch = { labels, favorites: {}, favIcons, favColors, treeIcons }
 	for (const key of favorites) patch.favorites[key] = true
 	push(patch)
 	return true
@@ -327,6 +332,200 @@ export function writeFavColor(key, value) {
 	setItem(FAVCOLORS_KEY, next)
 	push({ favColors: { [key]: typeof value === 'string' ? value : '' } })
 	return next
+}
+
+// ===== 树级标注 =====
+//
+// 树图标和收藏图标是两件事：取消标记后树图标还要在。键是树归属键
+//（见 tree.js 的 treeKeyOf），不是节点 key；但值、候选、上传都复用节点那一套。
+
+/** 树图标存哪。值是形状值：预设 id / `char:<字>` / `img:<id>`。 */
+export const TREEICONS_KEY = 'dsh-session-forest.treeicons'
+
+/**
+ * 每棵树自己挑的图标。
+ * @returns {Record<string,string>} 树归属键 → 形状值；没挑过的不在里面
+ */
+export function readTreeIcons() {
+	try {
+		const raw = JSON.parse(localStorage.getItem(TREEICONS_KEY) || '{}')
+		if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {}
+		const out = {}
+		for (const [key, value] of Object.entries(raw)) {
+			if (typeof value === 'string' && value.length > 0 && !isLegacyRoot(key)) out[key] = value
+		}
+		return out
+	} catch {
+		return {}
+	}
+}
+
+/**
+ * 挑一个 / 恢复默认之后的树图标字典。纯函数。
+ * @param current - 现在的字典
+ * @param key - 树归属键
+ * @param value - 形状值；空串 = 恢复默认
+ * @returns 新字典
+ */
+export function nextTreeIcons(current, key, value) {
+	return nextFavIcons(current, key, value)
+}
+
+/**
+ * 挑树图标并存盘。
+ * @param key - 树归属键
+ * @param value - 形状值；空串 = 恢复默认
+ * @returns 新字典
+ */
+export function writeTreeIcon(key, value) {
+	const next = nextTreeIcons(readTreeIcons(), key, value)
+	setItem(TREEICONS_KEY, next)
+	push({ treeIcons: { [key]: typeof value === 'string' ? value : '' } })
+	return next
+}
+
+/** 最近打开的树。只存本地：它是显示顺序，不是用户资产。 */
+export const TREE_RECENTS_KEY = 'dsh-session-forest.tree-recents'
+
+/** 最近树最多留几条；森林条最多显示 5 个。 */
+export const TREE_RECENTS_MAX = 8
+
+/**
+ * 算一条新的最近树列表：新的在前、去重、最多 max 个。纯函数。
+ * @param current - 现在的列表
+ * @param key - 刚打开的树归属键
+ * @param max - 最多留几个
+ * @returns 新数组
+ */
+export function nextRecentTrees(current, key, max = TREE_RECENTS_MAX) {
+	const limit = Number.isFinite(max) && max > 0 ? Math.trunc(max) : TREE_RECENTS_MAX
+	const list = Array.isArray(current) ? current : []
+	const text = typeof key === 'string' ? key.trim() : ''
+	if (text === '') return list.filter((item) => typeof item === 'string' && item !== '').slice(0, limit)
+	const out = [text]
+	for (const item of list) {
+		if (out.length >= limit) break
+		if (typeof item === 'string' && item !== '' && item !== text && !out.includes(item)) out.push(item)
+	}
+	return out
+}
+
+/**
+ * 读最近树列表。坏 JSON / 不是数组都退回空。
+ * @returns {string[]}
+ */
+export function readRecentTrees() {
+	try {
+		const raw = JSON.parse(localStorage.getItem(TREE_RECENTS_KEY) || '[]')
+		return nextRecentTrees(raw, '')
+	} catch {
+		return []
+	}
+}
+
+/**
+ * 记一棵树刚被打开。
+ * @param key - 树归属键
+ * @returns 新列表
+ */
+export function writeRecentTree(key) {
+	const next = nextRecentTrees(readRecentTrees(), key)
+	try {
+		localStorage.setItem(TREE_RECENTS_KEY, JSON.stringify(next))
+	} catch {
+		/* 存不下就算了 */
+	}
+	return next
+}
+
+/** 最近访问工作区（cwd）的 localStorage 键；设置卡补全最近工作区时读它。 */
+export const WORKSPACE_RECENTS_KEY = 'dsh-session-forest.workspace-recents'
+
+/**
+ * 算一条新的最近工作区列表：新的在前、去重、最多 max 个。纯函数。
+ * @param current - 现在的列表
+ * @param cwd - 刚访问的工作区
+ * @param max - 最多留几个
+ * @returns 新数组
+ */
+export function nextRecentWorkspaces(current, cwd, max = WORKSPACE_RECENT_MAX) {
+	const limit = Number.isFinite(max) && max > 0 ? Math.trunc(max) : WORKSPACE_RECENT_MAX
+	const list = Array.isArray(current) ? current : []
+	const text = typeof cwd === 'string' ? cwd.trim() : ''
+	if (text === '') return list.filter((item) => typeof item === 'string' && item !== '').slice(0, limit)
+	const out = [text]
+	for (const item of list) {
+		if (out.length >= limit) break
+		if (typeof item === 'string' && item !== '' && item !== text && !out.includes(item)) out.push(item)
+	}
+	return out
+}
+
+/**
+ * 读最近工作区列表。坏 JSON / 不是数组都退回空。
+ * @returns {string[]}
+ */
+export function readRecentWorkspaces() {
+	try {
+		const raw = JSON.parse(localStorage.getItem(WORKSPACE_RECENTS_KEY) || '[]')
+		return nextRecentWorkspaces(raw, '')
+	} catch {
+		return []
+	}
+}
+
+/**
+ * 记一个工作区刚被访问。
+ * @param cwd - 工作目录
+ * @returns 新列表
+ */
+export function writeRecentWorkspace(cwd) {
+	const current = readRecentWorkspaces()
+	const next = nextRecentWorkspaces(current, cwd)
+	if (next.join('\u0000') === current.join('\u0000')) return next
+	try {
+		localStorage.setItem(WORKSPACE_RECENTS_KEY, JSON.stringify(next))
+	} catch {
+		/* 存不下就算了 */
+	}
+	return next
+}
+
+/** 每棵树最后一次打开的是哪条会话。切树时优先回到它。 */
+export const TREE_SESSIONS_KEY = 'dsh-session-forest.tree-sessions'
+
+/**
+ * 读“树 → 上次打开的会话”表。
+ * @returns {Record<string,string>}
+ */
+export function readTreeSessions() {
+	try {
+		const raw = JSON.parse(localStorage.getItem(TREE_SESSIONS_KEY) || '{}')
+		if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {}
+		const out = {}
+		for (const [key, value] of Object.entries(raw)) {
+			if (typeof value === 'string' && value.length > 0) out[key] = value
+		}
+		return out
+	} catch {
+		return {}
+	}
+}
+
+/**
+ * 记下某棵树最后打开的会话。
+ * @param treeKey - 树归属键
+ * @param sessionId - 会话编号
+ */
+export function writeTreeSession(treeKey, sessionId) {
+	if (typeof treeKey !== 'string' || treeKey === '' || typeof sessionId !== 'string' || sessionId === '') return
+	try {
+		const all = readTreeSessions()
+		all[treeKey] = sessionId
+		localStorage.setItem(TREE_SESSIONS_KEY, JSON.stringify(all))
+	} catch {
+		/* 存不下就算了 */
+	}
 }
 
 /**

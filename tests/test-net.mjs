@@ -114,4 +114,22 @@ console.log('用例 4：被围栏拒了就改走 /remote，成了就记住')
 	console.log('  403 → 换路 → 带设备头 → 记住；此后只发一次')
 }
 
+console.log('用例 5：请求可以带超时，挂住的 fetch 不会让界面一直等')
+{
+	const before = globalThis.fetch
+	globalThis.fetch = (url, init) => new Promise((resolve, reject) => {
+		const signal = init && init.signal
+		if (signal === undefined) return
+		if (signal.aborted) reject(new Error('aborted'))
+		else signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+	})
+	const error = await getJson('/shape', {}, { timeoutMs: 20 }).then(
+		() => undefined,
+		(e) => e,
+	)
+	check(String(error && error.message).includes('请求超时'), `超时要抛清楚的中文，实际：${error && error.message}`)
+	globalThis.fetch = before
+	console.log('  20ms 后 fetch 被 abort，错误信息说明超时')
+}
+
 report()

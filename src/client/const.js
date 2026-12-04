@@ -9,6 +9,15 @@
 export const SETTINGS_NS = 'dsh-session-forest'
 
 /**
+ * 最近访问过的工作区上限。
+ * 浏览器半的大纲 LRU 和设置卡里的「重构最近工作区」共用这个数，改一处两边一起变。
+ */
+export const WORKSPACE_RECENT_MAX = 15
+
+/** 设置卡补完工作区后通知 Rail 重拉一次的自定义事件。 */
+export const OUTLINES_REFRESH_EVENT = 'dsh-session-forest:refresh'
+
+/**
  * 给树留的带子（聊天区右侧垫出来的那一条）宽度，像素。0 = 不垫，树只用宿主本来留的空当。
  * 和 host schema 的 railBand 一致（test-contract.mjs 核对）。
  */

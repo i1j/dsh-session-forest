@@ -352,6 +352,7 @@ console.log('用例 11b：跨会话的最后提问看时间，不看各自 seq')
 	const byKey = new Map(graph.nodes.map((node) => [node.key, node]))
 	check(byKey.get('B:6').keyReasons.includes('question'), '子会话里更晚的提问必须接替最后提问')
 	check(byKey.get('S0:6') === undefined || !byKey.get('S0:6').keyReasons.includes('question'), '旧父分支的 seq 再大也不能继续占着最后提问')
+	check(graph.spineSessionId === 'B' && graph.spineKey === 'B:6', '脊柱分支要指向最后提问所在的会话，摘要优先与根节点提示都用它')
 }
 
 console.log('用例 3c：关键节点统一记在节点的 keyNode 字段上')
@@ -433,6 +434,26 @@ console.log('用例 17：根节点总开关展开 / 收起所有层级的分支'
 	check(!closedKeys.includes('A:3') && !closedKeys.includes('B:4') && !closedKeys.includes('C:5'), '完全收起要收起所有层级的侧分支')
 	check((closedByKey.get('S0:2').branchRoots || []).some((one) => one.key === 'A:3'), '收起后一级分支留 N 入口')
 	check(closedKeys.includes('S0:6'), '完全收起不能收起当前提问链本身')
+}
+
+console.log('用例 18：双击摘要列表的「展开全部节点」不折分支、也不折轮次')
+{
+	const longS0 = turns('S0', 12)
+	const sessions = [
+		{ id: 'S0', createdAt: 1, turns: longS0 },
+		{ id: 'A', createdAt: 2, parentId: 'S0', forkTurn: 2, turns: turns('A', 8, 3) },
+		{ id: 'B', createdAt: 3, parentId: 'A', forkTurn: 3, turns: turns('B', 6, 4) },
+	]
+	const graph = pure.buildGraph(sessions, 'S0', new Set(), {}, 'S0', 'S0:12', opts({ maxBranchColumns: 1, expandAllNodes: true }))
+	const all = keys(graph)
+	check(!graph.nodes.some((node) => node.synthetic !== undefined), '展开全部节点后不该再留省略段 / 分支标识')
+	check(graph.nodes.every((node) => !(node.branchRoots || []).length), '展开全部节点后不该再折任何分支')
+	for (let turn = 1; turn <= 12; turn += 1) check(all.includes('S0:' + turn), '主链每一轮都该在图上：S0:' + turn)
+	for (let turn = 3; turn <= 10; turn += 1) check(all.includes('A:' + turn), '一级分支每一轮都该在图上：A:' + turn)
+	for (let turn = 4; turn <= 9; turn += 1) check(all.includes('B:' + turn), '二级分支每一轮都该在图上：B:' + turn)
+	const parented = graph.nodes.filter((node) => node.parent !== undefined)
+	check(parented.every((node) => (node.parent.children || []).includes(node)), '展开全部节点后父子链仍要自洽')
+	check(parented.every((node) => node.depth === node.parent.depth + 1), '展开全部节点后 depth 仍要压实')
 }
 
 report()

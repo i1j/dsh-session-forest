@@ -75,9 +75,9 @@ function openCard(node, extra) {
 	const props = Object.assign({
 		node, y: 40, anchor: 60, railWidth: 56, labels: {},
 		hold: note('hold'), release: note('release'), onLock: note('onLock'),
-		favorites: new Set(), favIcons: {}, favColors: {},
+		favorites: new Set(), favIcons: {}, favColors: {}, treeIcons: {},
 		starInk: '#ffd43b', defaultInk: '#ffd43b',
-		onRename: note('onRename'), onFavorite: note('onFavorite'), onFavIcon: note('onFavIcon'), onFavColor: note('onFavColor'),
+		onRename: note('onRename'), onFavorite: note('onFavorite'), onFavIcon: note('onFavIcon'), onFavColor: note('onFavColor'), onTreeIcon: note('onTreeIcon'),
 		onFork: note('onFork'), onJoin: note('onJoin'), onDetach: note('onDetach'), onMerge: note('onMerge'),
 		onDelete: note('onDelete'), canDelete: true,
 		targets: [], detachable: false,
@@ -247,6 +247,75 @@ console.log('用例 6b：点已收藏图标打开无文字候选下拉')
 	await tick()
 	card.fire(card.byTitle('取消收藏'), 'onClick')
 	check(log.some((one) => one[0] === 'onFavorite' && one[1] === 'A:2' && one[2] === false), '取消收藏该叫 onFavorite(key, false)')
+	card.unmount()
+}
+
+console.log('用例 6c：树根展开档有独立的树图标入口，不混进收藏')
+{
+	const { card, log } = openCard(root, { treeIcons: { [root.key]: 'char:树' }, autoRootIcon: true })
+	card.fire(card.el, 'onDoubleClick')
+	const pick = card.byTitle('选择这棵树的图标（独立于收藏）')
+	check(pick !== undefined, '树根展开后该有树图标入口')
+	const direct = card.find((el) => el.tag === 'input' && el.props['aria-label'] === '根节点图标')
+	check(direct !== undefined, '树根展开后该有一个直接填字的根节点图标框')
+	check(direct !== undefined && direct.props.value === '树', '根节点图标框该显示已经存下的字')
+	check(direct !== undefined && direct.props.placeholder === 'Unicode / 汉字', '根节点图标框该提示可以填 Unicode / 汉字')
+	check(direct !== undefined && String(direct.props.title).includes('自动采用主对话首字'), '清空的去向该说明自动首字开关')
+	card.fire(pick, 'onClick')
+	await tick()
+	check(card.byTitle('恢复默认树图标') !== undefined, '树图标下拉该有恢复默认')
+	check(card.byTitle('树图标：star') !== undefined, '树图标下拉该复用节点的候选')
+	card.fire(card.byTitle('树图标：star'), 'onClick')
+	await tick()
+	check(log.some((one) => one[0] === 'onTreeIcon' && one[1] === root.key && one[2] === 'star'), '选树图标该叫 onTreeIcon(树归属键, star)')
+	check(!log.some((one) => one[0] === 'onFavorite'), '树图标不该走 onFavorite')
+	card.fire(pick, 'onClick')
+	await tick()
+	card.fire(card.byTitle('恢复默认树图标'), 'onClick')
+	await tick()
+	check(log.some((one) => one[0] === 'onTreeIcon' && one[1] === root.key && one[2] === ''), '恢复默认该传空串')
+	card.unmount()
+}
+
+console.log('用例 6d：根节点图标可以直接填 Unicode / 汉字，且不打断中文输入法')
+{
+	const { card, log } = openCard(root)
+	card.fire(card.el, 'onDoubleClick')
+	const field = () => card.find((el) => el.tag === 'input' && el.props['aria-label'] === '根节点图标')
+	check(field() !== undefined, '根节点展开后该有直接填字框')
+
+	// 直接填一个 Unicode 符号：存成形状值 char:<符号>
+	const symbol = field()
+	symbol.value = '◆'
+	card.fire(symbol, 'onChange', { target: symbol })
+	await tick()
+	check(log.some((one) => one[0] === 'onTreeIcon' && one[1] === root.key && one[2] === 'char:◆'), '填 Unicode 该叫 onTreeIcon(树归属键, char:◆)')
+	check(field().props.value === '◆', '填完的符号该留在框里（草稿不能丢）')
+
+	// 中文输入法：拼字中途只改草稿，compositionend 落地才算一次修改
+	const before = log.filter((one) => one[0] === 'onTreeIcon').length
+	const chinese = field()
+	card.fire(chinese, 'onCompositionStart')
+	chinese.value = 'shu'
+	card.fire(chinese, 'onChange', { target: chinese })
+	check(log.filter((one) => one[0] === 'onTreeIcon').length === before, '拼音还在拼字时不许写存储')
+	card.fire(chinese, 'onCompositionEnd', { target: { value: '树' } })
+	await tick()
+	check(log.some((one) => one[0] === 'onTreeIcon' && one[2] === 'char:树'), '拼字落地该存成 char:树')
+
+	// 清空输入框 = 恢复默认根节点形状
+	const clear = field()
+	clear.value = ''
+	card.fire(clear, 'onChange', { target: clear })
+	await tick()
+	check(log.filter((one) => one[0] === 'onTreeIcon').at(-1)[2] === '', '清空输入框该恢复默认（传空串）')
+
+	// 有光标时整张卡按住，否则鼠标一飘出去字就进聊天框
+	field().focus()
+	check(log.some((one) => one[0] === 'onLock' && one[1] === true), '根节点图标框有光标时该锁住卡片')
+	field().blur()
+	await tick()
+	check(log.some((one) => one[0] === 'onLock' && one[1] === false), '失焦后该放开卡片')
 	card.unmount()
 }
 
@@ -424,6 +493,16 @@ console.log('用例 11：节点列表只拼 #编号 + 摘要')
 	check(custom === '#8 记忆摘要', '第三方 summary id 该生效，实际 ' + custom)
 	const fallback = pure.foldItemText({ turn: 9, prompt: '原始提问' })
 	check(fallback === '#9 原始提问', '没有 hdl 时退回提问摘要，实际 ' + fallback)
+}
+
+console.log('用例 11b：分支摘要列表优先显示森林摘要，没有才退回原生标题 / 轮摘要')
+{
+	const named = { key: 'B:4', no: 4, entry: { turn: 4, prompt: '原始提问' }, session: { id: 'B', title: '修复登录页' } }
+	check(pure.branchTitleOf(named) === '修复登录页', '还没有森林摘要时退回原生标题')
+	const both = { key: 'B:4', no: 4, entry: { turn: 4, prompt: '原始提问' }, session: { id: 'B', title: '子树归纳标题', branchSummary: '修复登录页' } }
+	check(pure.branchTitleOf(both) === '修复登录页', '森林摘要和原生标题都在时，树上必须读森林摘要')
+	const unnamed = { key: 'B:4', no: 4, entry: { turn: 4, prompt: '原始提问' }, session: { id: 'B', title: '' } }
+	check(pure.branchTitleOf(unnamed) === '#4 原始提问', '没有名字时退回该分支的轮摘要')
 }
 
 console.log('用例 12：节点列表每行前面的图标与导轨同形状、同颜色、同线型')

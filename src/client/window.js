@@ -149,7 +149,10 @@ export function indexView(nodes, anchor, options) {
 	const focusRow = anchor !== undefined && anchor !== null && depthRow.has(anchor.depth) ? depthRow.get(anchor.depth) : 0
 	const fallback = Math.min(Math.max(0, focusRow - Math.floor(requested / 2)), maxStart)
 	const raw = Number.isFinite(source.start) ? Math.trunc(source.start) : fallback
-	const start = liftStartForHeads(list, depthRow, Math.min(Math.max(0, raw), maxStart), viewportRows)
+	const anchored = Math.min(Math.max(0, raw), maxStart)
+	// 滚轮已经在移动窗口时不要再把顶行往上提：分支头补位只服务于"刚打开窗口"，
+	// 否则展开全部节点后每一行都能把窗口拉回分支头，滚轮看起来完全不动。
+	const start = source.lift === false ? anchored : liftStartForHeads(list, depthRow, anchored, viewportRows)
 	const rowOf = new Map()
 	const shown = new Set()
 	for (const node of list) {
@@ -172,7 +175,7 @@ export function windowView(nodes, anchor, options) {
 	const depthRow = new Map(depths.map((depth, at) => [depth, at]))
 	const focusRow = anchor !== undefined && anchor !== null && depthRow.has(anchor.depth) ? depthRow.get(anchor.depth) : 0
 	const plan = windowPlan(Object.assign({}, options || {}, { totalRows: depths.length, focusRow }))
-	const start = liftStartForHeads(list, depthRow, plan.viewportStart, plan.viewportRows)
+	const start = options && options.lift === false ? plan.viewportStart : liftStartForHeads(list, depthRow, plan.viewportStart, plan.viewportRows)
 	const rowOf = new Map()
 	const shown = new Set()
 	for (const node of list) {

@@ -1,6 +1,7 @@
 /**
  * 组装 `/outlines` 的响应体。
  */
+import { readBranchSummaries } from './branch-summary.js'
 import { applyTopicStarts, topicStartsOf } from './ca-topics.js'
 import { isClaudeSession } from './graft.js'
 import { lineage } from './lineage.js'
@@ -48,6 +49,8 @@ export async function collect(ctx, cwd) {
 	//    "每拉一次树，就把别的工作目录的大纲缓存全删掉"，切个目录回来又得整份重读。
 	const known = new Set()
 	const sessions = []
+	// 森林视角的分支摘要单独存 sidecar；原生 session/title 是另一层子树归纳，不能混用。
+	const branchSummaries = readBranchSummaries()
 	const status = statusProbe(ctx)
 	// 读旁车 fail-closed（认不出来就不读），拦合并 fail-open（认不出来就放行）
 	const busy = (id) => status(id) !== 'idle'
@@ -85,6 +88,7 @@ export async function collect(ctx, cwd) {
 			isSeeded: !!header.isSeeded,
 			createdAt: header.createdAt,
 			title: outline.title,
+			...(typeof branchSummaries[header.id] === 'string' && branchSummaries[header.id] !== '' ? { branchSummary: branchSummaries[header.id] } : {}),
 			// 岔路点按**这条分支自己的眼光**算：它撤掉了继承来的轮，岔路点就往前挪
 			forkTurn: effectiveForkTurn(turns),
 			model: outline.model,

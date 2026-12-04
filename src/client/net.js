@@ -1,5 +1,5 @@
 /**
- * 和 host 半说话的唯一出口：五条路由的前缀、两个 fetch、一个 warn。
+ * 和 host 半说话的唯一出口：七条路由的前缀、两个 fetch、一个 warn。
  *
  * 【为什么单独一份】以前三处各写一遍 `fetch(...).then(r => r.ok ? r.json() : reject)`，
  * 三处的出错处理各不相同（一处吞掉、一处抛、一处 console.warn），加第四个路由时
@@ -10,7 +10,7 @@
  * host 那边的对应物是 `src/host/http.js`，两边的错误体格式都是 `{error: string}`。
  */
 
-/** host 半五条路由的公共前缀。改路由只改这一行（host 的 `src/host/http.js` 里有同一个常量）。 */
+/** host 半七条路由的公共前缀。改路由只改这一行（host 的 `src/host/http.js` 里有同一个常量）。 */
 export const API = '/plugins/dsh-session-forest'
 
 /**
@@ -39,7 +39,7 @@ async function unwrap(response) {
 /**
  * 走不走 `remote-web-ui` 的 `/remote` 通道。
  *
- * 【为什么需要这个】host 半的五条路由现在问宿主的 `connection` 要判决，
+ * 【为什么需要这个】host 半的七条路由现在问宿主的 `connection` 要判决，
  * 那道闸是 **loopback-only** 的：Host 不是 127.0.0.1 / localhost 就直接 403。
  * 手机在局域网里开的页面，Host 是局域网 IP —— 直连必然被拒。
  *
@@ -94,25 +94,41 @@ function deviceId() {
  * @param init - fetch 的第二个参数
  * @returns fetch 的答复
  */
-async function send(path, init) {
+async function send(path, init, options = {}) {
 	const device = deviceId()
+	const timeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : 0
+	const controller = timeoutMs > 0 && typeof AbortController !== 'undefined' ? new AbortController() : undefined
+	const timer = controller === undefined ? undefined : setTimeout(() => controller.abort(), timeoutMs)
+	const signal = controller === undefined
+		? init && init.signal
+		: init && init.signal !== undefined
+			? AbortSignal.any([init.signal, controller.signal])
+			: controller.signal
+	const request = { ...init, ...(signal === undefined ? {} : { signal }) }
 	const go = (prefix) =>
 		fetch(`${prefix}${API}${path}`, {
-			...init,
+			...request,
 			credentials: 'same-origin',
 			headers: {
-				...(init && init.headers),
+				...(request && request.headers),
 				...(prefix !== '' && device !== undefined ? { 'x-dsh-remote-device': device } : {}),
 			},
 		})
-	if (viaRemote) return go(REMOTE_PREFIX)
-	const direct = await go('')
-	if (direct.status !== 401 && direct.status !== 403) return direct
-	const relayed = await go(REMOTE_PREFIX)
-	if (relayed.ok) viaRemote = true
-	// 换路也不行：把**直连**那份答复还回去。它的错误信息说的是真正的原因
-	// （"没有登录凭据"），而 /remote 的 404 只会让人以为是路由写错了。
-	return relayed.ok ? relayed : direct
+	try {
+		if (viaRemote) return await go(REMOTE_PREFIX)
+		const direct = await go('')
+		if (direct.status !== 401 && direct.status !== 403) return direct
+		const relayed = await go(REMOTE_PREFIX)
+		if (relayed.ok) viaRemote = true
+		// 换路也不行：把**直连**那份答复还回去。它的错误信息说的是真正的原因
+		// （"没有登录凭据"），而 /remote 的 404 只会让人以为是路由写错了。
+		return relayed.ok ? relayed : direct
+	} catch (error) {
+		if (controller !== undefined && controller.signal.aborted) throw new Error(`请求超时（${timeoutMs} 毫秒）`)
+		throw error
+	} finally {
+		if (timer !== undefined) clearTimeout(timer)
+	}
 }
 
 /**
@@ -121,9 +137,9 @@ async function send(path, init) {
  * @param params - 查询串，值会自己 encode
  * @returns 解析好的 body
  */
-export async function getJson(path, params) {
+export async function getJson(path, params, options) {
 	const query = new URLSearchParams(params || {}).toString()
-	return unwrap(await send(`${path}${query === '' ? '' : `?${query}`}`))
+	return unwrap(await send(`${path}${query === '' ? '' : `?${query}`}`, undefined, options))
 }
 
 /**
@@ -132,12 +148,12 @@ export async function getJson(path, params) {
  * @param body - 会被 JSON.stringify 的东西
  * @returns 解析好的 body
  */
-export async function postJson(path, body) {
+export async function postJson(path, body, options) {
 	return unwrap(
 		await send(path, {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify(body),
-		}),
+		}, options),
 	)
 }

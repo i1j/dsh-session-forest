@@ -2,7 +2,7 @@
  * 设置项总表 + 设置 store。
  *
  * **加一项设置只动三个地方**：host 的 SETTINGS_SCHEMA、这里的 FIELDS、以及（外观类的）SHAPE_ROWS / INK_ROWS。
- * 卡片和 store 都是按表渲染的，不用改。
+ * 标量项还要在 `SETTING_SECTIONS` 里归组；卡片和 store 都按表渲染，不用改渲染代码。
  */
 import { BAND, BRANCH, DOT, ICON, LANE, ROW, ROWS, SETTINGS_NS, TIP, WHEEL } from './const.js'
 import { warn } from './net.js'
@@ -376,11 +376,20 @@ export const FIELDS = [
 		hint: '开启时从根到本树最后一次提问固定占最右列；关闭后按焦点链 / 同会话延续选主干，点侧枝时右缘会跟着变。' },
 	{ field: 'showTopicBoundary', kind: 'switch', label: '显示话题边界', fallback: true, accept: (value) => typeof value === 'boolean',
 		hint: '画话题切换处的折痕和断边；关掉后整棵树按一条连续对话链画。' },
+	{ field: 'autoRootIcon', kind: 'switch', label: '自动采用主对话首字', fallback: true, accept: (value) => typeof value === 'boolean',
+		hint: '没有单独设置图标的树，自动用主对话标题的第一个字当根节点图标；单树手填的图标、全局根节点的 Unicode / 图片优先。' },
 	// 摘要文字的来源：默认 prompt（用户提问首句）；hdl 是 CA-slim 的 turn_hdl；
 	// 其它字符串是第三方插件用 sessionForestSummaries 注册的 provider id。
 	{ field: 'summarySource', kind: 'text', label: '轮摘要来源', fallback: SUMMARY_SOURCE_DEFAULT,
 		accept: (value) => typeof value === 'string' && value.trim() !== '',
+		placeholder: 'prompt / hdl / provider id',
 		hint: 'prompt = 用户提问首句（默认）；hdl = CA 轮要旨；其它值 = 摘要插件注册的 provider id。' },
+	// 点树根时重生成森林摘要和原生标题。空 = 沿用宿主给这条会话命名时的模型；
+	// 也可以指定本地模型（provider/model）。候选项来自 host 的 /models。
+	{ field: 'branchSummaryModel', kind: 'model', label: '分支摘要模型', fallback: '',
+		accept: (value) => typeof value === 'string',
+		placeholder: '留空 = 会话命名模型；例如 ollama/qwen2.5',
+		hint: '点根节点时，为有变动的分支重生成会话名。留空 = 沿用会话命名模型；也可以填本地模型的 provider/model。' },
 	// 旧字段只占 schema 位置，不参与 UI；避免旧 profile 让宿主因未知字段拒绝加载。
 	{ field: 'rowHeight', kind: 'legacy', fallback: 13, accept: (value) => Number.isFinite(value), hint: '' },
 	{ field: 'laneWidth', kind: 'legacy', fallback: 17, accept: (value) => Number.isFinite(value), hint: '' },
@@ -405,6 +414,40 @@ export const FIELDS = [
 		{ field: row.color, kind: 'color', label: `${row.label}颜色`, fallback: THEME[row.color], accept: isHex, hint: '' },
 		{ field: row.line, kind: 'line', label: `${row.label}线型`, fallback: THEME[row.line], accept: isLine, hint: '' },
 	]),
+]
+
+/**
+ * 设置卡的分类。顺序就是卡片里的顺序：
+ * · `fields` 里的标量项按顺序排进两列网格（`min` 是每格的最小宽度）；
+ * · `layout: 'shape' / 'special' / 'ink'` 的组由各自的整行控件画，不吃 `fields`。
+ *
+ * 分类用分割线隔开，同一组里的参数尽量并排 —— 调密度时行间距、列间距、
+ * 节点直径、图标字号就在同一屏，不用在十几行里上下找。
+ */
+export const SETTING_SECTIONS = [
+	{
+		key: 'scale', title: '尺度与间距', min: 260,
+		hint: '行 / 列间距与节点、图标尺寸放在同一组；实际行高 = 行间距 + 节点直径，实际列距 = 列间距 + 最宽形状的宽度。',
+		fields: ['rowSpacing', 'laneSpacing', 'dotSize', 'iconSize'],
+	},
+	{
+		key: 'window', title: '窗口与滚动', min: 260,
+		hint: '一次显示多少行、最多展开多少列、滚轮一次走多远，以及给树留多宽的带子。',
+		fields: ['visibleDepth', 'maxBranchColumns', 'wheelStep', 'railBand'],
+	},
+	{
+		key: 'interaction', title: '提示与交互', min: 260,
+		hint: '悬停提示的节奏，以及侧栏折叠、右缘固定、话题边界、根节点首字这四个开关。',
+		fields: ['tipDelay', 'tipOpacity', 'sidebarFold', 'pinCurrentPath', 'showTopicBoundary', 'autoRootIcon'],
+	},
+	{
+		key: 'summary', title: '摘要与命名', min: 280,
+		hint: '树上摘要取哪一层文字，以及点根节点重命名时用哪个模型；最近工作区在下面单独重建。',
+		fields: ['summarySource', 'branchSummaryModel'],
+	},
+	{ key: 'shape', title: '压缩与摘要形状', layout: 'shape', hint: '每行三层：CSS 形状打底，Unicode 覆盖优先级更高，图片再盖住前两者；清空覆盖就退回下一层。' },
+	{ key: 'special', title: '特殊形状', layout: 'special', fields: ['favoriteTintOnly'], hint: '空节点、根节点和默认收藏图标不是压缩状态，但同样可以挑形状 / Unicode / 图片。' },
+	{ key: 'ink', title: '颜色与线型', layout: 'ink', min: 280, hint: '颜色和线型画在节点形状的轮廓上；图片形状没有轮廓，线型对它不生效。' },
 ]
 
 /**

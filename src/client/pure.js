@@ -43,8 +43,9 @@ import {
 	workspaceOf,
 	ROOT_KEY,
 	rootKeyOf,
+	treeKeyOf,
 } from './tree.js'
-import { branchSpanOf, buildGraph } from './graph.js'
+import { branchSpanOf, buildGraph, forestTrees, orderForestQuick } from './graph.js'
 import { OPEN_KEY, foldHeads, foldRows, nextOpen, readOpenTrees, writeOpenTrees } from './fold.js'
 import { FOLD_ATTR, FOLD_BUTTON, applyFold, clearFold, foldReport, sessionIdOf, unitOf } from './sidebar.js'
 import { FADE, anchorNode, elide, fisheye, layersAway, stepsAway } from './elide.js'
@@ -125,28 +126,28 @@ import {
 	starSkin,
 } from './shapes.js'
 import { CARD_GAP, MIN_RUN, bandWidth, boxShift, branchBus, branchTop, cardAnchor, edgeOrder, fitBand, foldAnchor, glyphShift, hoverNext, nodeAt, railLayout, railRight, railRoom, reachFor, rowSlots, segments, shrinkToLane, trimRuns } from './geometry.js'
-import { PIN_SETTLE_MS, PIN_SLACK, RAIL_MARK, READ_ANIM, READ_FADE_MS, READ_HOLD_MS, READ_MELT_MS, STAR_ANIM, installBand, STAR_ANIM_MS, contentRightOf, isCovered, isRewindPending, listStamp, otherViewShown, nextReadBoundary, nudgePin, pickActiveTurn, pinActiveTurn, pinnedTurn, readAnimation, readPhase, rewindRetryDelay, runningCount, settleDelay, settlePin, starAnimation, tagOutlines, unpinActiveTurn, watchViewport } from './hooks.js'
-import { isColor, nextFavColors, nextFavIcons, nextFavorites, nextRecentChars, readFavColors, readFavIcons, readFavorites, readLabels, readRecentChars, recentCharsKey, rememberChar, RECENT_CHARS_KEY, RECENT_CHARS_MAX, writeFavColor, writeFavIcon, writeFavorite, writeLabel } from './labels.js'
-import { CARD_MARK, Detail, FAV_COLORS, FAV_DROP, FAV_SHAPES, FavIconRow, GAP, HexField, LEAVE_MS, MergeList, NameField, PICK, clampGlyph, favSwatch, isComposingKey, isDirty, keepsCard, shouldRefocus } from './ui-detail.js'
+import { PIN_SETTLE_MS, PIN_SLACK, RAIL_MARK, READ_ANIM, READ_FADE_MS, READ_HOLD_MS, READ_MELT_MS, STAR_ANIM, installBand, STAR_ANIM_MS, contentRightOf, isCovered, isRewindPending, listStamp, otherViewShown, nextReadBoundary, nudgePin, pickActiveTurn, pinActiveTurn, pinnedTurn, readAnimation, readPhase, rewindRetryDelay, runningCount, settleDelay, settlePin, starAnimation, tagOutlines, unpinActiveTurn, watchViewport, OUTLINES_CACHE_LIMIT, cachedOutlines, cachedOutlinesCwds, rememberOutlines, clearOutlinesCache, backfillRecentWorkspaces } from './hooks.js'
+import { isColor, nextFavColors, nextFavIcons, nextFavorites, nextRecentChars, nextRecentTrees, nextRecentWorkspaces, nextTreeIcons, readFavColors, readFavIcons, readFavorites, readLabels, readRecentChars, readRecentTrees, readRecentWorkspaces, readTreeIcons, readTreeSessions, recentCharsKey, rememberChar, RECENT_CHARS_KEY, RECENT_CHARS_MAX, TREE_RECENTS_KEY, TREE_RECENTS_MAX, TREEICONS_KEY, TREE_SESSIONS_KEY, WORKSPACE_RECENTS_KEY, writeFavColor, writeFavIcon, writeFavorite, writeLabel, writeRecentTree, writeRecentWorkspace, writeTreeIcon, writeTreeSession } from './labels.js'
+import { CARD_MARK, Detail, FAV_COLORS, FAV_DROP, FAV_SHAPES, FavIconRow, GAP, HexField, LEAVE_MS, MergeList, NameField, PICK, TreeIconField, clampGlyph, favSwatch, isComposingKey, isDirty, keepsCard, shouldRefocus } from './ui-detail.js'
 import { SettingsCard } from './ui-settings.js'
 import { CARD_FONT_MAX, CARD_FONT_MIN, CARD_TEXT_MAX, LocalPanel, SidebarLocalView, cardHeaderText, fitCardText, sortPanelCards } from './local-panel.js'
 import { panelFocus, panelHover, panelHoverLabel, panelState, publishPanelFocus, publishPanelHover, publishPanelState, subscribePanel, subscribePanelFocus, subscribePanelHover } from './panel-bridge.js'
-import { Rail, foldItemIcon, foldItemText } from './rail.js'
+import { Rail, branchTitleOf, firstGlyphOf, foldItemIcon, foldItemText, rootIconOf } from './rail.js'
 import { SUMMARY_SOURCE_DEFAULT, SUMMARY_SOURCE_HDL, turnSummaryOf } from './summary.js'
-import { BANDS, BRANCH_COLUMNS, WHEEL_STEPS, TIP, TIP_DELAY_STEPS, TIP_OPACITY_STEPS, DOT_STEPS, FAVORITE_CSS_BY_TYPE, FIELDS, ICON_OVERRIDES, ICON_STEPS, INK_ROWS, LANE_STEPS, ROW_COUNTS, ROW_STEPS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, bandText, branchMarkText, dotPxOf, favoriteCssCandidates, favoriteStyleOf, hexOf, iconSizeOf, iconSizeText, isCharValue, isHex, isImageValue, laneSpacingOf, lanePitchOf, rowSpacingOf, rowPitchOf, rowText, rowsText, settingsStore, shapeLayersOf, summaryFontOf, themeFrom, tipBackgroundOf, tipDelayOf, tipOpacityOf, topicBoundaryOn, visibleRows } from './settings-model.js'
+import { BANDS, BRANCH_COLUMNS, WHEEL_STEPS, TIP, TIP_DELAY_STEPS, TIP_OPACITY_STEPS, DOT_STEPS, FAVORITE_CSS_BY_TYPE, FIELDS, ICON_OVERRIDES, ICON_STEPS, INK_ROWS, LANE_STEPS, ROW_COUNTS, ROW_STEPS, SETTING_SECTIONS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, bandText, branchMarkText, dotPxOf, favoriteCssCandidates, favoriteStyleOf, hexOf, iconSizeOf, iconSizeText, isCharValue, isHex, isImageValue, laneSpacingOf, lanePitchOf, rowSpacingOf, rowPitchOf, rowText, rowsText, settingsStore, shapeLayersOf, summaryFontOf, themeFrom, tipBackgroundOf, tipDelayOf, tipOpacityOf, topicBoundaryOn, visibleRows } from './settings-model.js'
 import { isDark } from './theme.js'
 import { NO_ZOOM, TAPPABLE, hasHover, overRail, tapNext } from './pointer.js'
 
 export const __pure = {
 	// 选树、归组、节点上能做什么
-	visibleTree, conversationOf, treeOf, treeOfSession, indexOf, keyOf, ROOT_KEY, rootKeyOf, isRootKey, shapeOps,
+	visibleTree, conversationOf, treeOf, treeOfSession, indexOf, keyOf, ROOT_KEY, rootKeyOf, treeKeyOf, isRootKey, shapeOps,
 	// 两代宿主的会话列表差异：当前会话在哪、跑完未读在哪
 	currentOf, withStatus,
 	cutPointOf, cutSet, branchAction, forkBlockedWhy, forkCutSeq, isBranchHead, mergeTargets, blockedWhy, jumpTarget, isFocusedNode, breaksTopic, compressionStateOf, workspaceOf,
 	// 删除 = 归档整条支线：删哪些、为什么删不了、删之前先切到哪
 	deletePlan, deleteBlockedWhy, escapeFrom,
 	// 图
-	buildGraph, branchSpanOf, elide, fisheye, FADE, anchorNode,
+	buildGraph, branchSpanOf, forestTrees, orderForestQuick, elide, fisheye, FADE, anchorNode,
 	// 纵向行窗口：固定行高后算容量、焦点窗口和窗口内滚动
 	rowCapacity, windowPlan, windowView, indexView,
 	// 左侧会话列表怎么折：算座位的纯函数，以及往宿主行上贴记号的那半（测试用假 DOM 喂它）
@@ -171,6 +172,14 @@ export const __pure = {
 	readFavColors, writeFavColor, nextFavColors, isColor,
 	// Unicode 覆盖的最近记录：新的在前、去重、最多 15 个
 	nextRecentChars, readRecentChars, recentCharsKey, rememberChar, RECENT_CHARS_KEY, RECENT_CHARS_MAX,
+	// 树级标注：树图标 / 最近树 / 每树最后会话
+	readTreeIcons, writeTreeIcon, nextTreeIcons, TREEICONS_KEY,
+	readRecentTrees, writeRecentTree, nextRecentTrees, TREE_RECENTS_KEY, TREE_RECENTS_MAX,
+	// 最近访问工作区：设置卡补全范围和 LRU 共用 15 个
+	WORKSPACE_RECENTS_KEY, nextRecentWorkspaces, readRecentWorkspaces, writeRecentWorkspace,
+	// 大纲缓存：LRU 顺序与命中；设置卡的最近工作区补全
+	cachedOutlinesCwds, backfillRecentWorkspaces,
+	readTreeSessions, writeTreeSession, TREE_SESSIONS_KEY,
 	// 详情卡里能离线测的那两件事：改没改过、这一下是不是输入法在拼字
 	isDirty, isComposingKey, keepsCard, clampGlyph,
 	// 焦点被宿主抢走时抢不抢回来
@@ -185,18 +194,22 @@ export const __pure = {
 	tapNext, hasHover, overRail, watchViewport, TAPPABLE, NO_ZOOM,
 	// 撤回的重拉节奏；会话列表的指纹（0.2 宿主上 updatedAt 不跟回答走，得把 running 算进去）；跑完之后的补拉
 	isRewindPending, rewindRetryDelay, listStamp, runningCount, settleDelay, tagOutlines,
+	// 工作区大纲缓存：切回来先画上次的，再后台重拉
+	OUTLINES_CACHE_LIMIT, cachedOutlines, rememberOutlines, clearOutlinesCache,
 	// 现在看到的是第几轮：按位置挑，以及点击之后的钉住
 	pickActiveTurn, pinActiveTurn, unpinActiveTurn, pinnedTurn, settlePin, nudgePin, PIN_SLACK, PIN_SETTLE_MS,
 	// 未读节点读过之后的三段式节奏
 	readPhase, readAnimation, nextReadBoundary, READ_ANIM, READ_HOLD_MS, READ_FADE_MS, READ_MELT_MS,
 	// 设置（SETTINGS_NS 同时是 0.2 宿主眼里的 entry id，测试要核它）
-	SETTINGS_NS, settingsStore, scaleZ, DOT_STEPS, LANE_STEPS, ICON_STEPS, ICON_OVERRIDES, dotPxOf, laneSpacingOf, lanePitchOf, iconSizeOf, iconSizeText, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, FAVORITE_CSS_BY_TYPE, favoriteCssCandidates, favoriteStyleOf, INK_ROWS, shapeLayersOf, isCharValue, isImageValue, branchMarkText, summaryFontOf, topicBoundaryOn, Z, C,
+	SETTINGS_NS, settingsStore, scaleZ, DOT_STEPS, LANE_STEPS, ICON_STEPS, ICON_OVERRIDES, dotPxOf, laneSpacingOf, lanePitchOf, iconSizeOf, iconSizeText, FIELDS, SETTING_SECTIONS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, FAVORITE_CSS_BY_TYPE, favoriteCssCandidates, favoriteStyleOf, INK_ROWS, shapeLayersOf, isCharValue, isImageValue, branchMarkText, summaryFontOf, topicBoundaryOn, Z, C,
 	ROW, ROWS, DOT, LANE, ICON, BRANCH, BRANCH_COLUMNS, WHEEL, WHEEL_STEPS, TIP, TIP_DELAY_STEPS, TIP_OPACITY_STEPS, ROW_STEPS, ROW_COUNTS, rowText, rowsText, rowSpacingOf, rowPitchOf, visibleRows, tipDelayOf, tipOpacityOf, tipBackgroundOf,
 	// 给树留的带子：档位、读数、实际宽度的夹法、往宿主 DOM 上垫 padding 的那段样式
 	BAND, BANDS, bandText, bandWidth, installBand,
 	stepsAway, layersAway,
 	// 组件：离线测试用 react-lite 挂起来测交互（tests/test-card.mjs 是例子）
-	Detail, NameField, FavIconRow, HexField, MergeList, SettingsCard, LocalPanel, SidebarLocalView, Rail, foldItemText, foldItemIcon,
+	Detail, NameField, FavIconRow, TreeIconField, HexField, MergeList, SettingsCard, LocalPanel, SidebarLocalView, Rail, branchTitleOf, foldItemText, foldItemIcon,
+	// 根节点图标：主对话标题首字 / 单树手填 / 全局图标的优先级
+	firstGlyphOf, rootIconOf,
 	SUMMARY_SOURCE_DEFAULT, SUMMARY_SOURCE_HDL, turnSummaryOf,
 	CARD_TEXT_MAX, CARD_FONT_MAX, CARD_FONT_MIN, fitCardText, cardHeaderText, sortPanelCards,
 	panelState, publishPanelState, subscribePanel,

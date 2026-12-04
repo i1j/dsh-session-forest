@@ -4,15 +4,16 @@
  * 容器归我们自己画：宿主只铺一个 `<ul>` 再按 namespace 派发，所以根元素**必须是 `<li>`**。
  */
 import { h, react } from './runtime.js'
-import { C } from './const.js'
+import { getJson } from './net.js'
+import { C, WORKSPACE_RECENT_MAX } from './const.js'
 import { CUSTOM, GLYPH_STORE_MAX, ICON_EDGE, LINES, PICK_SHAPES, PICTURE, favShape, preview, shapeSpec } from './shapes.js'
 import { upload } from './icon-upload.js'
-import { readRecentChars, rememberChar } from './labels.js'
+import { readRecentChars, readRecentWorkspaces, rememberChar } from './labels.js'
 import { HexField } from './ui-detail.js'
 import { useObservable } from './hooks.js'
 import { useColorScheme } from './theme.js'
 import { useHover } from './pointer.js'
-import { FIELDS, ICON_OVERRIDES, ICON_STEPS, INK_ROWS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, iconSizeOf, shapeLayersOf, themeFrom } from './settings-model.js'
+import { FIELDS, ICON_OVERRIDES, ICON_STEPS, INK_ROWS, SETTING_SECTIONS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, iconSizeOf, shapeLayersOf, themeFrom } from './settings-model.js'
 
 /**
  * 宿主设置卡片的设计令牌，照抄 ui-settings-plugins 的 PluginCard / fields。
@@ -34,8 +35,12 @@ export const S = {
 	name: { color: 'var(--dsw-alias-label-primary)', fontSize: '15px', fontWeight: 600, lineHeight: 1.4 },
 	description: { color: 'var(--dsw-alias-label-tertiary)', fontSize: '13px', lineHeight: 1.5 },
 	chevron: (open) => ({ flex: 'none', color: 'var(--dsw-alias-label-tertiary)', transition: 'transform .16s', transform: open ? 'rotate(180deg)' : 'rotate(0deg)' }),
-	body: { borderTop: '.5px solid var(--dsw-alias-border-l2)', margin: '0 16px', paddingBottom: '8px' },
-	field: { display: 'flex', flexDirection: 'column', gap: '3px', padding: '7px 0' },
+	body: { borderTop: '.5px solid var(--dsw-alias-border-l2)', margin: '0 16px', paddingBottom: '10px' },
+	// 每个标量参数占网格里的一格：标签在左、读数 / 控件在右。
+	// 网格按 260px 起排，宽屏一行两项，窄屏自动退回一项 —— 不再一项占一整行。
+	grid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', columnGap: '20px', alignItems: 'start' },
+	full: { gridColumn: '1 / -1', minWidth: 0 },
+	field: { display: 'flex', flexDirection: 'column', gap: '2px', padding: '5px 0', minWidth: 0 },
 	fieldLine: { display: 'flex', alignItems: 'center', gap: '8px', minHeight: '26px' },
 	stepper: { display: 'flex', alignItems: 'center', gap: '2px', flex: 'none' },
 	stepButton: (on) => ({ width: '22px', height: '24px', padding: 0, font: '13px/1 inherit', color: 'var(--dsw-alias-label-secondary)', background: 'none', borderWidth: '.5px', borderStyle: 'solid', borderColor: 'var(--dsw-alias-border-l4)', borderRadius: '5px', cursor: on ? 'pointer' : 'default', opacity: on ? 1 : 0.5 }),
@@ -46,6 +51,12 @@ export const S = {
 	value: { color: 'var(--dsw-alias-label-primary)', fontSize: '13px', fontVariantNumeric: 'tabular-nums' },
 	tag: { border: '.5px solid var(--dsw-alias-border-l4)', borderRadius: '6px', padding: '0 6px', fontSize: '11px', lineHeight: '18px', color: 'var(--dsw-alias-label-secondary)' },
 	reset: { font: 'inherit', color: 'var(--dsw-alias-label-secondary)', cursor: 'pointer', background: 'none', border: 'none', padding: 0, fontSize: '12px', lineHeight: 1.5 },
+	action: (on) => ({
+		height: '26px', padding: '0 10px', font: 'inherit', fontSize: '12px', lineHeight: '1.4',
+		color: 'var(--dsw-alias-label-primary)', background: 'none', cursor: on ? 'pointer' : 'default',
+		borderWidth: '.5px', borderStyle: 'solid', borderColor: 'var(--dsw-alias-border-l4)', borderRadius: '6px',
+		opacity: on ? 1 : 0.55,
+	}),
 	range: (on) => ({ width: '100%', height: '34px', accentColor: 'var(--dsw-alias-brand-primary)', cursor: on ? 'pointer' : 'default' }),
 	// 开关：一条 34×20 的轨道，圆钮左右滑。开着用品牌色，关着用宿主的"压暗"灰。
 	toggle: (checked, on) => ({
@@ -80,7 +91,7 @@ export const S = {
 	read: { marginLeft: 'auto', color: 'var(--dsw-alias-label-secondary)', fontVariantNumeric: 'tabular-nums' },
 	pair: { display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' },
 	swatch: (on) => ({ flex: '0 0 56px', height: '26px', padding: 0, border: 'none', background: 'none', cursor: on ? 'pointer' : 'default' }),
-	picks: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' },
+	picks: { display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' },
 	// 最近字符可能 15 个：一行横着放，放不下就横向滚，不把卡片撑成好几行。
 	recent: { display: 'flex', alignItems: 'center', gap: '4px', overflowX: 'auto', minWidth: 0, flex: '1 1 120px', paddingBottom: '2px' },
 	// 形状按钮：里面画的就是那个形状本身，所以按钮上不写任何字
@@ -100,12 +111,16 @@ export const S = {
 		borderRadius: '6px', cursor: on ? 'text' : 'default',
 	}),
 	hint: { color: 'var(--dsw-alias-label-tertiary)', margin: 0, fontSize: '12px', lineHeight: 1.5 },
-	// 两组设置之间用一条极淡的分隔线隔开：形状一维、颜色/线型一维，别让用户以为是一张平表。
-	group: { borderTop: '.5px solid var(--dsw-alias-border-l2)', marginTop: '8px', paddingTop: '2px' },
-	groupTitle: { margin: '10px 0 2px', color: 'var(--dsw-alias-label-primary)', fontSize: '12px', fontWeight: 600, letterSpacing: '.02em' },
-	groupHint: { margin: '0 0 4px', color: 'var(--dsw-alias-label-tertiary)', fontSize: '12px', lineHeight: 1.5 },
+	// 分类之间是一条真分割线；标题和说明并在一行，省掉两行竖向留白。
+	divider: { border: 0, borderTop: '.5px solid var(--dsw-alias-border-l2)', margin: '12px 0 0' },
+	group: { marginTop: '2px' },
+	groupHead: { display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: '2px 10px', margin: '10px 0 4px' },
+	groupTitle: { margin: 0, color: 'var(--dsw-alias-label-primary)', fontSize: '12px', fontWeight: 600, letterSpacing: '.02em' },
+	groupHint: { flex: '1 1 260px', margin: 0, color: 'var(--dsw-alias-label-tertiary)', fontSize: '12px', lineHeight: 1.5 },
 	// 某一行的形状选到单字符图标之后，尺寸就紧跟在形状格子后面，不再另起一组。
-	inline: { display: 'flex', alignItems: 'center', gap: '8px', marginTop: '2px' },
+	inline: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '2px' },
+	// 字符 / 图片两种覆盖并到同一行：能并排就并排，放不下再换行。
+	cover: { display: 'flex', alignItems: 'center', gap: '8px 14px', flexWrap: 'wrap', marginTop: '2px' },
 	inlineLabel: { flex: 'none', color: 'var(--dsw-alias-label-secondary)', fontSize: '12px', lineHeight: 1.5 },
 	select: (on) => ({
 		flex: 'none', height: '26px', padding: '0 6px', font: 'inherit', fontSize: '12px',
@@ -198,6 +213,9 @@ function Stepper(props) {
 	])
 }
 
+/** 按字段名查设置项；分类表只存名字，渲染时从 FIELDS 取完整定义。 */
+const FIELD_BY = new Map(FIELDS.map((spec) => [spec.field, spec]))
+
 export function SettingsCard(props) {
 	const store = props.store || {}
 	const state = useObservable(store) || {}
@@ -205,6 +223,18 @@ export function SettingsCard(props) {
 	const [open, setOpen] = react.useState(section)
 	const [hover, setHover] = react.useState(false)
 	const [failed, setFailed] = react.useState('')
+	// 「重构最近工作区」的进行状态。补全完成后会把处理过的工作区写回 localStorage。
+	const [backfill, setBackfill] = react.useState({ busy: false, text: '', done: 0, total: 0 })
+	const recentWorkspaces = readRecentWorkspaces()
+	// 「分支摘要模型」的候选项。只读宿主 /models；拿不到就保留手填输入框。
+	const [modelGroups, setModelGroups] = react.useState([])
+	react.useEffect(() => {
+		let live = true
+		Promise.resolve(getJson('/models'))
+			.then((body) => { if (live && body && Array.isArray(body.providers)) setModelGroups(body.providers) })
+			.catch(() => {})
+		return () => { live = false }
+	}, [])
 	const dark = useColorScheme()
 	// 只为一件事：iOS 上聚焦小于 16px 的输入框会把整页放大过去（见 NameField 那条注释）。
 	const canHover = useHover()
@@ -238,7 +268,7 @@ export function SettingsCard(props) {
 	/** 取一项的当前值：优先本地回显，其次设置，存的认不得就用默认。 */
 	const valueOf = (field) => {
 		if (draft[field] !== undefined) return draft[field]
-		const spec = FIELDS.find((one) => one.field === field)
+		const spec = FIELD_BY.get(field)
 		// 颜色和形状没被亲手改过时，实际画上去的是**方案色**（themeFrom 的规矩），
 		// 这里也得显示方案色 —— 否则色板上写着 A、树上画的是 B，还以为坏了
 		if (spec.kind === 'color' || spec.kind === 'shape') return themeFrom(values, user)[field]
@@ -329,12 +359,52 @@ export function SettingsCard(props) {
 					: null,
 				h('input', {
 					key: 'i', type: 'text', value: now, disabled: !on, 'aria-label': spec.label,
-					style: S.textInput(on), placeholder: 'prompt / hdl / provider id',
+					style: S.textInput(on), placeholder: spec.placeholder || 'prompt / hdl / provider id',
 					onChange: (event) => setTextDraft((old) => Object.assign({}, old, { [spec.field]: event.target.value })),
 					onBlur: (event) => commit(event.target.value),
 					onKeyDown: (event) => { if (event.key === 'Enter') commit(event.target.value) },
 				}),
 			]),
+		])
+	}
+
+	/** 模型项：一个可手填、也可从宿主模型目录里挑的输入框。 */
+	const modelRow = (spec) => {
+		const draft = textDraft[spec.field]
+		const now = draft === undefined ? String(valueOf(spec.field)) : draft
+		const changed = user[spec.field] === true
+		const id = 'forest-branch-models'
+		const commit = (raw) => {
+			const value = String(raw || '').trim()
+			setTextDraft((old) => { const next = Object.assign({}, old); delete next[spec.field]; return next })
+			if (value === '') clear([spec.field])
+			else put(spec.field, value)
+		}
+		const options = []
+		for (const group of modelGroups) {
+			if (group === null || typeof group !== 'object' || !Array.isArray(group.models)) continue
+			for (const model of group.models) {
+				if (model === null || typeof model !== 'object' || typeof model.id !== 'string') continue
+				const value = `${group.provider}/${model.id}`
+				options.push(h('option', { key: value, value }, `${group.name || group.provider} · ${model.name || model.id}`))
+			}
+		}
+		return h('div', { key: spec.field, style: S.field }, [
+			h('div', { key: 'hd', style: S.fieldLine }, [
+				h('label', { key: 'l', style: S.label, title: spec.hint || spec.label }, spec.label),
+				changed ? h('span', { key: 'g', style: S.tag }, '已修改') : null,
+				changed
+					? h('button', { key: 'r', type: 'button', style: S.reset, disabled: !on, onClick: () => clear([spec.field]) }, '重置')
+					: null,
+				h('input', {
+					key: 'i', type: 'text', value: now, disabled: !on, 'aria-label': spec.label, list: id,
+					style: S.textInput(on), placeholder: spec.placeholder || '',
+					onChange: (event) => setTextDraft((old) => Object.assign({}, old, { [spec.field]: event.target.value })),
+					onBlur: (event) => commit(event.target.value),
+					onKeyDown: (event) => { if (event.key === 'Enter') commit(event.target.value) },
+				}),
+			]),
+			h('datalist', { key: 'dl', id }, options),
 		])
 	}
 
@@ -519,13 +589,15 @@ export function SettingsCard(props) {
 		const fields = override === undefined ? [spot.shape, spot.char, spot.image] : [spot.shape, spot.char, spot.image, override.field]
 		return h('div', { key: spot.key, style: S.field }, [
 			head(spot.label, '', fields),
-			h('div', { key: 'sh', style: S.inline }, [
-				h('span', { key: 'l', style: S.inlineLabel }, '形状'),
+			// 形状、字号和两种覆盖压进同一块：形状选完紧跟着就是“用多大”，不用再往下找。
+			h('div', { key: 'sh', style: S.inline, role: 'group', 'aria-label': '形状' }, [
 				cssShapes(spot.shape, layers.shape, tint, spot.key === 'empty', spot.extra, iconSizeFor(spot.key)),
+				iconSizeControl(override, isIcon),
 			]),
-			charPicker(spot.char, layers.char),
-			imagePicker(spot.image, layers.image, tint, iconSizeFor(spot.key)),
-			iconSizeControl(override, isIcon),
+			h('div', { key: 'cv', style: S.cover }, [
+				charPicker(spot.char, layers.char),
+				imagePicker(spot.image, layers.image, tint, iconSizeFor(spot.key)),
+			]),
 			h('p', { key: 'p', style: S.hint }, spot.hint),
 		])
 	}
@@ -570,10 +642,100 @@ export function SettingsCard(props) {
 		])
 	}
 
-	/** 一组设置：标题 + 一句解释 + 若干行。 */
-	const group = (key, title, hint, rows) => h('div', { key: `g-${key}`, style: S.group }, [
-		h('p', { key: 't', style: S.groupTitle }, title),
-		h('p', { key: 'h', style: S.groupHint }, hint),
+	/**
+	 * 补全最近访问过的工作区：重拉大纲 + 按当前模型补分支摘要。
+	 * 真正的请求在 apply.js 的 `backfillRecent` 里；这里只负责按钮状态和进度。
+	 */
+	const runBackfill = () => {
+		if (typeof props.onBackfillRecent !== 'function' || backfill.busy) return
+		setBackfill({ busy: true, text: '正在准备…', done: 0, total: 0 })
+		const progress = (info) => {
+			if (info === undefined || info === null) return
+			const at = `${info.index + 1}/${info.total}`
+			setBackfill({
+				busy: true,
+				done: info.stage === 'discover' ? 0 : info.index + 1,
+				total: info.stage === 'discover' ? 0 : info.total,
+				text: info.stage === 'summaries'
+					? `补摘要 ${at}：${info.cwd}（${info.count} 条分支）`
+					: info.stage === 'discover'
+						? '正在发现最近工作区…'
+						: `重建大纲 ${at}：${info.cwd}`,
+			})
+		}
+		Promise.resolve()
+			.then(() => props.onBackfillRecent(valueOf('branchSummaryModel'), progress))
+			.then((result) => {
+				const done = result || {}
+				const failed = (done.failed || 0) + (done.failedWorkspaces || 0)
+				setBackfill({
+					busy: false,
+					done: 0,
+					total: 0,
+					text: done.aborted
+						? `已中止（${done.abortReason || '模型连续失败'}）：${done.workspaces || 0} 个工作区 / ${done.sessions || 0} 条分支，更新 ${done.updated || 0}，失败 ${failed}`
+						: `完成：${done.workspaces || 0} 个工作区 / ${done.sessions || 0} 条分支，更新 ${done.updated || 0}，失败 ${failed}`,
+				})
+			})
+			.catch((error) => setBackfill({ busy: false, done: 0, total: 0, text: `重构失败：${String((error && error.message) || error)}` }))
+	}
+	const backfillRow = () => {
+		const count = recentWorkspaces.length
+		const disabled = backfill.busy || typeof props.onBackfillRecent !== 'function'
+		return h('div', { key: 'backfill', style: S.field }, [
+			h('div', { key: 'line', style: S.fieldLine }, [
+				h('label', { key: 'l', style: S.label }, backfill.busy
+					? backfill.total > 0
+						? `正在处理 ${backfill.done} / ${backfill.total} 个工作区`
+						: '正在准备最近工作区…'
+					: `已记录 ${count} / ${WORKSPACE_RECENT_MAX} 个工作区`),
+				h('button', {
+					key: 'b', type: 'button', style: S.action(!disabled), disabled,
+					onClick: runBackfill,
+				}, backfill.busy ? '重构中…' : '开始重构'),
+			]),
+			backfill.text !== ''
+				? h('p', { key: 's', style: S.note, role: 'status' }, backfill.text)
+				: count === 0
+					? h('p', { key: 's', style: S.note }, '还没有访问记录；点开始重构会按最近会话活动补足最近 15 个工作区。')
+					: null,
+		])
+	}
+
+	/** 一组标量参数：按分类表里的顺序排进自适应网格，宽屏一行两项。 */
+	const grid = (rows, min) => h('div', {
+		key: 'grid',
+		style: Object.assign({}, S.grid, { gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${min || 260}px), 1fr))` }),
+	}, rows)
+
+	/** 分类表只存字段名；控件类型仍由 FIELDS 的 kind 决定。 */
+	const scalarRows = (one) => (one.fields || []).map((field) => {
+		const spec = FIELD_BY.get(field)
+		if (spec === undefined) return null
+		if (spec.kind === 'range') return row(spec)
+		if (spec.kind === 'text') return textRow(spec)
+		if (spec.kind === 'model') return modelRow(spec)
+		if (spec.kind === 'switch') return flag(spec)
+		return null
+	}).filter((cell) => cell !== null)
+
+	/** 一组设置的正文：标量走网格，形状 / 颜色走自己的整行控件。 */
+	const sectionBody = (one) => {
+		if (one.layout === 'shape') return [grid(SHAPE_ROWS.map(shapeRow), 300)]
+		if (one.layout === 'ink') return [grid(INK_ROWS.map(inkRow), one.min || 280)]
+		const scalar = scalarRows(one)
+		if (one.layout === 'special') return [grid(SPECIAL_SHAPE_ROWS.map(shapeRow), 300), h('div', { key: 'extra' }, scalar)]
+		if (one.key === 'summary') return [grid(scalar, one.min || 280), typeof props.onBackfillRecent === 'function' ? backfillRow() : null]
+		return [grid(scalar, one.min || 260)]
+	}
+
+	/** 一组设置：分割线 + 标题 / 说明同一行 + 内容。 */
+	const group = (one, first, rows) => h('div', { key: `g-${one.key}`, 'data-section': one.key, style: S.group }, [
+		first ? null : h('hr', { key: 'divider', style: S.divider }),
+		h('div', { key: 'hd', style: S.groupHead }, [
+			h('p', { key: 't', style: S.groupTitle }, one.title),
+			h('p', { key: 'h', style: S.groupHint }, one.hint),
+		]),
 		...rows,
 	])
 
@@ -585,18 +747,13 @@ export function SettingsCard(props) {
 		h('button', { key: 'h', type: 'button', style: S.header, 'aria-expanded': open, onClick: () => setOpen(!open) }, [
 			h('span', { key: 't', style: S.headText }, [
 				h('span', { key: 'n', style: S.name }, '会话森林'),
-				h('span', { key: 'd', style: S.description }, '显示范围、大小，以及压缩形状与已阅状态的配色'),
+				h('span', { key: 'd', style: S.description }, '按尺度、窗口、提示、摘要与形状分组；同类参数并排，调密度不用来回找'),
 			]),
 			h(Chevron, { key: 'c', open }),
 		]),
 		open
 			? h('div', { key: 'b', style: S.body }, [
-					...FIELDS.filter((spec) => spec.kind === 'range' && spec.group !== 'iconSize').map(row),
-					...FIELDS.filter((spec) => spec.kind === 'text').map(textRow),
-					...FIELDS.filter((spec) => spec.kind === 'switch').map(flag),
-					group('shape', '压缩与摘要形状', '每行三层：CSS 形状打底，Unicode 覆盖优先级更高，图片再盖住前两者；清空覆盖就退回下一层。', SHAPE_ROWS.map(shapeRow)),
-					group('special', '特殊形状', '空节点、根节点和默认收藏图标不是压缩状态，但同样可以挑形状 / Unicode / 图片。', SPECIAL_SHAPE_ROWS.map(shapeRow)),
-					group('ink', '颜色与线型', '颜色和线型画在节点形状的轮廓上；图片形状没有轮廓，线型对它不生效。', INK_ROWS.map(inkRow)),
+					...SETTING_SECTIONS.map((one, index) => group(one, index === 0, sectionBody(one))),
 					failed === '' ? null : h('p', { key: 'e', style: S.note, role: 'status' }, `保存失败：${failed}`),
 					on ? null : h('p', { key: 'w', style: S.note, role: 'status' }, `设置暂时不可写（状态 ${state.status || '未连接'}，模式 ${state.mode || '未知'}）。树按默认值画。`),
 				])

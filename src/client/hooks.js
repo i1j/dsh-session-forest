@@ -4,9 +4,154 @@
  * 这里是插件与"宿主 DOM / 宿主服务"的全部接触面。宿主改了版式，先来这儿找。
  */
 import { react } from './runtime.js'
-import { Z } from './const.js'
-import { getJson, warn } from './net.js'
-import { adoptLabels } from './labels.js'
+import { OUTLINES_REFRESH_EVENT, WORKSPACE_RECENT_MAX, Z } from './const.js'
+import { getJson, postJson, warn } from './net.js'
+import { adoptLabels, readRecentWorkspaces, writeRecentWorkspace } from './labels.js'
+
+/**
+ * 每个工作区最近一次成功的大纲。切换工作区时先拿它画，再后台重拉。
+ *
+ * 只缓存成功结果、不缓存 error；LRU 上限防止长时间开很多工作区把内存吃满。
+ * 这里缓存的是**整份 /outlines**，不是图：图仍按当前会话 / 焦点 / 设置现建，
+ * 这样切回来不会先空一屏等日志重读。
+ */
+export const OUTLINES_CACHE_LIMIT = WORKSPACE_RECENT_MAX
+const outlinesCache = new Map()
+
+/**
+ * 记住一个工作区的大纲。
+ * @param cwd - 工作目录
+ * @param body - `/outlines` 的成功响应
+ * @returns 盖好 cwd 的副本；不缓存时 undefined
+ */
+export function rememberOutlines(cwd, body) {
+	if (typeof cwd !== 'string' || cwd === '' || body === null || typeof body !== 'object' || body.error !== undefined) return undefined
+	const tagged = tagOutlines(body, cwd)
+	outlinesCache.delete(cwd)
+	outlinesCache.set(cwd, tagged)
+	while (outlinesCache.size > OUTLINES_CACHE_LIMIT) {
+		const oldest = outlinesCache.keys().next().value
+		if (oldest === undefined) break
+		outlinesCache.delete(oldest)
+	}
+	return tagged
+}
+
+/**
+ * 取一个工作区上次成功的大纲；命中时把它移到 LRU 末尾。
+ * @param cwd - 工作目录
+ * @returns 大纲或 undefined
+ */
+export function cachedOutlines(cwd) {
+	if (typeof cwd !== 'string' || cwd === '') return undefined
+	const hit = outlinesCache.get(cwd)
+	if (hit === undefined) return undefined
+	outlinesCache.delete(cwd)
+	outlinesCache.set(cwd, hit)
+	return hit
+}
+
+/**
+ * 缓存里有哪些工作区，最近的在前。
+ * 设置卡的「重构最近工作区」和 LRU 共用同一份顺序。
+ * @returns {string[]}
+ */
+export function cachedOutlinesCwds() {
+	return [...outlinesCache.keys()].reverse()
+}
+
+/** 清空大纲缓存（测试用；正常流程靠 LRU）。 */
+export function clearOutlinesCache() {
+	outlinesCache.clear()
+}
+
+/**
+ * 重建最近访问过的若干工作区：逐个重拉 `/outlines`，再按 cwd 补分支摘要。
+ *
+ * 按 cwd 分批是因为 `/branch-summaries` 单次最多 200 条，且父子分支必须在同一批里
+ * 才能算出原生标题。一个工作区通常远小于 200，天然满足。
+ *
+ * 不并发：这些请求会一起读日志 / 打模型，排着队反而不会把 host 和模型端同时压死。
+ * @param options - {model, cwds, onProgress, get, post}；get/post 只给测试注入
+ * @returns {{workspaces, sessions, updated, failed, failedWorkspaces}}
+ */
+export async function backfillRecentWorkspaces(options = {}) {
+	const model = typeof options.model === 'string' ? options.model : ''
+	const get = typeof options.get === 'function' ? options.get : getJson
+	const post = typeof options.post === 'function' ? options.post : postJson
+	const onProgress = typeof options.onProgress === 'function' ? options.onProgress : undefined
+	const explicit = Array.isArray(options.cwds)
+	const supplied = explicit ? options.cwds.filter((cwd) => typeof cwd === 'string' && cwd !== '') : []
+	let cwds = (explicit ? supplied : [...new Set([...cachedOutlinesCwds(), ...readRecentWorkspaces()])]).slice(0, WORKSPACE_RECENT_MAX)
+	const result = { workspaces: 0, sessions: 0, updated: 0, failed: 0, failedWorkspaces: 0, aborted: false }
+	// 记录不足 15 个时，用一次全量大纲按最近活动补足。只在按钮触发时做，别放进渲染路径。
+	if (!explicit && cwds.length < WORKSPACE_RECENT_MAX) {
+		try {
+			if (onProgress !== undefined) onProgress({ stage: 'discover', cwd: '', index: 0, total: 1 })
+			const body = await get('/outlines', { cwd: '' }, { timeoutMs: 120000 })
+			const latest = new Map()
+			for (const session of (body && body.sessions) || []) {
+				if (session === null || typeof session !== 'object' || typeof session.cwd !== 'string' || session.cwd === '') continue
+				const turns = Array.isArray(session.turns) ? session.turns : []
+				let at = Number.isFinite(session.createdAt) ? session.createdAt : 0
+				for (const turn of turns) if (turn !== null && Number.isFinite(turn.time) && turn.time > at) at = turn.time
+				if (!latest.has(session.cwd) || at > latest.get(session.cwd)) latest.set(session.cwd, at)
+			}
+			const discovered = [...latest.entries()].sort((left, right) => right[1] - left[1]).map(([cwd]) => cwd)
+			for (const cwd of discovered) {
+				if (cwds.length >= WORKSPACE_RECENT_MAX) break
+				if (!cwds.includes(cwd)) cwds.push(cwd)
+			}
+		} catch (error) {
+			warn('发现最近工作区失败，只补已有记录', error)
+		}
+	}
+	const completed = []
+	for (let i = 0; i < cwds.length; i += 1) {
+		const cwd = cwds[i]
+		try {
+			if (onProgress !== undefined) onProgress({ stage: 'outlines', cwd, index: i, total: cwds.length })
+			const body = await get('/outlines', { cwd }, { timeoutMs: 60000 })
+			rememberOutlines(cwd, body)
+			completed.push(cwd)
+			const ids = ((body && body.sessions) || []).map((item) => item.id).filter((id) => typeof id === 'string' && id !== '')
+			result.workspaces += 1
+			result.sessions += ids.length
+			if (ids.length > 0) {
+				if (onProgress !== undefined) onProgress({ stage: 'summaries', cwd, index: i, total: cwds.length, count: ids.length })
+				const out = await post('/branch-summaries', { sessions: ids, model, warm: true, maxFailures: 3 }, { timeoutMs: 180000 })
+				result.updated += Array.isArray(out.updated) ? out.updated.length : 0
+				result.failed += Array.isArray(out.failed) ? out.failed.length : 0
+				// host 连续失败提前收尾：别再拿同一个挂掉的模型去试后面的工作区。
+				if (out.aborted === true) {
+					result.aborted = true
+					result.abortReason = typeof out.reason === 'string' ? out.reason : '模型连续失败'
+					break
+				}
+			}
+		} catch (error) {
+			result.failedWorkspaces += 1
+			// 客户端请求超时说明 host 或模型已经卡住；别再把剩下的工作区挨个试一遍。
+			if (String((error && error.message) || error).includes('请求超时')) {
+				result.aborted = true
+				result.abortReason = '请求超时'
+				warn(`重构工作区超时，提前停止：${cwd}`, error)
+				break
+			}
+			warn(`重构工作区失败：${cwd}`, error)
+		}
+	}
+	// 补全过的工作区也算“已记录”，否则设置卡会一直停在旧数字（比如只访问过 3 个）。
+	// 按旧→新写回，让最终列表仍是最近→旧。
+	for (const cwd of [...completed].reverse()) writeRecentWorkspace(cwd)
+	// 上面逐个 remember 会把 LRU 顺序搅成“处理顺序”；按旧→新的顺序再 touch 一遍，
+	// 让最近的仍排在最后。这样设置卡统计的“最近访问”和真正的访问顺序一致。
+	for (const cwd of [...cwds].reverse()) cachedOutlines(cwd)
+	if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof Event === 'function') {
+		window.dispatchEvent(new Event(OUTLINES_REFRESH_EVENT))
+	}
+	return result
+}
 
 /**
  * 藏掉宿主自带的轮次导轨（否则两条叠一起谁也看不清）。
@@ -463,7 +608,7 @@ export function useObservable(observable) {
  * @returns 大纲，还没到就是 undefined
  */
 export function useOutlines(cwd, listState, nonce) {
-	const [data, setData] = react.useState(undefined)
+	const [data, setData] = react.useState(() => cachedOutlines(cwd))
 	const [again, setAgain] = react.useState(0)
 	const stamp = listStamp(listState)
 	// 有会话从"在跑"变成"跑完"：跑完那一刻列表先变、日志后落盘，紧跟着的那次重拉可能
@@ -479,6 +624,9 @@ export function useOutlines(cwd, listState, nonce) {
 	}, [runningNow])
 	react.useEffect(() => {
 		if (!cwd) return undefined
+		// 切回来先拿上次的大纲画，别让用户盯着一屏空白等 host 重读日志。
+		const cached = cachedOutlines(cwd)
+		if (cached !== undefined) setData(cached)
 		let alive = true
 		const timer = setTimeout(() => {
 			getJson('/outlines', { cwd })
@@ -487,13 +635,17 @@ export function useOutlines(cwd, listState, nonce) {
 					adoptLabels(body && body.labels) // 标注以宿主为准，本地只是缓存
 					// 盖上"这是哪个目录的"：拉取期间保留旧数据，Rail 靠这个字段分清手里那份是不是当前目录的
 					// （切目录后、新数据到之前拿旧目录的树顶着，就是"另一组对话了树还是原来的"）。
-					setData(tagOutlines(body, cwd))
+					writeRecentWorkspace(cwd)
+					const next = rememberOutlines(cwd, body)
+					if (next !== undefined) setData(next)
 				})
 				.catch((error) => {
 					warn('拉大纲失败，树停在上一帧', error)
-					// 拉不到也要让界面知道为什么：以前这里静悄悄，整条树直接消失。
-					// 出错那份也盖上目录：旧目录的数据带着新目录的错，Rail 才知道该报错而不是顶旧树。
-					if (alive) setData((previous) => tagOutlines(Object.assign({}, previous || { sessions: [] }, { error: String((error && error.message) || error) }), cwd))
+					// 有缓存就把上次的大纲留着，别用一份空树把可用画面盖掉；
+					// 没有缓存时仍按老规矩把错误摊到界面上。
+					if (!alive) return
+					if (cachedOutlines(cwd) !== undefined) return
+					setData((previous) => tagOutlines(Object.assign({}, previous || { sessions: [] }, { error: String((error && error.message) || error) }), cwd))
 				})
 		}, 120)
 		return () => {

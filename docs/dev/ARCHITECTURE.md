@@ -31,18 +31,20 @@ npm test          # 先构建再跑全部测试脚本
 改了 `src/host/` 或 `index.js` 要**重启 dsh**；只改 `src/client/` 的话
 `npm run build` + 刷新浏览器就够了。
 
-### 两半之间的五条路由
+### 两半之间的七条路由
 
 host 半（`index.js`）注册、浏览器半（`net.js` 的 `getJson` / `postJson`）调用，前缀都是
 `/plugins/dsh-session-forest`：
 
 | 路由 | 方法 | 参数 | 回什么 | 浏览器半谁在用 |
 |---|---|---|---|---|
-| `/outlines` | GET | `cwd` | 该工作目录下每条分支的自有轮次 + `shape` + `labels` | `hooks.js` 的 `useOutlines` |
+| `/outlines` | GET | `cwd` | 该工作目录下每条分支的自有轮次 + `branchSummary`（森林摘要）+ `shape` + `labels` | `hooks.js` 的 `useOutlines` |
 | `/detail` | GET | `session` / `turn` / `radius`（0–10，默认 2） | 焦点前后几轮（含 `turnHdl`） | `local-panel.js` |
 | `/labels` | GET / POST | 无 / 补丁对象 | 标注全量 / 合并后的标注 | `labels.js`（浏览器）、`sidebar.js`（兜底） |
 | `/shape` | GET / POST | 无 / 树形补丁 | 树形全量 / 合并后的树形 | `sidebar.js`、`apply.js` 的 `reshape` |
 | `/icon` | GET / POST | `id` / `{data}` | PNG 字节 / `{id}` | `shapes.js` 的 `iconUrl`（CSS `url()`，不走 fetch）、`icon-upload.js` |
+| `/branch-summaries` | POST | `{sessions, model, warm, maxFailures}` | `{updated, unchanged, skipped, failed, aborted?}`；`updated[]` 带 `title`（原生标题）和 `summary`（森林摘要）；`warm` 先预热模型，`maxFailures` 连续失败阈值 | `apply.js` 的 `branchSummaries`（Rail 点根节点时调）、设置卡最近工作区补全（带 `warm` / `maxFailures`） |
+| `/models` | GET | 无 | `{providers:[{provider,name,models}]}` | `ui-settings.js` 的「分支摘要模型」候选 |
 
 `/outlines` 对**同一个 `cwd` 的在途请求做合并**（`index.js` 的 `inflight`）：正在算的那份直接给后来者
 共用，不会排队重算 —— 浏览器半在一轮开始 / 结束 / 补拉上会连着催几次。
@@ -64,6 +66,7 @@ host 半（`index.js`）注册、浏览器半（`net.js` 的 `getJson` / `postJs
 | `ca-topics.js` | 读 ca-op-slim 的话题边界 sidecar | 路径与 `v` 必须和 ca-op-slim `reality-topic.js` 一致；坏行忽略 |
 | `turn-hdl.js` | 从 `ca_topics.db` 的 `turn_stream` 只读补轮要旨（`turn_hdl`） | 只读、fail-open（`node:sqlite` 不可用 / 库不在 / 查询失败都当没有）；有该轮就挂（不限 L2）；路径必须由 `CA_TURN_DB` / `DSH_CA_TURN_DB` 指定；未配置时直接跳过，不内置任何作者本机路径；读库结果缓存 2 秒 |
 | `summaries.js` | 第三方摘要 provider 注册表（`sessionForestSummaries`） | provider 只能补 `entry.summaries[id]`；同步 / Promise 都收；重复 id 覆盖、内置 `prompt` / `hdl` 保留；抛错只告警一次 |
+| `branch-summary.js` | 点根节点时按需重生成两层名字：森林视角的分支摘要（sidecar `branches`）+ 自底向上归纳的原生 `session/title`（sidecar `titles`） | 森林摘要只喂分支自己的轮次；原生标题只喂分支摘要；没变的分支不重复打模型；不读 dsh-claude 旁车 |
 | `rewind.js` | 撤回过的轮次 | ⚠️ 顶上那段"读旁车会打断正在跑的那一轮"的规矩**不许放宽** |
 | `shape.js` | 哪几条对话算一棵树、哪条支线被拆了 | 存盘格式改了要能读老数据 |
 | `split.js` | 把被多条 dsh 会话共用的 Claude 记录文件拆开（`tools/split-shared-claude.mjs` 的逻辑） | 只在 dsh 停着时跑；DESIGN.md §4 缺陷二 |
@@ -98,13 +101,13 @@ host 半（`index.js`）注册、浏览器半（`net.js` 的 `getJson` / `postJs
 | `diagnose.js` | `window.__dshTree()` 自诊断 |
 | `hooks.js` | 量聊天区、跟踪当前轮次、订阅宿主快照、拉大纲 |
 | `sidebar.js` | 往宿主的会话行上贴折叠记号（全插件唯一碰 React fiber 的地方，认不出来就不折） |
-| `settings-model.js` | 设置项总表 + store；折叠标识的文案 / 字号（`branchMarkText` / `summaryFontOf`）也在这里 |
+| `settings-model.js` | 设置项总表 + 分类表（`SETTING_SECTIONS`）+ store；折叠标识的文案 / 字号（`branchMarkText` / `summaryFontOf`）也在这里 |
 | `summary.js` | 轮摘要来源选择：prompt（默认）/ hdl / 第三方 provider id；纯函数，不读盘 |
 | `ui-detail.js` | 悬停详情卡（收起／展开两档）、改名框、收藏图标选择器、合并清单 |
 | `panel-bridge.js` | Rail → 右侧栏局部页的当前树快照、节点焦点与悬停 label 通道（只传引用 / key / 标签，不读盘） |
 | `local-panel.js` | 局部细节视图：按 `node.no` 升序的卡片流；rail 焦点滚动到第四张并展开，选中卡带蓝框；卡片编号用节点编号，提问保持原文，回答顶格 |
 | `ui-settings.js` | 设置卡片 |
-| `rail.js` | 树本体；连线颜色 `lineInk`、省略段 `n` / 分支 N 标识和省略点都从这里画；展开分支从连接线顶端拐出（`branchTop`），折叠 N 的横线同高而 N 留在半行；折叠列表用 `foldAnchor` 贴标记打开，无表头、悬停自动收起，并与节点详情卡共用热座；列表每行前面的节点图标和导轨共用 `lookOf` / `dotStyle` / `dotInside`（`foldItemIcon`，外接宽按 `drawnWidth` 防止菱形 / 星星被裁），文字仍单行省略；折回热区在父行被窗口裁掉时改挂到分支头节点上；`markVisited` 统一记录点击足迹 |
+| `rail.js` | 树本体；连线颜色 `lineInk`、省略段 `n` / 分支 N 标识和省略点都从这里画；展开分支从连接线顶端拐出（`branchTop`），折叠 N 的横线同高而 N 留在半行；省略段和分支 N 共用 `summaryMarker`：悬停开列表、单击固定；分支列表显示会话名（`branchTitleOf`），省略段仍显示 `#编号 + 摘要`；两个列表都支持双击展开 rail 上全部节点（`expandAllNodes`）；根节点点击还会请 host 重生成有变动分支的会话名；折叠列表用 `foldAnchor` 贴标记打开，并与节点详情卡共用热座；列表每行前面的节点图标和导轨共用 `lookOf` / `dotStyle` / `dotInside`（`foldItemIcon`，外接宽按 `drawnWidth` 防止菱形 / 星星被裁），文字仍单行省略；折回热区在父行被窗口裁掉时改挂到分支头节点上；`markVisited` 统一记录点击足迹 |
 | `pure.js` | 离线测试出口 `__pure` |
 | `apply.js` | 宿主 API 转调层 + 挂 slot；两代宿主的浏览器半分岔也在这里（`uiWorkspace.openSession` / `uiSession.sessionStatus`，用 `ctx.inject` 可选接，接不上走 0.1.5 的老路）|
 | `pure.js` | 离线测试出口 `__pure`（**纯函数和组件都挂在这张表里**，加一行就能被测到） |
@@ -145,7 +148,7 @@ CA-slim 的 L2 / L1 只是 `source.fold` 的一种，任何 provider 在 `surfac
 
 | 想做什么 | 动这些 |
 |---|---|
-| 加一项设置 | `src/host/settings.js` 的 schema + `src/client/settings-model.js` 的 `FIELDS` |
+| 加一项设置 | `src/host/settings.js` 的 schema + `src/client/settings-model.js` 的 `FIELDS`；标量项再放进同一文件的 `SETTING_SECTIONS` 分类 |
 | 加一个压缩 / 摘要形状 | `src/client/shapes.js` 的 `SHAPE_DEFAULTS` + `settings-model.js` 的 `SHAPE_ROWS` + host schema |
 | 加一个颜色 + 线型角色（比如"出错的那一轮"） | `shapes.js` 的 `PALETTE` / `LINE_DEFAULTS` / `ROLES` + `settings-model.js` 的 `INK_ROWS` + host schema |
 | 加一个 HTTP 路由 | `index.js` 里一个 `route(ctx, '/xxx', {GET, POST})`，逻辑放进对应的 `src/host/*.js`；浏览器半在 `net.js` 里加调用；§1 那张路由表同步补一行 |
@@ -156,6 +159,7 @@ CA-slim 的 L2 / L1 只是 `source.fold` 的一种，任何 provider 在 `surfac
 | 改分支折叠 / 关键节点 | `src/client/graph.js` 的 `keyNode` 计算与 `foldBranches` + `tests/test-fold-tree.mjs` |
 | 改显示窗口 / 列预算 / 分支折回 | `src/client/graph.js` 的 `compactPath` / `layoutColumns` / `openBranches` / `innerForks` / `innerKeep`，`rail.js` 的 `collapsedBranches` + `tests/test-fold-tree.mjs` |
 | 改折叠标识的文案 / 字号 / 颜色 / 高度 | 文案：`settings-model.js` 的 `branchMarkText`、`graph.js` 的 gap label；字号：`summaryFontOf`；颜色：`rail.js` 的 `lineInk`；高度：`geometry.js` 的 `branchTop` 与 `rail.js` 的 openBranches 折回区；测试：`test-layout.mjs`、`test-fold-tree.mjs`、`test-marks.mjs` |
+| 改分支摘要 / 分支命名 | 生成与写回：`src/host/branch-summary.js` + `index.js` 的 `/branch-summaries`；两层名字（森林摘要 `branches` / 原生子树标题 `titles`）都存在 `branch-summaries.json`，`/outlines` 用 `readBranchSummaries` 贴 `session.branchSummary`；默认路由来自 `outline.js` 的 `titleRoute` / `requestRoute`；触发在 `rail.js` 根节点点击，或设置卡「最近工作区 → 开始重构」（`apply.js` 的 `backfillRecent` 转调 `hooks.js` 的 `backfillRecentWorkspaces`，按持久化的 `WORKSPACE_RECENTS_KEY` + 大纲 LRU 取最近 15 个 cwd；记录不足时用一次 `cwd=''` 的全量大纲按会话活动补足，再逐个 `/outlines` + `/branch-summaries`（请求带 `warm`，先预热本地模型））；模型覆盖设置 `branchSummaryModel`；候选目录 `/models` + `ui-settings.js`；测试：`test-branch-summary.mjs`、`test-card.mjs`、`test-ui-settings.mjs`、`test-cut.mjs` |
 | 改 rail → 侧栏联动 / 选中卡样式 | `rail.js` 的节点 `onMouseEnter` + `panel-bridge.js` 的 `publishPanelFocus`；滚动到第四张、展开和 `#58a6ff` 蓝框在 `local-panel.js`；测试：`test-local-panel.mjs` |
 | 加一个画界面的模块 | 同上建 part；还要登记进 `tools/lint.mjs` 的 `UI_PARTS`（不登记 lint 报错：纯函数文件不许 import react）；组件也挂进 `__pure` 好用 react-lite 测 |
 | 加一个测试文件 | `tests/test-<名字>.mjs`，`tests/run.mjs` 按文件名自动发现，不用登记；以 `report()` 收尾（lint 盯着） |

@@ -12,6 +12,6 @@
 | [BACKLOG.md](dev/BACKLOG.md) | 待办卡与已完成记录 |
 
 根目录的 [README.md](../README.md)（中文） / [README.en.md](../README.en.md)（English）是用户用法说明，
-不属于技术文档。图片素材（banner 与界面截图）直接放在本目录。
+不属于技术文档。图片素材（banner 与界面截图）直接放在本目录；项目图标与 App 图标在 [`../assets/icon/`](../assets/icon/)，README 顶部用 `icon-app.png`。
 
 > 仓库文档与代码同版本维护；公开仓库的读者只需要本目录，不依赖仓库外的私有笔记。

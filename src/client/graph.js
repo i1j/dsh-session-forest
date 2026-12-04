@@ -4,7 +4,7 @@
  * 整个插件最核心的一步，也是唯一一处"图的形状"的定义。改之前先看 DESIGN.md §5，
  * 尤其是"右缘是焦点继承链、其余分支往左排"这一条。
  */
-import { indexOf, keyOf, rootKeyOf } from './tree.js'
+import { indexOf, keyOf, rootKeyOf, treeKeyOf, treeOf } from './tree.js'
 
 // 只有 4 个以上连续隐藏节点才折成省略段；1–3 个直接画出来。
 const GAP_MIN = 4
@@ -92,8 +92,11 @@ function foldBranches(nodes, root, options) {
 	const expanded = options.expanded instanceof Set ? options.expanded : new Set()
 	let collapsed = options.collapsed instanceof Set ? options.collapsed : new Set()
 	const collapseAll = options.collapseAll === true
+	// 「双击摘要列表展开全部节点」：不折分支，也不折当前链上的轮次。
+	// 分支预算、手动折回和省略段都要让路；这是显示层的临时总展开，不写 shape。
+	const expandAllNodes = options.expandAllNodes === true
 	// 完全收起：所有不在当前路径上的分叉孩子都当作用户折回，二级 / 更深的也一样。
-	if (collapseAll) {
+	if (collapseAll && !expandAllNodes) {
 		collapsed = new Set(collapsed)
 		for (const [, kid] of forkHeads) if (!path.has(kid)) collapsed.add(kid.key)
 	}
@@ -169,6 +172,8 @@ function foldBranches(nodes, root, options) {
 	// 有关键节点的分支才进入预算，用户手动展开的也保留。
 	let used = 0
 	for (const branch of ranked) {
+		// 总展开：所有分支（含二级 / 更深）都进图，不再看预算和 collapsed。
+		if (expandAllNodes) { keep.add(branch); continue }
 		// 当前路径上的分支头默认展开；用户折回后 collapsed 优先，整条收进分支标识。
 		if (branch.onPath === true) {
 			if (!collapsed.has(branch.root.key)) keep.add(branch)
@@ -213,7 +218,7 @@ function foldBranches(nodes, root, options) {
 	// 二级 / 更深的折回：collapsed 里存的 key 不一定挂在当前路径的分叉点上，
 	// 还可能藏在已展开分支的内部。先统一处理，删掉整条子树并在它父亲上留 N；
 	// 否则只有一级分支能折，里面的二级分支点不动。
-	for (const node of nodes.slice()) {
+	if (!expandAllNodes) for (const node of nodes.slice()) {
 		for (const kid of (node.children || []).slice()) {
 			if (kid.synthetic !== undefined || !collapsed.has(kid.key)) continue
 			const roots = node.branchRoots || []
@@ -245,6 +250,8 @@ function foldBranches(nodes, root, options) {
 	}
 
 	for (const branch of branches) {
+		// 总展开时不要再套「只留关键节点 / 把尾巴折成 n」的压缩。
+		if (expandAllNodes) continue
 		if (!keep.has(branch)) { collect(branch.root, removed); continue }
 		// 当前路径上的分支只登记折回热区，子树交给 compactPath 的正常窗口处理；
 		// 不能套用侧分支“只留关键节点”的压缩，否则焦点窗口会整段消失。
@@ -446,7 +453,7 @@ function foldBranches(nodes, root, options) {
 			if (next !== undefined) compactPath(next)
 		}
 	}
-	compactPath(root)
+	if (!expandAllNodes) compactPath(root)
 
 // 把折掉的子树从 children 里摘掉。
 	for (const node of nodes) node.children = node.children.filter((kid) => !removed.has(kid))
@@ -632,6 +639,84 @@ export function buildGraph(sessions, currentId, cuts, adopted, tree, focusKey, f
 	}
 	for (const node of nodes) owner(node)
 
+	// 全森林的树级描述：按归属节点分组，给森林选择器用。
+	// 这里必须算在**过滤之前** —— 过滤之后只剩当前树，别的树就没了。
+	// 前缀节点（拆出去的树照抄的那段根到剪点父亲）不算某棵树的归属会话；
+	// 它们只是显示时借用，树级名字 / 默认分支只看真正归这棵树的节点。
+	const treeInfo = new Map()
+	// 每条会话最后一次落到哪个树归属：用来判断这棵树还能不能打开。
+	// 剪开之后旧树可能只剩前缀，任何会话的尾巴都归剪开树；这种树只保留标注，
+	// 不放进森林列表，否则点它只会打开另一棵树（看起来像点错了）。
+	const sessionTips = new Map()
+	// 同一个 root 下面可能挂着好几条无父会话：它们是**各自的树**，不是一个空节点的
+	// 几个分支。森林层要按"最上面那条无父会话"分树，不能被共用的 root 并成一棵。
+	const rootBranchOf = (node) => {
+		let top = node
+		while (top !== undefined && top !== root && top.parent !== undefined && top.parent !== root) top = top.parent
+		return top !== undefined && top !== root && top.parent === root ? top : undefined
+	}
+	const noteTree = (node) => {
+		const ownerNode = node === root ? root : ownerOf.get(node) || root
+		const top = ownerNode === root ? rootBranchOf(node) : undefined
+		const key = ownerNode === root ? rootKeyOf((top && top.session && top.session.id) || (root.session && root.session.id) || treeId) : treeKeyOf(ownerNode.key)
+		let info = treeInfo.get(key)
+		if (info === undefined) {
+			info = {
+				key,
+				ownerKey: ownerNode === root ? (top ? top.key : root.key) : ownerNode.key,
+				rootSessionId: ownerNode === root ? ((top && top.session && top.session.id) || (root.session && root.session.id)) : ownerNode.session.id,
+				sessions: new Set(),
+				lastSessionId: undefined,
+				lastAt: 0,
+			}
+			treeInfo.set(key, info)
+		}
+		const session = node.session
+		if (session !== undefined && session !== null && typeof session.id === 'string') info.sessions.add(session.id)
+		const entry = node.entry
+		const at = entry !== undefined && entry !== null && Number.isFinite(entry.time) ? entry.time : 0
+		if (entry !== undefined && entry !== null && entry.rewound !== true) {
+			if (info.lastSessionId === undefined || at > info.lastAt) {
+				info.lastSessionId = session !== undefined && session !== null ? session.id : info.rootSessionId
+				info.lastAt = at
+			}
+		}
+		if (session !== undefined && session !== null && typeof session.id === 'string' && entry !== undefined && entry !== null && entry.rewound !== true) {
+			const tip = sessionTips.get(session.id)
+			if (tip === undefined || at > tip.at) sessionTips.set(session.id, { key, at })
+		}
+		return info
+	}
+	noteTree(root)
+	for (const node of nodes) if (node !== root) noteTree(node)
+	const allTrees = [...treeInfo.values()].map((info) => {
+		// 只有“尾巴真的落在这棵树里”的会话才能把这棵树打开。剪开后的旧树
+		// 可能只剩前缀，任何会话的尾巴都归剪开树；这种树不放进森林列表。
+		const navigableSessions = [...info.sessions].filter((id) => {
+			const tip = sessionTips.get(id)
+			return tip !== undefined && tip.key === info.key
+		})
+		let defaultSessionId = info.rootSessionId
+		let bestAt = -1
+		for (const id of navigableSessions) {
+			const tip = sessionTips.get(id)
+			if (tip !== undefined && tip.at > bestAt) {
+				bestAt = tip.at
+				defaultSessionId = id
+			}
+		}
+		return {
+			key: info.key,
+			ownerKey: info.ownerKey,
+			rootSessionId: info.rootSessionId,
+			sessions: [...info.sessions],
+			navigableSessions,
+			navigable: navigableSessions.length > 0,
+			defaultSessionId,
+			lastAt: info.lastAt,
+		}
+	})
+
 	// 站在哪棵上：取当前会话最深的那个节点所属的那棵。
 	// 这条会话一轮都还没有（刚 fork / 刚新建）就站在它**将要挂上去**的地方：
 	// 认领过的看剪点，否则看挂载点 —— 不然刚开的分支在说第一句话之前会先显示成旧树。
@@ -737,6 +822,7 @@ export function buildGraph(sessions, currentId, cuts, adopted, tree, focusKey, f
 			expanded: foldOptions.expanded,
 			collapsed: foldOptions.collapsed,
 			collapseAll: foldOptions.collapseAll,
+			expandAllNodes: foldOptions.expandAllNodes,
 			focusMode: foldOptions.focusMode,
 		})
 	}
@@ -859,7 +945,7 @@ export function buildGraph(sessions, currentId, cuts, adopted, tree, focusKey, f
 	const columnBudget = foldOptions && Number.isFinite(foldOptions.maxBranchColumns) ? foldOptions.maxBranchColumns : 0
 	// 只要存在用户显式展开的分支，列预算就不收口：否则一折回某条，
 	// 别的已展开分支会被自动折掉，看起来就像“直接收起所有分支”。
-	const skipBudget = foldOptions && (foldOptions.expandAll === true || (foldOptions.expanded instanceof Set && foldOptions.expanded.size > 0))
+	const skipBudget = foldOptions && (foldOptions.expandAll === true || foldOptions.expandAllNodes === true || (foldOptions.expanded instanceof Set && foldOptions.expanded.size > 0))
 	if (skipBudget !== true && columnBudget > 0 && maxColumn > columnBudget) {
 		while (maxColumn > columnBudget) {
 			let pick
@@ -910,7 +996,123 @@ export function buildGraph(sessions, currentId, cuts, adopted, tree, focusKey, f
 		maxDepth = Math.max(maxDepth, node.depth)
 		maxColumn = Math.max(maxColumn, node.column || 0)
 	}
-	return { nodes, maxDepth, maxColumn, owner: mine.key, allBranchKeys: root.allBranchKeys || [] }
+	// 当前这棵树的树归属键。剪开的树用树自己的 key，不再和旧树共用 `root:<会话>`；
+	// allTrees 已经在过滤前算好，不需要跟着改。
+	root.key = treeKeyOf(mine.key)
+	return {
+		nodes,
+		maxDepth,
+		maxColumn,
+		owner: mine.key,
+		treeKey: root.key,
+		allTrees,
+		allBranchKeys: root.allBranchKeys || [],
+		// 当前脊柱（根 → 本树最后一次提问）落在哪条会话上。根节点点击生成分支摘要时
+		// 会把它排在最前；rail 也用它把脊柱分支的名字挂到根节点的提示上。
+		spineKey: spineAt === undefined ? undefined : spineAt.key,
+		spineSessionId: spineAt === undefined ? undefined : spineAt.session.id,
+	}
+}
+
+/**
+ * 全森林的树级描述（不建图，只按树归属键分组）。
+ *
+ * Rail 只把**当前树**的会话喂给 buildGraph；别的树不能混进当前树的图里，
+ * 否则它们会变成当前根节点下的隐藏分支，点一下还会跳到别的会话。
+ * 这里给森林选择器提供"还有哪些树"，当前树仍以 buildGraph 的 allTrees 为准
+ * （那里才有剪开树 / 前缀 / 认领的完整信息）。
+ * @param sessions - 本 cwd 下全部可见会话
+ * @param groupOf - 合并登记表
+ * @returns {Array<{key,rootSessionId,sessions,navigableSessions,navigable,defaultSessionId,lastAt}>}
+ */
+export function forestTrees(sessions, groupOf) {
+	const byId = indexOf(sessions)
+	const groups = new Map()
+	for (const session of sessions) {
+		if (session === undefined || session === null || typeof session.id !== 'string') continue
+		const treeId = treeOf(byId, groupOf, session.id)
+		if (typeof treeId !== 'string' || treeId === '') continue
+		let group = groups.get(treeId)
+		if (group === undefined) {
+			group = { treeId, sessions: [], defaultSessionId: treeId, lastAt: 0 }
+			groups.set(treeId, group)
+		}
+		group.sessions.push(session.id)
+		let latest = -1
+		for (const entry of session.turns || []) {
+			if (entry === undefined || entry === null || entry.inherited === true || entry.rewound === true) continue
+			const at = Number.isFinite(entry.time) ? entry.time : 0
+			if (at > latest) latest = at
+		}
+		if (latest >= 0 && latest >= group.lastAt) {
+			group.lastAt = latest
+			group.defaultSessionId = session.id
+		}
+	}
+	return [...groups.values()].map((group) => {
+		const navigableSessions = group.sessions.filter((id) => {
+			const session = byId.get(id)
+			return (session.turns || []).some((entry) => entry !== undefined && entry !== null && entry.inherited !== true && entry.rewound !== true)
+		})
+		return {
+			key: rootKeyOf(group.treeId),
+			rootSessionId: group.treeId,
+			sessions: group.sessions,
+			navigableSessions,
+			navigable: navigableSessions.length > 0,
+			defaultSessionId: navigableSessions.includes(group.defaultSessionId) ? group.defaultSessionId : (navigableSessions[0] || group.treeId),
+			lastAt: group.lastAt,
+		}
+	})
+}
+
+/**
+ * 顶部快捷树图标的固定顺序。
+ *
+ * 和 dsh-wide-dock 的 rail 快捷键同一套规则：槽位是**本 boot 第一次看到这棵树**
+ * 的顺序，活动 / 切树 / 收藏都不改变槽位；当前树只保证在列表里，不置顶。
+ * 超过上限时按最后活动时间淘汰最久没动的那棵，当前树永远保留。
+ * @param trees - 全部可打开树（带 key / lastAt）
+ * @param membership - 除当前树外要常驻的树键（收藏、最近打开）
+ * @param currentKey - 当前树键；为空时不特殊照顾
+ * @param max - 常驻上限
+ * @param slots - 跨渲染共享的槽位表；函数只给没见过的树补槽位
+ * @returns 已排序的树对象，最多 max 个
+ */
+export function orderForestQuick(trees, membership, currentKey, max, slots) {
+	const list = Array.isArray(trees) ? trees.filter((tree) => tree !== undefined && tree !== null && typeof tree.key === 'string') : []
+	const byKey = new Map(list.map((tree) => [tree.key, tree]))
+	const seen = slots instanceof Map ? slots : new Map()
+	let next = 0
+	for (const value of seen.values()) if (Number.isFinite(value) && value >= next) next = value + 1
+	for (const tree of list) if (!seen.has(tree.key)) seen.set(tree.key, next++)
+	const rows = []
+	const add = (key) => {
+		const tree = byKey.get(key)
+		if (tree !== undefined && !rows.includes(tree)) rows.push(tree)
+	}
+	add(currentKey)
+	for (const key of Array.isArray(membership) ? membership : []) add(key)
+	const slotOf = (tree) => {
+		const slot = seen.get(tree.key)
+		return Number.isFinite(slot) ? slot : Number.MAX_SAFE_INTEGER
+	}
+	const bySlot = (left, right) => slotOf(left) - slotOf(right) || (left.key < right.key ? -1 : 1)
+	rows.sort(bySlot)
+	const limit = Number.isFinite(max) ? Math.max(1, Math.floor(max)) : 1
+	if (rows.length > limit) {
+		const current = rows.find((tree) => tree.key === currentKey)
+		const others = rows.filter((tree) => tree !== current)
+		// 最久没活动的最先淘汰；时间相同按 key，结果不随输入顺序抖。
+		others.sort((left, right) => (left.lastAt || 0) - (right.lastAt || 0) || (left.key < right.key ? -1 : 1))
+		const keep = current === undefined ? limit : limit - 1
+		const survivors = others.slice(-keep)
+		rows.length = 0
+		if (current !== undefined) rows.push(current)
+		rows.push(...survivors)
+		rows.sort(bySlot)
+	}
+	return rows
 }
 
 /**

@@ -63,6 +63,9 @@ console.log('用例 5：visibleRows = 0 → 窗口是全部行')
 	check(first.requested === 100 && first.scrollMax === 90, `应为 100 行、可滚 90，实际 ${first.requested}/${first.scrollMax}`)
 	const last = pure.windowPlan({ totalRows: 100, capacity: 10, visibleRows: 0, focusRow: 50, scrollRow: 90 })
 	check(last.viewportStart === 90 && last.viewportEnd === 100, `滚到底应到 100，实际 ${last.viewportStart}..${last.viewportEnd}`)
+	const nodes = Array.from({ length: 100 }, (_, depth) => ({ key: 'U:' + depth, depth }))
+	const view = pure.windowView(nodes, nodes[50], { visibleRows: 0, capacity: 10, scrollRow: 90, lift: false })
+	check(view.viewportStart === 90 && view.shown.has(nodes[90]) && !view.shown.has(nodes[80]), `不限行数滚到底应看 90..99，实际 ${view.viewportStart}`)
 	console.log('  ✓ 不限制')
 }
 
@@ -144,6 +147,25 @@ console.log('用例 10：indexView 用固定行窗口在完整索引上滚动')
 	check(last.scrollRow === 15 && last.viewportStart === 15 && last.rowOf.get(15) === 0, '滚到底夹到 15，只画 15..17')
 	const centered = pure.indexView(nodes, anchor, { rows: 5, capacity: 10, start: 3 })
 	check(centered.viewportRows === 5 && centered.offsetRows === 2 && centered.shown.has(nodes[7]), '窗口小于容量时 5 行居中，且从 start 开始画')
+}
+
+console.log('用例 11b：滚轮移动窗口时不再被分支头补位拉回顶部')
+{
+	// 展开全部节点后，每一行都可能从别的列岔出来；补头逻辑若每帧都把窗口往上提，
+	// 滚轮看起来就完全不动。lift:false 只用于滚轮态，保留纯 start。
+	const nodes = Array.from({ length: 24 }, (_, depth) => ({
+		key: 'N:' + depth,
+		depth,
+		column: depth % 2,
+		parent: depth === 0 ? undefined : { key: 'N:' + (depth - 1), depth: depth - 1, column: (depth - 1) % 2 },
+	}))
+	const anchor = nodes[12]
+	const lifted = pure.indexView(nodes, anchor, { rows: 6, capacity: 4, start: 10 })
+	check(lifted.viewportStart < 10, '默认补头应当把顶行往上提（原行为不能丢）')
+	const free = pure.indexView(nodes, anchor, { rows: 6, capacity: 4, start: 10, lift: false })
+	check(free.viewportStart === 10, '滚轮态该保留用户滚到的 start，实际 ' + free.viewportStart)
+	const windowed = pure.windowView(nodes, nodes[9], { visibleRows: 6, capacity: 4, scrollRow: 4, lift: false })
+	check(windowed.viewportStart === 8, 'windowView 的滚轮态同样不能被补头拉回，实际 ' + windowed.viewportStart)
 }
 
 console.log('用例 11：窗口顶行碰到分支头时向上补父行，不能让分支只剩 …n…')

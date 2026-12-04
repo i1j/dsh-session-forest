@@ -20,6 +20,7 @@
  */
 
 import { adoptBranch, agentOf, cancelPendingGrafts, forkTurnOf, inheritedPendingIds, scheduleGraftRetry } from './src/host/adopt.js'
+import { BRANCH_SUMMARY_LIMIT, appendSessionTitle, branchFingerprint, branchRollupPrompt, branchSummariesPath, branchSummaryPrompt, cleanBranchTitle, generateBranchTitle, isBranchModelText, namingRouteOf, parseBranchModel, readBranchSummaries, summarizeBranches } from './src/host/branch-summary.js'
 import { applyTopicStarts, parseTopicLog, topicLogPath, topicStartsOf } from './src/host/ca-topics.js'
 import { collect } from './src/host/collect.js'
 import { detailOf } from './src/host/detail.js'
@@ -42,9 +43,9 @@ export const name = 'tree'
 /**
  * 必须的宿主服务；少一个都会让 fiber 永远 pending，所以只收真的离不开的。
  *
- * `connection` 是五条路由的信任围栏（Host/Origin + 登录 cookie，见 src/host/http.js）。
+ * `connection` 是七条路由的信任围栏（Host/Origin + 登录 cookie，见 src/host/http.js）。
  * 写进**顶层** inject 而不是 `ctx.inject` 是有意的：没有它就没有鉴权，
- * 那这五条路由宁可不开 —— 少个树，总好过把全部会话的提问预览挂在局域网上。
+ * 那这七条路由宁可不开 —— 少个树，总好过把全部会话的提问预览挂在局域网上。
  */
 export const inject = ['webServer', 'sessionPersistence', 'agents', 'connection']
 
@@ -72,10 +73,11 @@ export const __test = {
 	applyTopicStarts, parseTopicLog, topicLogPath, topicStartsOf,
 	effectiveForkTurn, cacheKeyOf, readLabels, patchLabels,
 	registerSummaryProvider, summarySources, attachSummaries,
+	BRANCH_SUMMARY_LIMIT, appendSessionTitle, branchFingerprint, branchRollupPrompt, branchSummariesPath, branchSummaryPrompt, cleanBranchTitle, generateBranchTitle, isBranchModelText, namingRouteOf, parseBranchModel, readBranchSummaries, summarizeBranches,
 }
 
 /**
- * 装上监听、设置和五个路由。
+ * 装上监听、设置和七条路由。
  * @param ctx - 携带 webServer / sessionPersistence / agents / connection 的 context
  */
 export function apply(ctx) {
@@ -154,6 +156,57 @@ export function apply(ctx) {
 				})
 			inflight.set(cwd, task)
 			return task
+		},
+	})
+
+	// 点树根时重生成森林摘要和原生标题。浏览器只送当前树的会话 id，host 自己判断
+	// 哪条分支真的有节点变动；已经没变的直接报 unchanged，不重复打模型。
+	route(ctx, '/branch-summaries', {
+		POST: async ({ body }) => {
+			const sessions = body !== null && typeof body === 'object' && Array.isArray(body.sessions)
+				? body.sessions.filter((id) => typeof id === 'string' && id !== '').slice(0, BRANCH_SUMMARY_LIMIT)
+				: undefined
+			if (sessions === undefined) throw new HttpError(400, '缺少 sessions 数组')
+			const model = body !== null && typeof body === 'object' && typeof body.model === 'string' ? body.model.trim() : ''
+			if (!isBranchModelText(model)) throw new HttpError(400, '分支摘要模型要写成 provider/model，或留空')
+			const warm = body !== null && typeof body === 'object' && body.warm === true
+			const maxFailures = body !== null && typeof body === 'object' && Number.isInteger(body.maxFailures) ? Math.max(0, Math.min(20, body.maxFailures)) : 0
+			return summarizeBranches(ctx, { sessions, model, warm, maxFailures })
+		},
+	})
+
+	// 设置卡里「分支摘要模型」的候选列表。只读宿主的模型目录，不改任何配置。
+	// 拿不到（旧宿主 / provider 目录失败）就回空数组，设置里仍可手填 provider/model。
+	let modelCatalog
+	route(ctx, '/models', {
+		GET: async () => {
+			const now = Date.now()
+			if (modelCatalog !== undefined && now - modelCatalog.at < 30000) return modelCatalog.body
+			const llm = typeof ctx.get === 'function' ? ctx.get('llm') : ctx.llm
+			const providers = []
+			if (llm !== undefined && llm !== null && typeof llm.listProviders === 'function') {
+				for (const provider of llm.listProviders()) {
+					if (provider === null || typeof provider !== 'object' || typeof provider.id !== 'string') continue
+					let models = []
+					try {
+						models = typeof llm.listModels === 'function' ? await llm.listModels(provider.id) : []
+					} catch (error) {
+						ctx.logger?.warn?.(`dsh-session-forest: 读 ${provider.id} 的模型目录失败：${String(error && error.message ? error.message : error)}`)
+					}
+					if (!Array.isArray(models) || models.length === 0) continue
+					providers.push({
+						provider: provider.id,
+						name: typeof provider.name === 'string' && provider.name !== '' ? provider.name : provider.id,
+						models: models.filter((model) => model !== null && typeof model === 'object' && typeof model.id === 'string').map((model) => ({
+							id: model.id,
+							name: typeof model.name === 'string' && model.name !== '' ? model.name : model.id,
+						})),
+					})
+				}
+			}
+			const body = { providers }
+			modelCatalog = { at: now, body }
+			return body
 		},
 	})
 

@@ -262,6 +262,8 @@ export function foldOutline(events) {
 	let current
 	let title
 	let model
+	let titleRoute // 最近一次会话命名模型（session/title-llm-request 的路由）
+	let requestRoute // 最近一次主请求的模型；没有命名请求时兜底
 	let seedSeq // fork 继承前缀的终点
 
 	for (const event of events) {
@@ -328,6 +330,20 @@ export function foldOutline(events) {
 				break
 			case 'session/title':
 				if (typeof data.title === 'string') title = data.title
+				break
+			case 'session/title-llm-request':
+				// 会话命名模型实际发出的那次辅助请求。下一次再生成分支摘要时沿用它。
+				if (data.route !== undefined && data.route !== null && typeof data.route.provider === 'string' && typeof data.route.model === 'string') {
+					titleRoute = { provider: data.route.provider, model: data.route.model }
+				}
+				break
+			case 'request/header':
+				{
+					const config = data.header !== undefined && data.header !== null ? data.header.config : undefined
+					if (config !== undefined && config !== null && typeof config.provider === 'string' && typeof config.model === 'string') {
+						requestRoute = { provider: config.provider, model: config.model }
+					}
+				}
 				break
 			case 'model/selection':
 				if (typeof data.model === 'string') {
@@ -427,7 +443,7 @@ export function foldOutline(events) {
 
 	// `seeded`：日志里有没有 fork 留下的 end-seed。有它却没有 forkTurn 不是半成品 ——
 	// 是继承段里一轮完整的都没有（只有被剔掉的空壳），这条分支从头开始，缓存照常。
-	return { turns, title, model, forkTurn, seeded: seedSeq !== undefined }
+	return { turns, title, model, forkTurn, titleRoute, requestRoute, seeded: seedSeq !== undefined }
 }
 
 // ===== 按 revision 缓存 =====

@@ -37,6 +37,23 @@ export function isRootKey(key) {
 	return typeof key === 'string' && (key === ROOT_KEY || key.startsWith(`${ROOT_KEY}:`))
 }
 
+/**
+ * 一棵显示树的树归属键。
+ *
+ * 树级改名 / 图标 / 标记 / 最近都按它存。它**不是会话编号**：没剪开的树就是
+ * 现有的 `root:<树根会话 id>`；剪开的树是 `root:<剪点会话 id>:<轮次>`。
+ * 两者不会撞，旧的老根标注（未剪开的树）也原样可读。
+ *
+ * 将来的方向是独立的结构编号；这个函数就是唯一允许把“归属节点”翻译成
+ * 存储 key 的地方，换编号时只改这里。
+ * @param ownerKey - 图里的归属节点 key：树根 key 或剪点节点 key
+ * @returns 树归属键；空值原样返回
+ */
+export function treeKeyOf(ownerKey) {
+	if (typeof ownerKey !== 'string' || ownerKey === '') return ownerKey
+	return isRootKey(ownerKey) ? ownerKey : rootKeyOf(ownerKey)
+}
+
 // ===== 会话列表：两代宿主的差异在这儿抹平 =====
 //
 // `ctx.sessions.list` 的快照 `{ids, byId}` 两代都有，差的是两件事：

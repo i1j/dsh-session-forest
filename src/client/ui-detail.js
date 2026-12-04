@@ -569,6 +569,93 @@ export function FavIconRow(props) {
 }
 
 /**
+ * 根节点图标的直接填字框：从 tip 上填一个 Unicode 符号或汉字，
+ * 不用先去设置卡里把它变成某个预设形状。
+ *
+ * 存的值仍然是形状值（`char:<字>`），所以和导轨、森林条、设置卡共用一套画法；
+ * 清空输入框写空串 = 恢复默认根节点形状。
+ *
+ * ⚠️ 两条和 FavIconRow 里的「字」框完全相同的规矩，别合并成一条：
+ *   1. **不能挂 maxLength**：中文输入法先把拼音打进框里，拼音长度和汉字数不是一回事，
+ *      截断拼音会让字根本打不出来。上限在拼字落地后按码点裁（见 clampGlyph）。
+ *   2. **拼字中途不许写存储**：每次 onChange 都写会触发整条导轨重画，候选会被冲掉。
+ *      所以有本地草稿 + compositionstart/end 两道闸。
+ *
+ * @param props - `{value, onPick, onHold, onDrop}`；value 是形状值
+ * @returns 输入框元素
+ */
+export function TreeIconField(props) {
+	const rawValue = typeof props.value === 'string' ? props.value : ''
+	const stored = rawValue.startsWith(CUSTOM) ? rawValue.slice(CUSTOM.length) : ''
+	const [draft, setDraft] = react.useState(null)
+	const [held, setHeld] = react.useState(false)
+	const composing = react.useRef(false)
+	const guard = useFocusGuard(held)
+	const canHover = useHover()
+	// 拼字落地后才裁、才写。空串（或只剩空白）= 恢复默认。
+	const land = (raw) => {
+		const cut = clampGlyph(raw)
+		const next = cut.trim() === '' ? '' : cut
+		setDraft(next)
+		if (typeof props.onPick === 'function') props.onPick(next === '' ? '' : CUSTOM + next)
+	}
+	const clearHint = props.auto === true
+		? '清空输入框后由「自动采用主对话首字」接管'
+		: '清空输入框恢复默认形状'
+	return h('input', Object.assign({}, guard.props, {
+		type: 'text',
+		value: draft === null ? stored : draft,
+		placeholder: 'Unicode / 汉字',
+		title: '直接输入 Unicode 符号或汉字作为根节点图标；' + clearHint,
+		'aria-label': '根节点图标',
+		spellCheck: false, autoCapitalize: 'off', autoCorrect: 'off',
+		style: {
+			flex: '1 1 auto', minWidth: 0, height: '24px', boxSizing: 'border-box',
+			background: C.input, color: C.text, textAlign: 'center', padding: '0 4px',
+			borderWidth: '1px', borderStyle: 'solid', borderColor: C.line, borderRadius: '5px',
+			outline: 'none', font: 'inherit',
+			// 和 NameField / FavIconRow 同一条 iOS 规矩：小于 16px 的输入框一聚焦就把整页放大
+			fontSize: canHover ? '11px' : '16px',
+		},
+		onClick: (event) => event.stopPropagation(),
+		onDoubleClick: (event) => event.stopPropagation(),
+		onFocus: () => {
+			setHeld(true)
+			if (typeof props.onHold === 'function') props.onHold()
+		},
+		onBlur: (event) => {
+			composing.current = false
+			setDraft(null) // 交还给存起来的值，省得草稿和真值各说各话
+			setHeld(false)
+			guard.props.onBlur(event)
+			if (typeof props.onDrop === 'function') props.onDrop()
+		},
+		onKeyDown: (event) => {
+			event.stopPropagation()
+			if (isComposingKey(event, composing.current)) return
+			if (event.key === 'Enter' || event.key === 'Escape' || event.key === 'Tab') {
+				setHeld(false)
+				guard.leave()
+				if (typeof event.currentTarget.blur === 'function') event.currentTarget.blur()
+			}
+		},
+		onKeyUp: (event) => event.stopPropagation(),
+		onKeyPress: (event) => event.stopPropagation(),
+		onCompositionStart: () => { composing.current = true },
+		// Chrome 是 compositionend 在前、Firefox 在后，两边都覆盖到。
+		onCompositionEnd: (event) => {
+			composing.current = false
+			land(event.target.value)
+		},
+		onChange: (event) => {
+			const raw = event.target.value
+			if (composing.current) return setDraft(raw)
+			land(raw)
+		},
+	}))
+}
+
+/**
  * 详情条：鼠标停在某个点上时从旁边平移淡入。
  *
  * 向左滑出（导轨贴着聊天区右缘，右边没有空间）。常驻挂载，否则过渡播不出来。
@@ -588,6 +675,9 @@ export function Detail(props) {
 	const [confirming, setConfirming] = react.useState(false)
 	// 名字框里有没有光标。和 `dirty` 一起决定"这张卡现在不许关、也不许换点"。
 	const [typing, setTyping] = react.useState(false)
+	// 根节点图标框里有没有光标。它是直接写存储的，不像名字框有草稿要保；
+	// 但光标在框里时同样不许丢卡片 / 换点，否则字会漏进聊天框。
+	const [treeTyping, setTreeTyping] = react.useState(false)
 	// 灰掉的按钮、小牌子上那些理由全写在 `title` 里，而 **title 在触摸设备上
 	// 永远不会出现**（手指没有"停在上面"这个状态）。iPad 上看到的就成了一个
 	// 按不动、也不说为什么的 ＋ —— 比没有这个按钮更让人发毛。
@@ -600,6 +690,7 @@ export function Detail(props) {
 		setDraft(null)
 		setNote(null)
 		setTyping(false)
+		setTreeTyping(false)
 	}, [node])
 	// 卡片一收起（双击、点外面、保存），还没按第二下的删除就作废
 	react.useEffect(() => {
@@ -619,14 +710,18 @@ export function Detail(props) {
 	const dirty = isDirty(draft, text)
 	const starred = shown && (props.favorites || new Set()).has(key)
 	const [favMenu, setFavMenu] = react.useState(false)
-	react.useEffect(() => { if (!shown) setFavMenu(false) }, [shown])
-	react.useEffect(() => { setFavMenu(false) }, [key])
+	// 树图标和收藏图标分开：树图标即使不收藏也一直存在，菜单也不该混在 ☆ 里。
+	const [treeMenu, setTreeMenu] = react.useState(false)
+	react.useEffect(() => { if (!shown) { setFavMenu(false); setTreeMenu(false) } }, [shown])
+	react.useEffect(() => { setFavMenu(false); setTreeMenu(false) }, [key])
+	react.useEffect(() => { if (!expanded) setTreeMenu(false) }, [expanded])
 
 	// 正在改名时，**整张卡锁住**：鼠标走开不关、换点不换。
 	// 否则手一滑划过别的点，刚敲的名字就没了 —— 而它连个"没保存"的提示都来不及给。
 	//
 	// 判据见 keepsCard：光标在框里就算，不必等到真改出不一样的字。
-	const busy = keepsCard(dirty, typing)
+	// 根节点图标框也走同一条：它虽然一敲就存，但卡片一关，后面的字就进聊天框了。
+	const busy = keepsCard(dirty, typing) || treeTyping === true
 	const onLock = props.onLock
 	react.useEffect(() => {
 		if (typeof onLock === 'function') onLock(busy)
@@ -926,6 +1021,46 @@ export function Detail(props) {
 		)),
 	])
 
+	// 树图标：只在树根展开档出现。它独立于收藏，所以用自己的菜单和 treeIcons 表；
+	// 默认项写空串，删除这一条，回到全局根节点形状。
+	const treeIcon = shown && node.root === true && props.treeIcons !== undefined && props.treeIcons !== null ? props.treeIcons[key] : ''
+	const treeCurrent = typeof treeIcon === 'string' && treeIcon !== '' ? treeIcon : defaultStyle
+	const treeIconLine = !shown || !expanded || node.root !== true || typeof props.onTreeIcon !== 'function' ? null : h('div', {
+		key: 'tree-icon',
+		style: { display: 'flex', alignItems: 'center', gap: '7px', width: '100%', marginTop: ROOM + 'px' },
+	}, [
+		h('span', { key: 'label', style: { flex: '0 0 auto', fontSize: '11.5px', color: C.muted } }, '根节点图标'),
+		// 直接填字：不用先翻候选，也不用先去设置卡里改全局根节点形状。
+		// 值仍是 `char:<字>`，所以和候选菜单 / 导轨 / 森林条共用同一套画法。
+		h(TreeIconField, {
+			key: 'text', value: treeIcon, auto: props.autoRootIcon === true,
+			onPick: (value) => props.onTreeIcon(key, value),
+			onHold: () => { setTreeTyping(true); setTreeMenu(false) },
+			onDrop: () => setTreeTyping(false),
+		}),
+		h('button', {
+			key: 'pick', type: 'button', title: '选择这棵树的图标（独立于收藏）', 'aria-label': '选择树图标',
+			onClick: (event) => { event.stopPropagation(); setTreeMenu((open) => !open) },
+			style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '24px', height: '24px', padding: 0, border: '1px solid ' + C.line, borderRadius: '5px', background: 'transparent', cursor: 'pointer' },
+		}, preview(treeCurrent, props.starInk || C.muted, Number.isFinite(props.favoriteIconPx) ? props.favoriteIconPx : 11, false, favShape(treeCurrent))),
+	])
+	const treeMenuNode = !shown || !treeMenu ? null : h('div', {
+		key: 'treemenu',
+		style: Object.assign({ position: 'absolute', right: 0, top: '100%', marginTop: '4px', width: 'auto', maxWidth: '180px', background: tipBg, border: '1px solid ' + C.line, borderRadius: '7px', boxShadow: 'none', padding: '4px', zIndex: 4, display: 'grid', gridTemplateColumns: 'repeat(5, 20px)', gap: '3px', overscrollBehavior: 'contain' }, NO_ZOOM),
+		onClick: (event) => event.stopPropagation(),
+	}, [
+		h('button', {
+			key: 'off', type: 'button', title: '恢复默认树图标', 'aria-label': '恢复默认树图标',
+			onClick: (event) => { event.stopPropagation(); setTreeMenu(false); props.onTreeIcon(key, '') },
+			style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '20px', height: '20px', padding: 0, border: '1px solid ' + C.line, borderRadius: '4px', background: 'transparent', color: C.muted, cursor: 'pointer', font: '14px/1 sans-serif' },
+		}, '×'),
+		...candidates.map((style) => favCell(
+			style,
+			() => { setTreeMenu(false); props.onTreeIcon(key, style) },
+			'树图标：' + style, style === treeIcon,
+		)),
+	])
+
 	return h(
 		'div',
 		{
@@ -969,6 +1104,8 @@ export function Detail(props) {
 		head,
 		noteLine,
 		body,
+		treeIconLine,
+		treeMenuNode,
 		favMenuNode,
 		confirmLine,
 		!shown || !expanded || !merging || dirty ? null : h(MergeList, {

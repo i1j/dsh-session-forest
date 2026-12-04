@@ -17,7 +17,7 @@
 export function installDiagnostics(facts) {
 	if (typeof window === 'undefined') return
 	window.__dshTree = () => {
-		const { current, cwd, activeTurn, radiusText, view, dotBase, laneSpacing, tuned, settings, picked, nodes, archived, sessionCount, sidebar, browse, browseKey, scrollRow } = facts
+		const { current, cwd, activeTurn, radiusText, view, dotBase, laneSpacing, tuned, settings, picked, nodes, archived, sessionCount, sidebar, browse, browseKey, scrollRow, expanded, collapsed, wheelMode, windowRows } = facts
 		return {
 			当前会话: current,
 			// 侧栏一棵都没折时先看这行：认出 0 行 = 宿主的行结构变了（sidebar.js 的 sessionIdOf 认不出来）
@@ -26,6 +26,7 @@ export function installDiagnostics(facts) {
 			滑到第几轮: activeTurn,
 			显示范围: radiusText,
 			浏览态: browse === true ? `是，焦点 ${browseKey || '无'}，窗口滚 ${scrollRow || 0}` : '否（跟聊天当前轮）',
+			滚轮态: `${wheelMode === true ? '是' : '否'} / 窗口 ${windowRows} 行 / 起 ${view.viewportStart} / 总 ${view.totalRows}`, 
 			藏起几行: `上 ${view.topHidden} / 下 ${view.bottomHidden}`,
 			尺寸: `点 ${dotBase}px / 列间距 ${laneSpacing}px（实际列距 = 列间距 + 最宽形状）`,
 			设置: `行间距=${tuned.rowSpacing} 行数=${tuned.visibleDepth} 点=${tuned.dotSize} 列间距=${tuned.laneSpacing} 图标=${tuned.iconSize} 可写=${settings.writable} 状态=${settings.status} 模式=${settings.mode}`,
@@ -39,6 +40,8 @@ export function installDiagnostics(facts) {
 			节点: nodes
 				.filter((node) => node.entry !== undefined)
 				.map((node) => `#${node.no} ${shortId(node.session.id)}轮${node.entry.turn} ${node.active ? '蓝' : '白'} 列${node.column}深${node.depth}`),
+			展开分支: expanded instanceof Set ? [...expanded] : [],
+			收起分支: collapsed instanceof Set ? [...collapsed] : [],
 			归档: [...archived].map(shortId),
 			列表里有几条会话: sessionCount,
 		}

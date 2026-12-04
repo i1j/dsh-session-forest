@@ -16,6 +16,7 @@
  *   第2步  用例 1：切点 —— 传 turn/end，没有就退回 turn/start
  *   第3步  用例 2-3：空壳轮 —— 从盘上那条真实分支（2026-10-01，TEST 桶）复刻的日志
  *   第4步  用例 4-6：重拉指纹 / 在跑的条数 / 跑完之后的补拉
+ *   第5步  用例 7-9：v3 revision、cwd 盖戳、工作区大纲 LRU 缓存
  *
  * 跑法：node tests/test-cut.mjs
  *
@@ -28,7 +29,7 @@ import { foldOutline, __test } from '../index.js'
 // ===== 第 1 步：取两半的真函数 =====
 
 const pure = await loadClientPure()
-const { forkCutSeq, listStamp, runningCount, settleDelay, tagOutlines, Z } = pure
+const { forkCutSeq, listStamp, runningCount, settleDelay, tagOutlines, Z, OUTLINES_CACHE_LIMIT, cachedOutlines, cachedOutlinesCwds, rememberOutlines, clearOutlinesCache, backfillRecentWorkspaces, WORKSPACE_RECENTS_KEY, nextRecentWorkspaces, readRecentWorkspaces, writeRecentWorkspace } = pure
 const { cacheKeyOf } = __test
 
 // ===== 第 2 步：用例 1 —— 切点 =====
@@ -138,6 +139,117 @@ console.log('用例 8：大纲盖上目录；Rail 据此分清"没数据"和"数
 	check(tagged.cwd === 'D:\\x' && tagged.sessions === body.sessions, '盖上 cwd，别的字段原样')
 	check(body.cwd === undefined, '不改传入的对象')
 	check(tagOutlines(undefined, 'D:\\x') === undefined, '没有 body 原样返回')
+}
+
+console.log('用例 9：工作区大纲缓存 —— 切回来先画上次的，LRU 不无限长')
+{
+	clearOutlinesCache()
+	const body = { sessions: [{ id: 'a' }], shape: {} }
+	const tagged = rememberOutlines('A', body)
+	check(tagged !== undefined && tagged.cwd === 'A' && tagged.sessions === body.sessions, '成功大纲要盖 cwd 后缓存')
+	check(cachedOutlines('A') === tagged, '同一个工作区取回同一份')
+	check(rememberOutlines('E', { error: 'boom' }) === undefined && cachedOutlines('E') === undefined, 'error 不缓存')
+	for (let i = 0; i < OUTLINES_CACHE_LIMIT; i += 1) rememberOutlines(`w${i}`, { sessions: [] })
+	check(cachedOutlines('A') === undefined, '超过上限后最久没用的工作区要被淘汰')
+	cachedOutlines('w0')
+	rememberOutlines('extra', { sessions: [] })
+	check(cachedOutlines('w0') !== undefined, '命中过的要移到 LRU 末尾')
+	check(cachedOutlines('w1') === undefined, '淘汰的是真正最久没用的那份')
+	clearOutlinesCache()
+	check(cachedOutlines('w0') === undefined, '清空后不再命中')
+}
+
+console.log('用例 10：最近访问工作区 —— 新的在前、去重、最多 15 个、落 localStorage')
+{
+	localStorage.removeItem(WORKSPACE_RECENTS_KEY)
+	check(readRecentWorkspaces().length === 0, '没有记录时是空表')
+	let list = nextRecentWorkspaces(['/a', '/b'], '/b')
+	check(list.join() === '/b,/a', '重复访问要提到最前')
+	for (let i = 0; i < 20; i += 1) list = nextRecentWorkspaces(list, `/w${i}`)
+	check(list.length === OUTLINES_CACHE_LIMIT && list[0] === '/w19' && list[14] === '/w5', '最多留 15 个，保留最新的')
+	localStorage.setItem(WORKSPACE_RECENTS_KEY, JSON.stringify(['/x', '/y']))
+	check(readRecentWorkspaces().join() === '/x,/y', '能从 localStorage 读回')
+	writeRecentWorkspace('/z')
+	check(readRecentWorkspaces()[0] === '/z', '写入后新的排最前')
+	localStorage.removeItem(WORKSPACE_RECENTS_KEY)
+}
+
+console.log('用例 11：最近工作区补全 —— 逐个 cwd 拉大纲 + 补摘要，失败不挡后面的')
+{
+	clearOutlinesCache()
+	localStorage.removeItem(WORKSPACE_RECENTS_KEY)
+	const gets = []
+	const posts = []
+	const progress = []
+	const get = async (path, query) => {
+		gets.push(query.cwd)
+		if (query.cwd === '/bad') throw new Error('boom')
+		return { sessions: [{ id: `${query.cwd}-a` }, { id: 'x' }], shape: {} }
+	}
+	const post = async (path, body) => {
+		posts.push(body)
+		return body.sessions.includes('/b-a') ? { updated: [1], failed: [{ id: 'x' }] } : { updated: [1, 2], failed: [] }
+	}
+	const out = await backfillRecentWorkspaces({ cwds: ['/a', '/bad', '/b'], model: 'm/n', get, post, onProgress: (info) => progress.push(info) })
+	check(gets.join() === '/a,/bad,/b', '按给定顺序逐个重拉大纲')
+	check(posts.length === 2 && posts[0].sessions.join() === '/a-a,x' && posts[1].sessions.join() === '/b-a,x', '按 cwd 分组发摘要，不把工作区混在一批')
+	check(posts.every((body) => body.warm === true), '补全请求要带 warm，避免本地模型空闲退出后冷启动')
+	check(out.workspaces === 2 && out.sessions === 4 && out.updated === 3 && out.failed === 1 && out.failedWorkspaces === 1, `统计要分开记，实际 ${JSON.stringify(out)}`)
+	check(readRecentWorkspaces().join() === '/a,/b', '补全过的工作区要记进最近列表，设置卡才不会再停在旧数字')
+	check(progress[0].stage === 'outlines' && progress.some((one) => one.stage === 'summaries' && one.count === 2), '进度要经过大纲与摘要两段')
+	const order = cachedOutlinesCwds()
+	check(order[0] === '/a' && order.at(-1) === '/b', '补全后 LRU 顺序仍按最近→旧，不按处理顺序')
+	check(cachedOutlines('/a') !== undefined && cachedOutlines('/b') !== undefined && cachedOutlines('/bad') === undefined, '成功大纲进 LRU，失败的不进')
+	clearOutlinesCache()
+}
+
+console.log('用例 12：最近工作区记录不足时，按会话活动自动补足')
+{
+	clearOutlinesCache()
+	localStorage.removeItem(WORKSPACE_RECENTS_KEY)
+	const gets = []
+	const get = async (path, query) => {
+		gets.push(query.cwd)
+		if (query.cwd === '') {
+			return { sessions: [
+				{ id: 'a', cwd: '/old', createdAt: 1, turns: [{ time: 5 }] },
+				{ id: 'b', cwd: '/new', createdAt: 1, turns: [{ time: 9 }] },
+				{ id: 'c', cwd: '/new', createdAt: 1, turns: [{ time: 8 }] },
+			] }
+		}
+		return { sessions: [{ id: `${query.cwd}-x` }] }
+	}
+	const post = async () => ({ updated: [1], failed: [] })
+	const out = await backfillRecentWorkspaces({ get, post })
+	check(gets[0] === '' && gets[1] === '/new' && gets[2] === '/old', `先全量发现，再按最近活动排序，实际 ${gets.join('|')}`)
+	check(out.workspaces === 2 && out.sessions === 2 && out.updated === 2, `发现后要逐个补，实际 ${JSON.stringify(out)}`)
+	clearOutlinesCache()
+}
+
+console.log('用例 13：模型连续失败时，补全不再挨个试后面的工作区')
+{
+	clearOutlinesCache()
+	localStorage.removeItem(WORKSPACE_RECENTS_KEY)
+	const gets = []
+	const get = async (path, query) => { gets.push(query.cwd); return { sessions: [{ id: 'x' }] } }
+	const post = async () => ({ updated: [], failed: [{ id: 'x' }], aborted: true, reason: '模型连续失败' })
+	const out = await backfillRecentWorkspaces({ cwds: ['/a', '/b'], get, post })
+	check(gets.join() === '/a', '第一条工作区就中止后，不该再拉下一条大纲')
+	check(out.aborted === true && out.abortReason === '模型连续失败' && out.workspaces === 1, `中止状态要带出来，实际 ${JSON.stringify(out)}`)
+	clearOutlinesCache()
+}
+
+console.log('用例 14：客户端请求超时后，不继续挨个试剩下的工作区')
+{
+	clearOutlinesCache()
+	localStorage.removeItem(WORKSPACE_RECENTS_KEY)
+	const gets = []
+	const get = async (path, query) => { gets.push(query.cwd); throw new Error('请求超时（60000 毫秒）') }
+	const post = async () => ({ updated: [], failed: [] })
+	const out = await backfillRecentWorkspaces({ cwds: ['/a', '/b'], get, post })
+	check(gets.join() === '/a', '超时后不该再拉下一条大纲')
+	check(out.aborted === true && out.abortReason === '请求超时' && out.failedWorkspaces === 1, `超时要标记中止，实际 ${JSON.stringify(out)}`)
+	clearOutlinesCache()
 }
 
 report()

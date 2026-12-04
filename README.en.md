@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/icon.png" alt="dsh-session-forest icon" width="72">
+  <img src="docs/icon-app.png" alt="dsh-session-forest icon" width="72">
 </p>
 
 <p align="center">
@@ -106,7 +106,7 @@ On touch devices, a tap does what hovering does.
 | **☆** | Favorite. The dot becomes a gold star, and you can give it its own icon and color |
 | **⇥ / ⇤** | Split a branch off into its own tree, or put it back |
 | **⊕ / ⊖** | Merge another conversation from this folder into the tree, or pull it back out |
-| **Root node** | Click to expand side branches at every level (each branch still folds its middle turns into n); click again to fold them and keep only the path to this tree's latest question |
+| **Root node** | Click to expand side branches at every level (each branch still folds its middle turns into n) and regenerate session names for branches whose conversation nodes changed; click again to fold them and keep only the path to this tree's latest question |
 
 A greyed-out button means you can't do it right now — hover it and it will say why.
 
@@ -163,13 +163,32 @@ ctx.inject(['sessionForestSummaries'], (ctx) => {
 })
 ```
 
+## Where branch names come from
+
+There are two name layers, stored and used separately:
+
+- **Forest-view branch summary**: every branch in the tree gets its own summary, and branches on the current spine are no more important than branches folded under `N`. It lives under `branches` in `branch-summaries.json`; the `N` list, open-branch tips and forest cards read this one.
+- **Native `session/title`**: the name the host sidebar and window title use. It is a subtree roll-up: the branch's own summary plus the subtree titles of its child branches, composed bottom-up. A leaf has no children, so its native title is its own summary. When a child branch is renamed, its parent's native title is recomputed.
+
+Clicking the tree-root node regenerates the forest summary only for **branches whose conversation nodes changed**. A new node updates only the summary of the branch it belongs to; parent forest summaries are never rewritten just because a child changed. Native titles are a separate layer: they are rewritten only when their input (the branch's own summary plus child subtree titles) changes, so only the affected subtrees are updated.
+
+By default this reuses the **session-naming model** (the provider/model the host uses to title this session). **Branch summary model** in settings can override it with a local `provider/model`; leave it empty to keep following the naming model. The field lists the models the host can discover, and still accepts manual input when no catalog is available.
+
+The settings card also has a **Recent workspaces** action: it reloads the outlines of the 15 most recently visited workspaces and fills in their branch summaries using the current model. The range shares the same 15-workspace limit as the browser-side outlines LRU, most recent first; when fewer than 15 are recorded, it first loads the full outline set and fills the rest by recent session activity. Before summarizing each workspace it sends a tiny warm-up request, so a local llama.cpp model that stopped after `sleep-idle-seconds` is woken instead of stalling the whole batch on a cold start. After 3 consecutive model failures it aborts the batch, keeps the summaries already written, and avoids waiting out a timeout for every remaining branch. While running, the label shows the real "processing N / M" progress, and processed workspaces are added to the recent list so it no longer stays at a stale "recorded 3 / 15".
+
+A forest summary only sees the branch's own turns after its fork point, never the parent history. A native title only sees the already-generated branch summaries, not the full transcripts. A failed summary only costs that one rename; the tree and the conversation are unaffected.
+
 ## Make it yours
 
 Two entries edit the same config: on the desktop app (0.2) the **Session forest** section in the
 settings sidebar; on web (0.1.5) **Settings → Plugins → Session forest**. The generic form the
-desktop plugin page generates from the schema works too.
+desktop plugin page generates from the schema works too. The card is split by rules into
+**Scale & spacing**, **Window & scrolling**, **Tips & interaction**, **Summary & naming**,
+**Compression & summary shapes**, **Special shapes** and **Colour & line type**; related
+parameters sit side by side on wide screens, with row spacing, lane spacing, dot size and
+icon size in the same group.
 
-**Row spacing**, **dot size**, **lane spacing**, **icon size** and **wheel step** are
+**Row spacing**, **lane spacing**, **dot size**, **icon size** and **wheel step** are
 independent pixel/step values set with `<` / `>` or by typing a number; there is
 no percentage scaling. **Visible rows** is a fixed window (default 18; 0 =
 unlimited): the wheel moves the window's start through the row index instead of
@@ -180,7 +199,11 @@ normal size and opacity. **Tree band width** is an upper bound and shrinks to th
 actual width. **Tip delay** (default 250 ms) controls how long the pointer must
 rest on a node or `n` before the detail card / fold list opens; **tip opacity**
 (default 66%) controls their background, so lowering it shows more of the tree
-underneath. Both take effect immediately.
+underneath. Both take effect immediately. **Branch summary model** stays empty to
+follow the session-naming model; set it to a local `provider/model` to override it
+(the field lists discoverable models). **Automatic root icon** is on by default:
+a tree without its own icon takes the first character of its main conversation
+title; a per-tree icon or a global root Unicode / image still wins.
 
 The setting is **row spacing**: effective row height = row spacing + node diameter.
 Likewise, **lane spacing** is the blank between adjacent columns: effective lane
@@ -190,11 +213,10 @@ question, plus three nodes either side of an explicit click. Everything else
 shows only key nodes; hidden runs of four or more collapse to a count (1–3
 stay as nodes; 4–99 show the count; 100 or more use lowercase `n`). Hovering a count opens the fold list immediately; touch devices
 tap it. Clicking a count pins the list: it stays after the pointer leaves and
-closes only on a blank click or another control. Each row leads with the same shape and colour the node has on the rail, then shows only `#number + summary`; L1/L2 chips are omitted, the text stays on one line, and the list is 280px wide. Branches without key nodes draw no nodes: a short spur in the trunk
+closes only on a blank click or another control. Each row leads with the same shape and colour the node has on the rail, then shows only `#number + summary`; L1/L2 chips are omitted, the text stays on one line, and the list is 280px wide. **Double-clicking a list** expands every node on the rail at once (all branches, all turns). Branches without key nodes draw no nodes: a short spur in the trunk
 colour leaves the vertical connector below the fork, with a bold count at its
 end — always `├N` on the right of the connector (`3`; uppercase `N` beyond
-nine). Clicking a count opens only that layer; the next fork stays as `N` until
-it is clicked itself. Its line leaves the top of the connector at the same
+nine). The `N` marker and the omission count share the same fold-marker code: hover opens the branch summary list, click pins it, and the list shows each branch's forest-view summary (not its native `session/title`). Double-clicking that list also expands all nodes. Its line leaves the top of the connector at the same
 height as an open branch, while the count stays at the half-row position; the
 spur keeps only its lead-in and the count sits in the gap between adjacent
 node columns. Open branches always keep their head node, and a fork inside an
@@ -202,7 +224,7 @@ open branch keeps its own fork node; `N` attaches only to a real fork node,
 never to an omission count. Their spur leaves the top of the vertical connector
 (about 2px below the dot,
 all levels at the same height; `┤` left / `├` right), and the fold-back targets sit on that high seam and the
-child column (hover shows the “折叠分支” hint tip, not the native browser title),
+child column (hovering an open branch marker shows that branch's summary/name, not the native browser title),
 or the branch head node itself when the fork row is clipped by the window. Each
 click folds one branch, so multiple open branches are folded one at a time,
 with no extra `−` glyph; folding also removes the subtree's omission segments
@@ -211,7 +233,11 @@ If the window top lands on a branch head's next row, the window lifts one row to
 keep the head and hide the `…n…` instead. **Max open columns** (default 5, 0 = no limit) is enforced against real columns; over-budget
 automatic branches fall back to the vertical-connector spur + count, while manual branches and the current
 chain may exceed. Root nodes are their own node type with separate shape/icon
-settings; color and line style follow the current path.
+settings; color and line style follow the current path. Double-click a root node's
+tip to use the **Root icon** field: type a Unicode symbol or Han character
+directly (clearing it falls back to the automatic first character / default
+shape), or use the icon button for CSS / Unicode / image candidates. The value is
+stored per tree and survives unfavouriting.
 
 When a shape row uses a one-character icon, an **icon size** dropdown appears
 right below it; 0 follows the global value. Normal / L2 / L1 / compact / empty /

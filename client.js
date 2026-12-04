@@ -37,6 +37,15 @@ window.__ModuleLoader__.load({
 		const SETTINGS_NS = 'dsh-session-forest'
 
 		/**
+		 * 最近访问过的工作区上限。
+		 * 浏览器半的大纲 LRU 和设置卡里的「重构最近工作区」共用这个数，改一处两边一起变。
+		 */
+		const WORKSPACE_RECENT_MAX = 15
+
+		/** 设置卡补完工作区后通知 Rail 重拉一次的自定义事件。 */
+		const OUTLINES_REFRESH_EVENT = 'dsh-session-forest:refresh'
+
+		/**
 		 * 给树留的带子（聊天区右侧垫出来的那一条）宽度，像素。0 = 不垫，树只用宿主本来留的空当。
 		 * 和 host schema 的 railBand 一致（test-contract.mjs 核对）。
 		 */
@@ -199,7 +208,7 @@ window.__ModuleLoader__.load({
 		// ===== net.js ==================================================
 
 		/**
-		 * 和 host 半说话的唯一出口：五条路由的前缀、两个 fetch、一个 warn。
+		 * 和 host 半说话的唯一出口：七条路由的前缀、两个 fetch、一个 warn。
 		 *
 		 * 【为什么单独一份】以前三处各写一遍 `fetch(...).then(r => r.ok ? r.json() : reject)`，
 		 * 三处的出错处理各不相同（一处吞掉、一处抛、一处 console.warn），加第四个路由时
@@ -210,7 +219,7 @@ window.__ModuleLoader__.load({
 		 * host 那边的对应物是 `src/host/http.js`，两边的错误体格式都是 `{error: string}`。
 		 */
 
-		/** host 半五条路由的公共前缀。改路由只改这一行（host 的 `src/host/http.js` 里有同一个常量）。 */
+		/** host 半七条路由的公共前缀。改路由只改这一行（host 的 `src/host/http.js` 里有同一个常量）。 */
 		const API = '/plugins/dsh-session-forest'
 
 		/**
@@ -239,7 +248,7 @@ window.__ModuleLoader__.load({
 		/**
 		 * 走不走 `remote-web-ui` 的 `/remote` 通道。
 		 *
-		 * 【为什么需要这个】host 半的五条路由现在问宿主的 `connection` 要判决，
+		 * 【为什么需要这个】host 半的七条路由现在问宿主的 `connection` 要判决，
 		 * 那道闸是 **loopback-only** 的：Host 不是 127.0.0.1 / localhost 就直接 403。
 		 * 手机在局域网里开的页面，Host 是局域网 IP —— 直连必然被拒。
 		 *
@@ -294,25 +303,41 @@ window.__ModuleLoader__.load({
 		 * @param init - fetch 的第二个参数
 		 * @returns fetch 的答复
 		 */
-		async function send(path, init) {
+		async function send(path, init, options = {}) {
 			const device = deviceId()
+			const timeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : 0
+			const controller = timeoutMs > 0 && typeof AbortController !== 'undefined' ? new AbortController() : undefined
+			const timer = controller === undefined ? undefined : setTimeout(() => controller.abort(), timeoutMs)
+			const signal = controller === undefined
+				? init && init.signal
+				: init && init.signal !== undefined
+					? AbortSignal.any([init.signal, controller.signal])
+					: controller.signal
+			const request = { ...init, ...(signal === undefined ? {} : { signal }) }
 			const go = (prefix) =>
 				fetch(`${prefix}${API}${path}`, {
-					...init,
+					...request,
 					credentials: 'same-origin',
 					headers: {
-						...(init && init.headers),
+						...(request && request.headers),
 						...(prefix !== '' && device !== undefined ? { 'x-dsh-remote-device': device } : {}),
 					},
 				})
-			if (viaRemote) return go(REMOTE_PREFIX)
-			const direct = await go('')
-			if (direct.status !== 401 && direct.status !== 403) return direct
-			const relayed = await go(REMOTE_PREFIX)
-			if (relayed.ok) viaRemote = true
-			// 换路也不行：把**直连**那份答复还回去。它的错误信息说的是真正的原因
-			// （"没有登录凭据"），而 /remote 的 404 只会让人以为是路由写错了。
-			return relayed.ok ? relayed : direct
+			try {
+				if (viaRemote) return await go(REMOTE_PREFIX)
+				const direct = await go('')
+				if (direct.status !== 401 && direct.status !== 403) return direct
+				const relayed = await go(REMOTE_PREFIX)
+				if (relayed.ok) viaRemote = true
+				// 换路也不行：把**直连**那份答复还回去。它的错误信息说的是真正的原因
+				// （"没有登录凭据"），而 /remote 的 404 只会让人以为是路由写错了。
+				return relayed.ok ? relayed : direct
+			} catch (error) {
+				if (controller !== undefined && controller.signal.aborted) throw new Error(`请求超时（${timeoutMs} 毫秒）`)
+				throw error
+			} finally {
+				if (timer !== undefined) clearTimeout(timer)
+			}
 		}
 
 		/**
@@ -321,9 +346,9 @@ window.__ModuleLoader__.load({
 		 * @param params - 查询串，值会自己 encode
 		 * @returns 解析好的 body
 		 */
-		async function getJson(path, params) {
+		async function getJson(path, params, options) {
 			const query = new URLSearchParams(params || {}).toString()
-			return unwrap(await send(`${path}${query === '' ? '' : `?${query}`}`))
+			return unwrap(await send(`${path}${query === '' ? '' : `?${query}`}`, undefined, options))
 		}
 
 		/**
@@ -332,13 +357,13 @@ window.__ModuleLoader__.load({
 		 * @param body - 会被 JSON.stringify 的东西
 		 * @returns 解析好的 body
 		 */
-		async function postJson(path, body) {
+		async function postJson(path, body, options) {
 			return unwrap(
 				await send(path, {
 					method: 'POST',
 					headers: { 'content-type': 'application/json' },
 					body: JSON.stringify(body),
-				}),
+				}, options),
 			)
 		}
 
@@ -592,6 +617,8 @@ window.__ModuleLoader__.load({
 			setItem(FAVORITES_KEY, Array.isArray(doc.favorites) ? doc.favorites : [])
 			setItem(FAVICONS_KEY, doc.favIcons || {})
 			setItem(FAVCOLORS_KEY, doc.favColors || {})
+			// 老宿主（没有 treeIcons 字段）不要拿空对象把本地树图标冲掉；等宿主升级后以宿主为准。
+			if (doc.treeIcons !== undefined) setItem(TREEICONS_KEY, doc.treeIcons || {})
 		}
 
 		/**
@@ -602,13 +629,15 @@ window.__ModuleLoader__.load({
 		function seedFromLocal(doc) {
 			const hostEmpty = Object.keys(doc.labels || {}).length === 0 && (doc.favorites || []).length === 0
 				&& Object.keys(doc.favIcons || {}).length === 0 && Object.keys(doc.favColors || {}).length === 0
+				&& Object.keys(doc.treeIcons || {}).length === 0
 			if (!hostEmpty) return false
 			const labels = readLabels()
 			const favorites = readFavorites()
 			const favIcons = readFavIcons()
 			const favColors = readFavColors()
-			if (Object.keys(labels).length === 0 && favorites.size === 0 && Object.keys(favIcons).length === 0 && Object.keys(favColors).length === 0) return false
-			const patch = { labels, favorites: {}, favIcons, favColors }
+			const treeIcons = readTreeIcons()
+			if (Object.keys(labels).length === 0 && favorites.size === 0 && Object.keys(favIcons).length === 0 && Object.keys(favColors).length === 0 && Object.keys(treeIcons).length === 0) return false
+			const patch = { labels, favorites: {}, favIcons, favColors, treeIcons }
 			for (const key of favorites) patch.favorites[key] = true
 			push(patch)
 			return true
@@ -874,6 +903,200 @@ window.__ModuleLoader__.load({
 			return next
 		}
 
+		// ===== 树级标注 =====
+		//
+		// 树图标和收藏图标是两件事：取消标记后树图标还要在。键是树归属键
+		//（见 tree.js 的 treeKeyOf），不是节点 key；但值、候选、上传都复用节点那一套。
+
+		/** 树图标存哪。值是形状值：预设 id / `char:<字>` / `img:<id>`。 */
+		const TREEICONS_KEY = 'dsh-session-forest.treeicons'
+
+		/**
+		 * 每棵树自己挑的图标。
+		 * @returns {Record<string,string>} 树归属键 → 形状值；没挑过的不在里面
+		 */
+		function readTreeIcons() {
+			try {
+				const raw = JSON.parse(localStorage.getItem(TREEICONS_KEY) || '{}')
+				if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {}
+				const out = {}
+				for (const [key, value] of Object.entries(raw)) {
+					if (typeof value === 'string' && value.length > 0 && !isLegacyRoot(key)) out[key] = value
+				}
+				return out
+			} catch {
+				return {}
+			}
+		}
+
+		/**
+		 * 挑一个 / 恢复默认之后的树图标字典。纯函数。
+		 * @param current - 现在的字典
+		 * @param key - 树归属键
+		 * @param value - 形状值；空串 = 恢复默认
+		 * @returns 新字典
+		 */
+		function nextTreeIcons(current, key, value) {
+			return nextFavIcons(current, key, value)
+		}
+
+		/**
+		 * 挑树图标并存盘。
+		 * @param key - 树归属键
+		 * @param value - 形状值；空串 = 恢复默认
+		 * @returns 新字典
+		 */
+		function writeTreeIcon(key, value) {
+			const next = nextTreeIcons(readTreeIcons(), key, value)
+			setItem(TREEICONS_KEY, next)
+			push({ treeIcons: { [key]: typeof value === 'string' ? value : '' } })
+			return next
+		}
+
+		/** 最近打开的树。只存本地：它是显示顺序，不是用户资产。 */
+		const TREE_RECENTS_KEY = 'dsh-session-forest.tree-recents'
+
+		/** 最近树最多留几条；森林条最多显示 5 个。 */
+		const TREE_RECENTS_MAX = 8
+
+		/**
+		 * 算一条新的最近树列表：新的在前、去重、最多 max 个。纯函数。
+		 * @param current - 现在的列表
+		 * @param key - 刚打开的树归属键
+		 * @param max - 最多留几个
+		 * @returns 新数组
+		 */
+		function nextRecentTrees(current, key, max = TREE_RECENTS_MAX) {
+			const limit = Number.isFinite(max) && max > 0 ? Math.trunc(max) : TREE_RECENTS_MAX
+			const list = Array.isArray(current) ? current : []
+			const text = typeof key === 'string' ? key.trim() : ''
+			if (text === '') return list.filter((item) => typeof item === 'string' && item !== '').slice(0, limit)
+			const out = [text]
+			for (const item of list) {
+				if (out.length >= limit) break
+				if (typeof item === 'string' && item !== '' && item !== text && !out.includes(item)) out.push(item)
+			}
+			return out
+		}
+
+		/**
+		 * 读最近树列表。坏 JSON / 不是数组都退回空。
+		 * @returns {string[]}
+		 */
+		function readRecentTrees() {
+			try {
+				const raw = JSON.parse(localStorage.getItem(TREE_RECENTS_KEY) || '[]')
+				return nextRecentTrees(raw, '')
+			} catch {
+				return []
+			}
+		}
+
+		/**
+		 * 记一棵树刚被打开。
+		 * @param key - 树归属键
+		 * @returns 新列表
+		 */
+		function writeRecentTree(key) {
+			const next = nextRecentTrees(readRecentTrees(), key)
+			try {
+				localStorage.setItem(TREE_RECENTS_KEY, JSON.stringify(next))
+			} catch {
+				/* 存不下就算了 */
+			}
+			return next
+		}
+
+		/** 最近访问工作区（cwd）的 localStorage 键；设置卡补全最近工作区时读它。 */
+		const WORKSPACE_RECENTS_KEY = 'dsh-session-forest.workspace-recents'
+
+		/**
+		 * 算一条新的最近工作区列表：新的在前、去重、最多 max 个。纯函数。
+		 * @param current - 现在的列表
+		 * @param cwd - 刚访问的工作区
+		 * @param max - 最多留几个
+		 * @returns 新数组
+		 */
+		function nextRecentWorkspaces(current, cwd, max = WORKSPACE_RECENT_MAX) {
+			const limit = Number.isFinite(max) && max > 0 ? Math.trunc(max) : WORKSPACE_RECENT_MAX
+			const list = Array.isArray(current) ? current : []
+			const text = typeof cwd === 'string' ? cwd.trim() : ''
+			if (text === '') return list.filter((item) => typeof item === 'string' && item !== '').slice(0, limit)
+			const out = [text]
+			for (const item of list) {
+				if (out.length >= limit) break
+				if (typeof item === 'string' && item !== '' && item !== text && !out.includes(item)) out.push(item)
+			}
+			return out
+		}
+
+		/**
+		 * 读最近工作区列表。坏 JSON / 不是数组都退回空。
+		 * @returns {string[]}
+		 */
+		function readRecentWorkspaces() {
+			try {
+				const raw = JSON.parse(localStorage.getItem(WORKSPACE_RECENTS_KEY) || '[]')
+				return nextRecentWorkspaces(raw, '')
+			} catch {
+				return []
+			}
+		}
+
+		/**
+		 * 记一个工作区刚被访问。
+		 * @param cwd - 工作目录
+		 * @returns 新列表
+		 */
+		function writeRecentWorkspace(cwd) {
+			const current = readRecentWorkspaces()
+			const next = nextRecentWorkspaces(current, cwd)
+			if (next.join('\u0000') === current.join('\u0000')) return next
+			try {
+				localStorage.setItem(WORKSPACE_RECENTS_KEY, JSON.stringify(next))
+			} catch {
+				/* 存不下就算了 */
+			}
+			return next
+		}
+
+		/** 每棵树最后一次打开的是哪条会话。切树时优先回到它。 */
+		const TREE_SESSIONS_KEY = 'dsh-session-forest.tree-sessions'
+
+		/**
+		 * 读“树 → 上次打开的会话”表。
+		 * @returns {Record<string,string>}
+		 */
+		function readTreeSessions() {
+			try {
+				const raw = JSON.parse(localStorage.getItem(TREE_SESSIONS_KEY) || '{}')
+				if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {}
+				const out = {}
+				for (const [key, value] of Object.entries(raw)) {
+					if (typeof value === 'string' && value.length > 0) out[key] = value
+				}
+				return out
+			} catch {
+				return {}
+			}
+		}
+
+		/**
+		 * 记下某棵树最后打开的会话。
+		 * @param treeKey - 树归属键
+		 * @param sessionId - 会话编号
+		 */
+		function writeTreeSession(treeKey, sessionId) {
+			if (typeof treeKey !== 'string' || treeKey === '' || typeof sessionId !== 'string' || sessionId === '') return
+			try {
+				const all = readTreeSessions()
+				all[treeKey] = sessionId
+				localStorage.setItem(TREE_SESSIONS_KEY, JSON.stringify(all))
+			} catch {
+				/* 存不下就算了 */
+			}
+		}
+
 		/**
 		 * 从旧插件名复制 localStorage 缓存。旧插件可能还装着，只复制、不删除。
 		 * 在模块加载时做一次；localStorage 不在（Node 测试）就跳过。
@@ -937,6 +1160,23 @@ window.__ModuleLoader__.load({
 		 */
 		function isRootKey(key) {
 			return typeof key === 'string' && (key === ROOT_KEY || key.startsWith(`${ROOT_KEY}:`))
+		}
+
+		/**
+		 * 一棵显示树的树归属键。
+		 *
+		 * 树级改名 / 图标 / 标记 / 最近都按它存。它**不是会话编号**：没剪开的树就是
+		 * 现有的 `root:<树根会话 id>`；剪开的树是 `root:<剪点会话 id>:<轮次>`。
+		 * 两者不会撞，旧的老根标注（未剪开的树）也原样可读。
+		 *
+		 * 将来的方向是独立的结构编号；这个函数就是唯一允许把“归属节点”翻译成
+		 * 存储 key 的地方，换编号时只改这里。
+		 * @param ownerKey - 图里的归属节点 key：树根 key 或剪点节点 key
+		 * @returns 树归属键；空值原样返回
+		 */
+		function treeKeyOf(ownerKey) {
+			if (typeof ownerKey !== 'string' || ownerKey === '') return ownerKey
+			return isRootKey(ownerKey) ? ownerKey : rootKeyOf(ownerKey)
 		}
 
 		// ===== 会话列表：两代宿主的差异在这儿抹平 =====
@@ -1777,8 +2017,11 @@ window.__ModuleLoader__.load({
 			const expanded = options.expanded instanceof Set ? options.expanded : new Set()
 			let collapsed = options.collapsed instanceof Set ? options.collapsed : new Set()
 			const collapseAll = options.collapseAll === true
+			// 「双击摘要列表展开全部节点」：不折分支，也不折当前链上的轮次。
+			// 分支预算、手动折回和省略段都要让路；这是显示层的临时总展开，不写 shape。
+			const expandAllNodes = options.expandAllNodes === true
 			// 完全收起：所有不在当前路径上的分叉孩子都当作用户折回，二级 / 更深的也一样。
-			if (collapseAll) {
+			if (collapseAll && !expandAllNodes) {
 				collapsed = new Set(collapsed)
 				for (const [, kid] of forkHeads) if (!path.has(kid)) collapsed.add(kid.key)
 			}
@@ -1854,6 +2097,8 @@ window.__ModuleLoader__.load({
 			// 有关键节点的分支才进入预算，用户手动展开的也保留。
 			let used = 0
 			for (const branch of ranked) {
+				// 总展开：所有分支（含二级 / 更深）都进图，不再看预算和 collapsed。
+				if (expandAllNodes) { keep.add(branch); continue }
 				// 当前路径上的分支头默认展开；用户折回后 collapsed 优先，整条收进分支标识。
 				if (branch.onPath === true) {
 					if (!collapsed.has(branch.root.key)) keep.add(branch)
@@ -1898,7 +2143,7 @@ window.__ModuleLoader__.load({
 			// 二级 / 更深的折回：collapsed 里存的 key 不一定挂在当前路径的分叉点上，
 			// 还可能藏在已展开分支的内部。先统一处理，删掉整条子树并在它父亲上留 N；
 			// 否则只有一级分支能折，里面的二级分支点不动。
-			for (const node of nodes.slice()) {
+			if (!expandAllNodes) for (const node of nodes.slice()) {
 				for (const kid of (node.children || []).slice()) {
 					if (kid.synthetic !== undefined || !collapsed.has(kid.key)) continue
 					const roots = node.branchRoots || []
@@ -1930,6 +2175,8 @@ window.__ModuleLoader__.load({
 			}
 
 			for (const branch of branches) {
+				// 总展开时不要再套「只留关键节点 / 把尾巴折成 n」的压缩。
+				if (expandAllNodes) continue
 				if (!keep.has(branch)) { collect(branch.root, removed); continue }
 				// 当前路径上的分支只登记折回热区，子树交给 compactPath 的正常窗口处理；
 				// 不能套用侧分支“只留关键节点”的压缩，否则焦点窗口会整段消失。
@@ -2131,7 +2378,7 @@ window.__ModuleLoader__.load({
 					if (next !== undefined) compactPath(next)
 				}
 			}
-			compactPath(root)
+			if (!expandAllNodes) compactPath(root)
 
 		// 把折掉的子树从 children 里摘掉。
 			for (const node of nodes) node.children = node.children.filter((kid) => !removed.has(kid))
@@ -2317,6 +2564,84 @@ window.__ModuleLoader__.load({
 			}
 			for (const node of nodes) owner(node)
 
+			// 全森林的树级描述：按归属节点分组，给森林选择器用。
+			// 这里必须算在**过滤之前** —— 过滤之后只剩当前树，别的树就没了。
+			// 前缀节点（拆出去的树照抄的那段根到剪点父亲）不算某棵树的归属会话；
+			// 它们只是显示时借用，树级名字 / 默认分支只看真正归这棵树的节点。
+			const treeInfo = new Map()
+			// 每条会话最后一次落到哪个树归属：用来判断这棵树还能不能打开。
+			// 剪开之后旧树可能只剩前缀，任何会话的尾巴都归剪开树；这种树只保留标注，
+			// 不放进森林列表，否则点它只会打开另一棵树（看起来像点错了）。
+			const sessionTips = new Map()
+			// 同一个 root 下面可能挂着好几条无父会话：它们是**各自的树**，不是一个空节点的
+			// 几个分支。森林层要按"最上面那条无父会话"分树，不能被共用的 root 并成一棵。
+			const rootBranchOf = (node) => {
+				let top = node
+				while (top !== undefined && top !== root && top.parent !== undefined && top.parent !== root) top = top.parent
+				return top !== undefined && top !== root && top.parent === root ? top : undefined
+			}
+			const noteTree = (node) => {
+				const ownerNode = node === root ? root : ownerOf.get(node) || root
+				const top = ownerNode === root ? rootBranchOf(node) : undefined
+				const key = ownerNode === root ? rootKeyOf((top && top.session && top.session.id) || (root.session && root.session.id) || treeId) : treeKeyOf(ownerNode.key)
+				let info = treeInfo.get(key)
+				if (info === undefined) {
+					info = {
+						key,
+						ownerKey: ownerNode === root ? (top ? top.key : root.key) : ownerNode.key,
+						rootSessionId: ownerNode === root ? ((top && top.session && top.session.id) || (root.session && root.session.id)) : ownerNode.session.id,
+						sessions: new Set(),
+						lastSessionId: undefined,
+						lastAt: 0,
+					}
+					treeInfo.set(key, info)
+				}
+				const session = node.session
+				if (session !== undefined && session !== null && typeof session.id === 'string') info.sessions.add(session.id)
+				const entry = node.entry
+				const at = entry !== undefined && entry !== null && Number.isFinite(entry.time) ? entry.time : 0
+				if (entry !== undefined && entry !== null && entry.rewound !== true) {
+					if (info.lastSessionId === undefined || at > info.lastAt) {
+						info.lastSessionId = session !== undefined && session !== null ? session.id : info.rootSessionId
+						info.lastAt = at
+					}
+				}
+				if (session !== undefined && session !== null && typeof session.id === 'string' && entry !== undefined && entry !== null && entry.rewound !== true) {
+					const tip = sessionTips.get(session.id)
+					if (tip === undefined || at > tip.at) sessionTips.set(session.id, { key, at })
+				}
+				return info
+			}
+			noteTree(root)
+			for (const node of nodes) if (node !== root) noteTree(node)
+			const allTrees = [...treeInfo.values()].map((info) => {
+				// 只有“尾巴真的落在这棵树里”的会话才能把这棵树打开。剪开后的旧树
+				// 可能只剩前缀，任何会话的尾巴都归剪开树；这种树不放进森林列表。
+				const navigableSessions = [...info.sessions].filter((id) => {
+					const tip = sessionTips.get(id)
+					return tip !== undefined && tip.key === info.key
+				})
+				let defaultSessionId = info.rootSessionId
+				let bestAt = -1
+				for (const id of navigableSessions) {
+					const tip = sessionTips.get(id)
+					if (tip !== undefined && tip.at > bestAt) {
+						bestAt = tip.at
+						defaultSessionId = id
+					}
+				}
+				return {
+					key: info.key,
+					ownerKey: info.ownerKey,
+					rootSessionId: info.rootSessionId,
+					sessions: [...info.sessions],
+					navigableSessions,
+					navigable: navigableSessions.length > 0,
+					defaultSessionId,
+					lastAt: info.lastAt,
+				}
+			})
+
 			// 站在哪棵上：取当前会话最深的那个节点所属的那棵。
 			// 这条会话一轮都还没有（刚 fork / 刚新建）就站在它**将要挂上去**的地方：
 			// 认领过的看剪点，否则看挂载点 —— 不然刚开的分支在说第一句话之前会先显示成旧树。
@@ -2422,6 +2747,7 @@ window.__ModuleLoader__.load({
 					expanded: foldOptions.expanded,
 					collapsed: foldOptions.collapsed,
 					collapseAll: foldOptions.collapseAll,
+					expandAllNodes: foldOptions.expandAllNodes,
 					focusMode: foldOptions.focusMode,
 				})
 			}
@@ -2544,7 +2870,7 @@ window.__ModuleLoader__.load({
 			const columnBudget = foldOptions && Number.isFinite(foldOptions.maxBranchColumns) ? foldOptions.maxBranchColumns : 0
 			// 只要存在用户显式展开的分支，列预算就不收口：否则一折回某条，
 			// 别的已展开分支会被自动折掉，看起来就像“直接收起所有分支”。
-			const skipBudget = foldOptions && (foldOptions.expandAll === true || (foldOptions.expanded instanceof Set && foldOptions.expanded.size > 0))
+			const skipBudget = foldOptions && (foldOptions.expandAll === true || foldOptions.expandAllNodes === true || (foldOptions.expanded instanceof Set && foldOptions.expanded.size > 0))
 			if (skipBudget !== true && columnBudget > 0 && maxColumn > columnBudget) {
 				while (maxColumn > columnBudget) {
 					let pick
@@ -2595,7 +2921,123 @@ window.__ModuleLoader__.load({
 				maxDepth = Math.max(maxDepth, node.depth)
 				maxColumn = Math.max(maxColumn, node.column || 0)
 			}
-			return { nodes, maxDepth, maxColumn, owner: mine.key, allBranchKeys: root.allBranchKeys || [] }
+			// 当前这棵树的树归属键。剪开的树用树自己的 key，不再和旧树共用 `root:<会话>`；
+			// allTrees 已经在过滤前算好，不需要跟着改。
+			root.key = treeKeyOf(mine.key)
+			return {
+				nodes,
+				maxDepth,
+				maxColumn,
+				owner: mine.key,
+				treeKey: root.key,
+				allTrees,
+				allBranchKeys: root.allBranchKeys || [],
+				// 当前脊柱（根 → 本树最后一次提问）落在哪条会话上。根节点点击生成分支摘要时
+				// 会把它排在最前；rail 也用它把脊柱分支的名字挂到根节点的提示上。
+				spineKey: spineAt === undefined ? undefined : spineAt.key,
+				spineSessionId: spineAt === undefined ? undefined : spineAt.session.id,
+			}
+		}
+
+		/**
+		 * 全森林的树级描述（不建图，只按树归属键分组）。
+		 *
+		 * Rail 只把**当前树**的会话喂给 buildGraph；别的树不能混进当前树的图里，
+		 * 否则它们会变成当前根节点下的隐藏分支，点一下还会跳到别的会话。
+		 * 这里给森林选择器提供"还有哪些树"，当前树仍以 buildGraph 的 allTrees 为准
+		 * （那里才有剪开树 / 前缀 / 认领的完整信息）。
+		 * @param sessions - 本 cwd 下全部可见会话
+		 * @param groupOf - 合并登记表
+		 * @returns {Array<{key,rootSessionId,sessions,navigableSessions,navigable,defaultSessionId,lastAt}>}
+		 */
+		function forestTrees(sessions, groupOf) {
+			const byId = indexOf(sessions)
+			const groups = new Map()
+			for (const session of sessions) {
+				if (session === undefined || session === null || typeof session.id !== 'string') continue
+				const treeId = treeOf(byId, groupOf, session.id)
+				if (typeof treeId !== 'string' || treeId === '') continue
+				let group = groups.get(treeId)
+				if (group === undefined) {
+					group = { treeId, sessions: [], defaultSessionId: treeId, lastAt: 0 }
+					groups.set(treeId, group)
+				}
+				group.sessions.push(session.id)
+				let latest = -1
+				for (const entry of session.turns || []) {
+					if (entry === undefined || entry === null || entry.inherited === true || entry.rewound === true) continue
+					const at = Number.isFinite(entry.time) ? entry.time : 0
+					if (at > latest) latest = at
+				}
+				if (latest >= 0 && latest >= group.lastAt) {
+					group.lastAt = latest
+					group.defaultSessionId = session.id
+				}
+			}
+			return [...groups.values()].map((group) => {
+				const navigableSessions = group.sessions.filter((id) => {
+					const session = byId.get(id)
+					return (session.turns || []).some((entry) => entry !== undefined && entry !== null && entry.inherited !== true && entry.rewound !== true)
+				})
+				return {
+					key: rootKeyOf(group.treeId),
+					rootSessionId: group.treeId,
+					sessions: group.sessions,
+					navigableSessions,
+					navigable: navigableSessions.length > 0,
+					defaultSessionId: navigableSessions.includes(group.defaultSessionId) ? group.defaultSessionId : (navigableSessions[0] || group.treeId),
+					lastAt: group.lastAt,
+				}
+			})
+		}
+
+		/**
+		 * 顶部快捷树图标的固定顺序。
+		 *
+		 * 和 dsh-wide-dock 的 rail 快捷键同一套规则：槽位是**本 boot 第一次看到这棵树**
+		 * 的顺序，活动 / 切树 / 收藏都不改变槽位；当前树只保证在列表里，不置顶。
+		 * 超过上限时按最后活动时间淘汰最久没动的那棵，当前树永远保留。
+		 * @param trees - 全部可打开树（带 key / lastAt）
+		 * @param membership - 除当前树外要常驻的树键（收藏、最近打开）
+		 * @param currentKey - 当前树键；为空时不特殊照顾
+		 * @param max - 常驻上限
+		 * @param slots - 跨渲染共享的槽位表；函数只给没见过的树补槽位
+		 * @returns 已排序的树对象，最多 max 个
+		 */
+		function orderForestQuick(trees, membership, currentKey, max, slots) {
+			const list = Array.isArray(trees) ? trees.filter((tree) => tree !== undefined && tree !== null && typeof tree.key === 'string') : []
+			const byKey = new Map(list.map((tree) => [tree.key, tree]))
+			const seen = slots instanceof Map ? slots : new Map()
+			let next = 0
+			for (const value of seen.values()) if (Number.isFinite(value) && value >= next) next = value + 1
+			for (const tree of list) if (!seen.has(tree.key)) seen.set(tree.key, next++)
+			const rows = []
+			const add = (key) => {
+				const tree = byKey.get(key)
+				if (tree !== undefined && !rows.includes(tree)) rows.push(tree)
+			}
+			add(currentKey)
+			for (const key of Array.isArray(membership) ? membership : []) add(key)
+			const slotOf = (tree) => {
+				const slot = seen.get(tree.key)
+				return Number.isFinite(slot) ? slot : Number.MAX_SAFE_INTEGER
+			}
+			const bySlot = (left, right) => slotOf(left) - slotOf(right) || (left.key < right.key ? -1 : 1)
+			rows.sort(bySlot)
+			const limit = Number.isFinite(max) ? Math.max(1, Math.floor(max)) : 1
+			if (rows.length > limit) {
+				const current = rows.find((tree) => tree.key === currentKey)
+				const others = rows.filter((tree) => tree !== current)
+				// 最久没活动的最先淘汰；时间相同按 key，结果不随输入顺序抖。
+				others.sort((left, right) => (left.lastAt || 0) - (right.lastAt || 0) || (left.key < right.key ? -1 : 1))
+				const keep = current === undefined ? limit : limit - 1
+				const survivors = others.slice(-keep)
+				rows.length = 0
+				if (current !== undefined) rows.push(current)
+				rows.push(...survivors)
+				rows.sort(bySlot)
+			}
+			return rows
 		}
 
 		/**
@@ -2904,7 +3346,10 @@ window.__ModuleLoader__.load({
 			const focusRow = anchor !== undefined && anchor !== null && depthRow.has(anchor.depth) ? depthRow.get(anchor.depth) : 0
 			const fallback = Math.min(Math.max(0, focusRow - Math.floor(requested / 2)), maxStart)
 			const raw = Number.isFinite(source.start) ? Math.trunc(source.start) : fallback
-			const start = liftStartForHeads(list, depthRow, Math.min(Math.max(0, raw), maxStart), viewportRows)
+			const anchored = Math.min(Math.max(0, raw), maxStart)
+			// 滚轮已经在移动窗口时不要再把顶行往上提：分支头补位只服务于"刚打开窗口"，
+			// 否则展开全部节点后每一行都能把窗口拉回分支头，滚轮看起来完全不动。
+			const start = source.lift === false ? anchored : liftStartForHeads(list, depthRow, anchored, viewportRows)
 			const rowOf = new Map()
 			const shown = new Set()
 			for (const node of list) {
@@ -2927,7 +3372,7 @@ window.__ModuleLoader__.load({
 			const depthRow = new Map(depths.map((depth, at) => [depth, at]))
 			const focusRow = anchor !== undefined && anchor !== null && depthRow.has(anchor.depth) ? depthRow.get(anchor.depth) : 0
 			const plan = windowPlan(Object.assign({}, options || {}, { totalRows: depths.length, focusRow }))
-			const start = liftStartForHeads(list, depthRow, plan.viewportStart, plan.viewportRows)
+			const start = options && options.lift === false ? plan.viewportStart : liftStartForHeads(list, depthRow, plan.viewportStart, plan.viewportRows)
 			const rowOf = new Map()
 			const shown = new Set()
 			for (const node of list) {
@@ -3453,6 +3898,9 @@ window.__ModuleLoader__.load({
 		 */
 		const STAR_COLOR = '#ffd43b'
 
+		/** 树根节点的默认收藏色：普通收藏仍是黄色，树根单独用绿色。 */
+		const TREE_ROOT_FAVORITE = '#3fb950'
+
 		/**
 		 * 算对比度用的参考底色。
 		 *
@@ -3590,8 +4038,9 @@ window.__ModuleLoader__.load({
 		// 收藏和「角色」（普通/当前/压缩/空）**正交** —— 它不是第五种节点，而是盖在任何一种
 		// 节点上的一层记号，所以它既不进 ROLES，也不进 THEME / 设置卡。
 		// （进了 THEME 就得在设置里给它配颜色和形状，而"收藏"的意思本来就钉死在
-		//  "黄色五角星"这四个字上，可配等于可改坏。test-highlight 用例 15 那条
-		//  「THEME 的每个键都要在设置里露面」的不变式也就自然保住了。）
+		//  "黄色五角星"这四个字上，可配等于可改坏。唯一的例外是树根节点：它没有
+		//  父路径，默认用绿色，和普通轮区分开；普通收藏仍是黄色。
+		//  test-highlight 用例 15 那条「THEME 的每个键都要在设置里露面」的不变式也就自然保住了。）
 
 		/**
 		 * 五角星的顶点。外接圆半径 0.5（顶格），内角半径按正五角星的 1/φ² ≈ 0.382 收进去。
@@ -5039,7 +5488,7 @@ window.__ModuleLoader__.load({
 		function installDiagnostics(facts) {
 			if (typeof window === 'undefined') return
 			window.__dshTree = () => {
-				const { current, cwd, activeTurn, radiusText, view, dotBase, laneSpacing, tuned, settings, picked, nodes, archived, sessionCount, sidebar, browse, browseKey, scrollRow } = facts
+				const { current, cwd, activeTurn, radiusText, view, dotBase, laneSpacing, tuned, settings, picked, nodes, archived, sessionCount, sidebar, browse, browseKey, scrollRow, expanded, collapsed, wheelMode, windowRows } = facts
 				return {
 					当前会话: current,
 					// 侧栏一棵都没折时先看这行：认出 0 行 = 宿主的行结构变了（sidebar.js 的 sessionIdOf 认不出来）
@@ -5048,6 +5497,7 @@ window.__ModuleLoader__.load({
 					滑到第几轮: activeTurn,
 					显示范围: radiusText,
 					浏览态: browse === true ? `是，焦点 ${browseKey || '无'}，窗口滚 ${scrollRow || 0}` : '否（跟聊天当前轮）',
+					滚轮态: `${wheelMode === true ? '是' : '否'} / 窗口 ${windowRows} 行 / 起 ${view.viewportStart} / 总 ${view.totalRows}`, 
 					藏起几行: `上 ${view.topHidden} / 下 ${view.bottomHidden}`,
 					尺寸: `点 ${dotBase}px / 列间距 ${laneSpacing}px（实际列距 = 列间距 + 最宽形状）`,
 					设置: `行间距=${tuned.rowSpacing} 行数=${tuned.visibleDepth} 点=${tuned.dotSize} 列间距=${tuned.laneSpacing} 图标=${tuned.iconSize} 可写=${settings.writable} 状态=${settings.status} 模式=${settings.mode}`,
@@ -5061,6 +5511,8 @@ window.__ModuleLoader__.load({
 					节点: nodes
 						.filter((node) => node.entry !== undefined)
 						.map((node) => `#${node.no} ${shortId(node.session.id)}轮${node.entry.turn} ${node.active ? '蓝' : '白'} 列${node.column}深${node.depth}`),
+					展开分支: expanded instanceof Set ? [...expanded] : [],
+					收起分支: collapsed instanceof Set ? [...collapsed] : [],
 					归档: [...archived].map(shortId),
 					列表里有几条会话: sessionCount,
 				}
@@ -5082,6 +5534,151 @@ window.__ModuleLoader__.load({
 		 *
 		 * 这里是插件与"宿主 DOM / 宿主服务"的全部接触面。宿主改了版式，先来这儿找。
 		 */
+
+		/**
+		 * 每个工作区最近一次成功的大纲。切换工作区时先拿它画，再后台重拉。
+		 *
+		 * 只缓存成功结果、不缓存 error；LRU 上限防止长时间开很多工作区把内存吃满。
+		 * 这里缓存的是**整份 /outlines**，不是图：图仍按当前会话 / 焦点 / 设置现建，
+		 * 这样切回来不会先空一屏等日志重读。
+		 */
+		const OUTLINES_CACHE_LIMIT = WORKSPACE_RECENT_MAX
+		const outlinesCache = new Map()
+
+		/**
+		 * 记住一个工作区的大纲。
+		 * @param cwd - 工作目录
+		 * @param body - `/outlines` 的成功响应
+		 * @returns 盖好 cwd 的副本；不缓存时 undefined
+		 */
+		function rememberOutlines(cwd, body) {
+			if (typeof cwd !== 'string' || cwd === '' || body === null || typeof body !== 'object' || body.error !== undefined) return undefined
+			const tagged = tagOutlines(body, cwd)
+			outlinesCache.delete(cwd)
+			outlinesCache.set(cwd, tagged)
+			while (outlinesCache.size > OUTLINES_CACHE_LIMIT) {
+				const oldest = outlinesCache.keys().next().value
+				if (oldest === undefined) break
+				outlinesCache.delete(oldest)
+			}
+			return tagged
+		}
+
+		/**
+		 * 取一个工作区上次成功的大纲；命中时把它移到 LRU 末尾。
+		 * @param cwd - 工作目录
+		 * @returns 大纲或 undefined
+		 */
+		function cachedOutlines(cwd) {
+			if (typeof cwd !== 'string' || cwd === '') return undefined
+			const hit = outlinesCache.get(cwd)
+			if (hit === undefined) return undefined
+			outlinesCache.delete(cwd)
+			outlinesCache.set(cwd, hit)
+			return hit
+		}
+
+		/**
+		 * 缓存里有哪些工作区，最近的在前。
+		 * 设置卡的「重构最近工作区」和 LRU 共用同一份顺序。
+		 * @returns {string[]}
+		 */
+		function cachedOutlinesCwds() {
+			return [...outlinesCache.keys()].reverse()
+		}
+
+		/** 清空大纲缓存（测试用；正常流程靠 LRU）。 */
+		function clearOutlinesCache() {
+			outlinesCache.clear()
+		}
+
+		/**
+		 * 重建最近访问过的若干工作区：逐个重拉 `/outlines`，再按 cwd 补分支摘要。
+		 *
+		 * 按 cwd 分批是因为 `/branch-summaries` 单次最多 200 条，且父子分支必须在同一批里
+		 * 才能算出原生标题。一个工作区通常远小于 200，天然满足。
+		 *
+		 * 不并发：这些请求会一起读日志 / 打模型，排着队反而不会把 host 和模型端同时压死。
+		 * @param options - {model, cwds, onProgress, get, post}；get/post 只给测试注入
+		 * @returns {{workspaces, sessions, updated, failed, failedWorkspaces}}
+		 */
+		async function backfillRecentWorkspaces(options = {}) {
+			const model = typeof options.model === 'string' ? options.model : ''
+			const get = typeof options.get === 'function' ? options.get : getJson
+			const post = typeof options.post === 'function' ? options.post : postJson
+			const onProgress = typeof options.onProgress === 'function' ? options.onProgress : undefined
+			const explicit = Array.isArray(options.cwds)
+			const supplied = explicit ? options.cwds.filter((cwd) => typeof cwd === 'string' && cwd !== '') : []
+			let cwds = (explicit ? supplied : [...new Set([...cachedOutlinesCwds(), ...readRecentWorkspaces()])]).slice(0, WORKSPACE_RECENT_MAX)
+			const result = { workspaces: 0, sessions: 0, updated: 0, failed: 0, failedWorkspaces: 0, aborted: false }
+			// 记录不足 15 个时，用一次全量大纲按最近活动补足。只在按钮触发时做，别放进渲染路径。
+			if (!explicit && cwds.length < WORKSPACE_RECENT_MAX) {
+				try {
+					if (onProgress !== undefined) onProgress({ stage: 'discover', cwd: '', index: 0, total: 1 })
+					const body = await get('/outlines', { cwd: '' }, { timeoutMs: 120000 })
+					const latest = new Map()
+					for (const session of (body && body.sessions) || []) {
+						if (session === null || typeof session !== 'object' || typeof session.cwd !== 'string' || session.cwd === '') continue
+						const turns = Array.isArray(session.turns) ? session.turns : []
+						let at = Number.isFinite(session.createdAt) ? session.createdAt : 0
+						for (const turn of turns) if (turn !== null && Number.isFinite(turn.time) && turn.time > at) at = turn.time
+						if (!latest.has(session.cwd) || at > latest.get(session.cwd)) latest.set(session.cwd, at)
+					}
+					const discovered = [...latest.entries()].sort((left, right) => right[1] - left[1]).map(([cwd]) => cwd)
+					for (const cwd of discovered) {
+						if (cwds.length >= WORKSPACE_RECENT_MAX) break
+						if (!cwds.includes(cwd)) cwds.push(cwd)
+					}
+				} catch (error) {
+					warn('发现最近工作区失败，只补已有记录', error)
+				}
+			}
+			const completed = []
+			for (let i = 0; i < cwds.length; i += 1) {
+				const cwd = cwds[i]
+				try {
+					if (onProgress !== undefined) onProgress({ stage: 'outlines', cwd, index: i, total: cwds.length })
+					const body = await get('/outlines', { cwd }, { timeoutMs: 60000 })
+					rememberOutlines(cwd, body)
+					completed.push(cwd)
+					const ids = ((body && body.sessions) || []).map((item) => item.id).filter((id) => typeof id === 'string' && id !== '')
+					result.workspaces += 1
+					result.sessions += ids.length
+					if (ids.length > 0) {
+						if (onProgress !== undefined) onProgress({ stage: 'summaries', cwd, index: i, total: cwds.length, count: ids.length })
+						const out = await post('/branch-summaries', { sessions: ids, model, warm: true, maxFailures: 3 }, { timeoutMs: 180000 })
+						result.updated += Array.isArray(out.updated) ? out.updated.length : 0
+						result.failed += Array.isArray(out.failed) ? out.failed.length : 0
+						// host 连续失败提前收尾：别再拿同一个挂掉的模型去试后面的工作区。
+						if (out.aborted === true) {
+							result.aborted = true
+							result.abortReason = typeof out.reason === 'string' ? out.reason : '模型连续失败'
+							break
+						}
+					}
+				} catch (error) {
+					result.failedWorkspaces += 1
+					// 客户端请求超时说明 host 或模型已经卡住；别再把剩下的工作区挨个试一遍。
+					if (String((error && error.message) || error).includes('请求超时')) {
+						result.aborted = true
+						result.abortReason = '请求超时'
+						warn(`重构工作区超时，提前停止：${cwd}`, error)
+						break
+					}
+					warn(`重构工作区失败：${cwd}`, error)
+				}
+			}
+			// 补全过的工作区也算“已记录”，否则设置卡会一直停在旧数字（比如只访问过 3 个）。
+			// 按旧→新写回，让最终列表仍是最近→旧。
+			for (const cwd of [...completed].reverse()) writeRecentWorkspace(cwd)
+			// 上面逐个 remember 会把 LRU 顺序搅成“处理顺序”；按旧→新的顺序再 touch 一遍，
+			// 让最近的仍排在最后。这样设置卡统计的“最近访问”和真正的访问顺序一致。
+			for (const cwd of [...cwds].reverse()) cachedOutlines(cwd)
+			if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof Event === 'function') {
+				window.dispatchEvent(new Event(OUTLINES_REFRESH_EVENT))
+			}
+			return result
+		}
 
 		/**
 		 * 藏掉宿主自带的轮次导轨（否则两条叠一起谁也看不清）。
@@ -5538,7 +6135,7 @@ window.__ModuleLoader__.load({
 		 * @returns 大纲，还没到就是 undefined
 		 */
 		function useOutlines(cwd, listState, nonce) {
-			const [data, setData] = react.useState(undefined)
+			const [data, setData] = react.useState(() => cachedOutlines(cwd))
 			const [again, setAgain] = react.useState(0)
 			const stamp = listStamp(listState)
 			// 有会话从"在跑"变成"跑完"：跑完那一刻列表先变、日志后落盘，紧跟着的那次重拉可能
@@ -5554,6 +6151,9 @@ window.__ModuleLoader__.load({
 			}, [runningNow])
 			react.useEffect(() => {
 				if (!cwd) return undefined
+				// 切回来先拿上次的大纲画，别让用户盯着一屏空白等 host 重读日志。
+				const cached = cachedOutlines(cwd)
+				if (cached !== undefined) setData(cached)
 				let alive = true
 				const timer = setTimeout(() => {
 					getJson('/outlines', { cwd })
@@ -5562,13 +6162,17 @@ window.__ModuleLoader__.load({
 							adoptLabels(body && body.labels) // 标注以宿主为准，本地只是缓存
 							// 盖上"这是哪个目录的"：拉取期间保留旧数据，Rail 靠这个字段分清手里那份是不是当前目录的
 							// （切目录后、新数据到之前拿旧目录的树顶着，就是"另一组对话了树还是原来的"）。
-							setData(tagOutlines(body, cwd))
+							writeRecentWorkspace(cwd)
+							const next = rememberOutlines(cwd, body)
+							if (next !== undefined) setData(next)
 						})
 						.catch((error) => {
 							warn('拉大纲失败，树停在上一帧', error)
-							// 拉不到也要让界面知道为什么：以前这里静悄悄，整条树直接消失。
-							// 出错那份也盖上目录：旧目录的数据带着新目录的错，Rail 才知道该报错而不是顶旧树。
-							if (alive) setData((previous) => tagOutlines(Object.assign({}, previous || { sessions: [] }, { error: String((error && error.message) || error) }), cwd))
+							// 有缓存就把上次的大纲留着，别用一份空树把可用画面盖掉；
+							// 没有缓存时仍按老规矩把错误摊到界面上。
+							if (!alive) return
+							if (cachedOutlines(cwd) !== undefined) return
+							setData((previous) => tagOutlines(Object.assign({}, previous || { sessions: [] }, { error: String((error && error.message) || error) }), cwd))
 						})
 				}, 120)
 				return () => {
@@ -6331,7 +6935,7 @@ window.__ModuleLoader__.load({
 		 * 设置项总表 + 设置 store。
 		 *
 		 * **加一项设置只动三个地方**：host 的 SETTINGS_SCHEMA、这里的 FIELDS、以及（外观类的）SHAPE_ROWS / INK_ROWS。
-		 * 卡片和 store 都是按表渲染的，不用改。
+		 * 标量项还要在 `SETTING_SECTIONS` 里归组；卡片和 store 都按表渲染，不用改渲染代码。
 		 */
 
 		/** 占位带子的档位：0..600px，每档 20。 */
@@ -6701,11 +7305,20 @@ window.__ModuleLoader__.load({
 				hint: '开启时从根到本树最后一次提问固定占最右列；关闭后按焦点链 / 同会话延续选主干，点侧枝时右缘会跟着变。' },
 			{ field: 'showTopicBoundary', kind: 'switch', label: '显示话题边界', fallback: true, accept: (value) => typeof value === 'boolean',
 				hint: '画话题切换处的折痕和断边；关掉后整棵树按一条连续对话链画。' },
+			{ field: 'autoRootIcon', kind: 'switch', label: '自动采用主对话首字', fallback: true, accept: (value) => typeof value === 'boolean',
+				hint: '没有单独设置图标的树，自动用主对话标题的第一个字当根节点图标；单树手填的图标、全局根节点的 Unicode / 图片优先。' },
 			// 摘要文字的来源：默认 prompt（用户提问首句）；hdl 是 CA-slim 的 turn_hdl；
 			// 其它字符串是第三方插件用 sessionForestSummaries 注册的 provider id。
 			{ field: 'summarySource', kind: 'text', label: '轮摘要来源', fallback: SUMMARY_SOURCE_DEFAULT,
 				accept: (value) => typeof value === 'string' && value.trim() !== '',
+				placeholder: 'prompt / hdl / provider id',
 				hint: 'prompt = 用户提问首句（默认）；hdl = CA 轮要旨；其它值 = 摘要插件注册的 provider id。' },
+			// 点树根时重生成森林摘要和原生标题。空 = 沿用宿主给这条会话命名时的模型；
+			// 也可以指定本地模型（provider/model）。候选项来自 host 的 /models。
+			{ field: 'branchSummaryModel', kind: 'model', label: '分支摘要模型', fallback: '',
+				accept: (value) => typeof value === 'string',
+				placeholder: '留空 = 会话命名模型；例如 ollama/qwen2.5',
+				hint: '点根节点时，为有变动的分支重生成会话名。留空 = 沿用会话命名模型；也可以填本地模型的 provider/model。' },
 			// 旧字段只占 schema 位置，不参与 UI；避免旧 profile 让宿主因未知字段拒绝加载。
 			{ field: 'rowHeight', kind: 'legacy', fallback: 13, accept: (value) => Number.isFinite(value), hint: '' },
 			{ field: 'laneWidth', kind: 'legacy', fallback: 17, accept: (value) => Number.isFinite(value), hint: '' },
@@ -6730,6 +7343,40 @@ window.__ModuleLoader__.load({
 				{ field: row.color, kind: 'color', label: `${row.label}颜色`, fallback: THEME[row.color], accept: isHex, hint: '' },
 				{ field: row.line, kind: 'line', label: `${row.label}线型`, fallback: THEME[row.line], accept: isLine, hint: '' },
 			]),
+		]
+
+		/**
+		 * 设置卡的分类。顺序就是卡片里的顺序：
+		 * · `fields` 里的标量项按顺序排进两列网格（`min` 是每格的最小宽度）；
+		 * · `layout: 'shape' / 'special' / 'ink'` 的组由各自的整行控件画，不吃 `fields`。
+		 *
+		 * 分类用分割线隔开，同一组里的参数尽量并排 —— 调密度时行间距、列间距、
+		 * 节点直径、图标字号就在同一屏，不用在十几行里上下找。
+		 */
+		const SETTING_SECTIONS = [
+			{
+				key: 'scale', title: '尺度与间距', min: 260,
+				hint: '行 / 列间距与节点、图标尺寸放在同一组；实际行高 = 行间距 + 节点直径，实际列距 = 列间距 + 最宽形状的宽度。',
+				fields: ['rowSpacing', 'laneSpacing', 'dotSize', 'iconSize'],
+			},
+			{
+				key: 'window', title: '窗口与滚动', min: 260,
+				hint: '一次显示多少行、最多展开多少列、滚轮一次走多远，以及给树留多宽的带子。',
+				fields: ['visibleDepth', 'maxBranchColumns', 'wheelStep', 'railBand'],
+			},
+			{
+				key: 'interaction', title: '提示与交互', min: 260,
+				hint: '悬停提示的节奏，以及侧栏折叠、右缘固定、话题边界、根节点首字这四个开关。',
+				fields: ['tipDelay', 'tipOpacity', 'sidebarFold', 'pinCurrentPath', 'showTopicBoundary', 'autoRootIcon'],
+			},
+			{
+				key: 'summary', title: '摘要与命名', min: 280,
+				hint: '树上摘要取哪一层文字，以及点根节点重命名时用哪个模型；最近工作区在下面单独重建。',
+				fields: ['summarySource', 'branchSummaryModel'],
+			},
+			{ key: 'shape', title: '压缩与摘要形状', layout: 'shape', hint: '每行三层：CSS 形状打底，Unicode 覆盖优先级更高，图片再盖住前两者；清空覆盖就退回下一层。' },
+			{ key: 'special', title: '特殊形状', layout: 'special', fields: ['favoriteTintOnly'], hint: '空节点、根节点和默认收藏图标不是压缩状态，但同样可以挑形状 / Unicode / 图片。' },
+			{ key: 'ink', title: '颜色与线型', layout: 'ink', min: 280, hint: '颜色和线型画在节点形状的轮廓上；图片形状没有轮廓，线型对它不生效。' },
 		]
 
 		/**
@@ -7416,6 +8063,93 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
+		 * 根节点图标的直接填字框：从 tip 上填一个 Unicode 符号或汉字，
+		 * 不用先去设置卡里把它变成某个预设形状。
+		 *
+		 * 存的值仍然是形状值（`char:<字>`），所以和导轨、森林条、设置卡共用一套画法；
+		 * 清空输入框写空串 = 恢复默认根节点形状。
+		 *
+		 * ⚠️ 两条和 FavIconRow 里的「字」框完全相同的规矩，别合并成一条：
+		 *   1. **不能挂 maxLength**：中文输入法先把拼音打进框里，拼音长度和汉字数不是一回事，
+		 *      截断拼音会让字根本打不出来。上限在拼字落地后按码点裁（见 clampGlyph）。
+		 *   2. **拼字中途不许写存储**：每次 onChange 都写会触发整条导轨重画，候选会被冲掉。
+		 *      所以有本地草稿 + compositionstart/end 两道闸。
+		 *
+		 * @param props - `{value, onPick, onHold, onDrop}`；value 是形状值
+		 * @returns 输入框元素
+		 */
+		function TreeIconField(props) {
+			const rawValue = typeof props.value === 'string' ? props.value : ''
+			const stored = rawValue.startsWith(CUSTOM) ? rawValue.slice(CUSTOM.length) : ''
+			const [draft, setDraft] = react.useState(null)
+			const [held, setHeld] = react.useState(false)
+			const composing = react.useRef(false)
+			const guard = useFocusGuard(held)
+			const canHover = useHover()
+			// 拼字落地后才裁、才写。空串（或只剩空白）= 恢复默认。
+			const land = (raw) => {
+				const cut = clampGlyph(raw)
+				const next = cut.trim() === '' ? '' : cut
+				setDraft(next)
+				if (typeof props.onPick === 'function') props.onPick(next === '' ? '' : CUSTOM + next)
+			}
+			const clearHint = props.auto === true
+				? '清空输入框后由「自动采用主对话首字」接管'
+				: '清空输入框恢复默认形状'
+			return h('input', Object.assign({}, guard.props, {
+				type: 'text',
+				value: draft === null ? stored : draft,
+				placeholder: 'Unicode / 汉字',
+				title: '直接输入 Unicode 符号或汉字作为根节点图标；' + clearHint,
+				'aria-label': '根节点图标',
+				spellCheck: false, autoCapitalize: 'off', autoCorrect: 'off',
+				style: {
+					flex: '1 1 auto', minWidth: 0, height: '24px', boxSizing: 'border-box',
+					background: C.input, color: C.text, textAlign: 'center', padding: '0 4px',
+					borderWidth: '1px', borderStyle: 'solid', borderColor: C.line, borderRadius: '5px',
+					outline: 'none', font: 'inherit',
+					// 和 NameField / FavIconRow 同一条 iOS 规矩：小于 16px 的输入框一聚焦就把整页放大
+					fontSize: canHover ? '11px' : '16px',
+				},
+				onClick: (event) => event.stopPropagation(),
+				onDoubleClick: (event) => event.stopPropagation(),
+				onFocus: () => {
+					setHeld(true)
+					if (typeof props.onHold === 'function') props.onHold()
+				},
+				onBlur: (event) => {
+					composing.current = false
+					setDraft(null) // 交还给存起来的值，省得草稿和真值各说各话
+					setHeld(false)
+					guard.props.onBlur(event)
+					if (typeof props.onDrop === 'function') props.onDrop()
+				},
+				onKeyDown: (event) => {
+					event.stopPropagation()
+					if (isComposingKey(event, composing.current)) return
+					if (event.key === 'Enter' || event.key === 'Escape' || event.key === 'Tab') {
+						setHeld(false)
+						guard.leave()
+						if (typeof event.currentTarget.blur === 'function') event.currentTarget.blur()
+					}
+				},
+				onKeyUp: (event) => event.stopPropagation(),
+				onKeyPress: (event) => event.stopPropagation(),
+				onCompositionStart: () => { composing.current = true },
+				// Chrome 是 compositionend 在前、Firefox 在后，两边都覆盖到。
+				onCompositionEnd: (event) => {
+					composing.current = false
+					land(event.target.value)
+				},
+				onChange: (event) => {
+					const raw = event.target.value
+					if (composing.current) return setDraft(raw)
+					land(raw)
+				},
+			}))
+		}
+
+		/**
 		 * 详情条：鼠标停在某个点上时从旁边平移淡入。
 		 *
 		 * 向左滑出（导轨贴着聊天区右缘，右边没有空间）。常驻挂载，否则过渡播不出来。
@@ -7435,6 +8169,9 @@ window.__ModuleLoader__.load({
 			const [confirming, setConfirming] = react.useState(false)
 			// 名字框里有没有光标。和 `dirty` 一起决定"这张卡现在不许关、也不许换点"。
 			const [typing, setTyping] = react.useState(false)
+			// 根节点图标框里有没有光标。它是直接写存储的，不像名字框有草稿要保；
+			// 但光标在框里时同样不许丢卡片 / 换点，否则字会漏进聊天框。
+			const [treeTyping, setTreeTyping] = react.useState(false)
 			// 灰掉的按钮、小牌子上那些理由全写在 `title` 里，而 **title 在触摸设备上
 			// 永远不会出现**（手指没有"停在上面"这个状态）。iPad 上看到的就成了一个
 			// 按不动、也不说为什么的 ＋ —— 比没有这个按钮更让人发毛。
@@ -7447,6 +8184,7 @@ window.__ModuleLoader__.load({
 				setDraft(null)
 				setNote(null)
 				setTyping(false)
+				setTreeTyping(false)
 			}, [node])
 			// 卡片一收起（双击、点外面、保存），还没按第二下的删除就作废
 			react.useEffect(() => {
@@ -7466,14 +8204,18 @@ window.__ModuleLoader__.load({
 			const dirty = isDirty(draft, text)
 			const starred = shown && (props.favorites || new Set()).has(key)
 			const [favMenu, setFavMenu] = react.useState(false)
-			react.useEffect(() => { if (!shown) setFavMenu(false) }, [shown])
-			react.useEffect(() => { setFavMenu(false) }, [key])
+			// 树图标和收藏图标分开：树图标即使不收藏也一直存在，菜单也不该混在 ☆ 里。
+			const [treeMenu, setTreeMenu] = react.useState(false)
+			react.useEffect(() => { if (!shown) { setFavMenu(false); setTreeMenu(false) } }, [shown])
+			react.useEffect(() => { setFavMenu(false); setTreeMenu(false) }, [key])
+			react.useEffect(() => { if (!expanded) setTreeMenu(false) }, [expanded])
 
 			// 正在改名时，**整张卡锁住**：鼠标走开不关、换点不换。
 			// 否则手一滑划过别的点，刚敲的名字就没了 —— 而它连个"没保存"的提示都来不及给。
 			//
 			// 判据见 keepsCard：光标在框里就算，不必等到真改出不一样的字。
-			const busy = keepsCard(dirty, typing)
+			// 根节点图标框也走同一条：它虽然一敲就存，但卡片一关，后面的字就进聊天框了。
+			const busy = keepsCard(dirty, typing) || treeTyping === true
 			const onLock = props.onLock
 			react.useEffect(() => {
 				if (typeof onLock === 'function') onLock(busy)
@@ -7773,6 +8515,46 @@ window.__ModuleLoader__.load({
 				)),
 			])
 
+			// 树图标：只在树根展开档出现。它独立于收藏，所以用自己的菜单和 treeIcons 表；
+			// 默认项写空串，删除这一条，回到全局根节点形状。
+			const treeIcon = shown && node.root === true && props.treeIcons !== undefined && props.treeIcons !== null ? props.treeIcons[key] : ''
+			const treeCurrent = typeof treeIcon === 'string' && treeIcon !== '' ? treeIcon : defaultStyle
+			const treeIconLine = !shown || !expanded || node.root !== true || typeof props.onTreeIcon !== 'function' ? null : h('div', {
+				key: 'tree-icon',
+				style: { display: 'flex', alignItems: 'center', gap: '7px', width: '100%', marginTop: ROOM + 'px' },
+			}, [
+				h('span', { key: 'label', style: { flex: '0 0 auto', fontSize: '11.5px', color: C.muted } }, '根节点图标'),
+				// 直接填字：不用先翻候选，也不用先去设置卡里改全局根节点形状。
+				// 值仍是 `char:<字>`，所以和候选菜单 / 导轨 / 森林条共用同一套画法。
+				h(TreeIconField, {
+					key: 'text', value: treeIcon, auto: props.autoRootIcon === true,
+					onPick: (value) => props.onTreeIcon(key, value),
+					onHold: () => { setTreeTyping(true); setTreeMenu(false) },
+					onDrop: () => setTreeTyping(false),
+				}),
+				h('button', {
+					key: 'pick', type: 'button', title: '选择这棵树的图标（独立于收藏）', 'aria-label': '选择树图标',
+					onClick: (event) => { event.stopPropagation(); setTreeMenu((open) => !open) },
+					style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '24px', height: '24px', padding: 0, border: '1px solid ' + C.line, borderRadius: '5px', background: 'transparent', cursor: 'pointer' },
+				}, preview(treeCurrent, props.starInk || C.muted, Number.isFinite(props.favoriteIconPx) ? props.favoriteIconPx : 11, false, favShape(treeCurrent))),
+			])
+			const treeMenuNode = !shown || !treeMenu ? null : h('div', {
+				key: 'treemenu',
+				style: Object.assign({ position: 'absolute', right: 0, top: '100%', marginTop: '4px', width: 'auto', maxWidth: '180px', background: tipBg, border: '1px solid ' + C.line, borderRadius: '7px', boxShadow: 'none', padding: '4px', zIndex: 4, display: 'grid', gridTemplateColumns: 'repeat(5, 20px)', gap: '3px', overscrollBehavior: 'contain' }, NO_ZOOM),
+				onClick: (event) => event.stopPropagation(),
+			}, [
+				h('button', {
+					key: 'off', type: 'button', title: '恢复默认树图标', 'aria-label': '恢复默认树图标',
+					onClick: (event) => { event.stopPropagation(); setTreeMenu(false); props.onTreeIcon(key, '') },
+					style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '20px', height: '20px', padding: 0, border: '1px solid ' + C.line, borderRadius: '4px', background: 'transparent', color: C.muted, cursor: 'pointer', font: '14px/1 sans-serif' },
+				}, '×'),
+				...candidates.map((style) => favCell(
+					style,
+					() => { setTreeMenu(false); props.onTreeIcon(key, style) },
+					'树图标：' + style, style === treeIcon,
+				)),
+			])
+
 			return h(
 				'div',
 				{
@@ -7816,6 +8598,8 @@ window.__ModuleLoader__.load({
 				head,
 				noteLine,
 				body,
+				treeIconLine,
+				treeMenuNode,
 				favMenuNode,
 				confirmLine,
 				!shown || !expanded || !merging || dirty ? null : h(MergeList, {
@@ -8273,8 +9057,12 @@ window.__ModuleLoader__.load({
 			name: { color: 'var(--dsw-alias-label-primary)', fontSize: '15px', fontWeight: 600, lineHeight: 1.4 },
 			description: { color: 'var(--dsw-alias-label-tertiary)', fontSize: '13px', lineHeight: 1.5 },
 			chevron: (open) => ({ flex: 'none', color: 'var(--dsw-alias-label-tertiary)', transition: 'transform .16s', transform: open ? 'rotate(180deg)' : 'rotate(0deg)' }),
-			body: { borderTop: '.5px solid var(--dsw-alias-border-l2)', margin: '0 16px', paddingBottom: '8px' },
-			field: { display: 'flex', flexDirection: 'column', gap: '3px', padding: '7px 0' },
+			body: { borderTop: '.5px solid var(--dsw-alias-border-l2)', margin: '0 16px', paddingBottom: '10px' },
+			// 每个标量参数占网格里的一格：标签在左、读数 / 控件在右。
+			// 网格按 260px 起排，宽屏一行两项，窄屏自动退回一项 —— 不再一项占一整行。
+			grid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', columnGap: '20px', alignItems: 'start' },
+			full: { gridColumn: '1 / -1', minWidth: 0 },
+			field: { display: 'flex', flexDirection: 'column', gap: '2px', padding: '5px 0', minWidth: 0 },
 			fieldLine: { display: 'flex', alignItems: 'center', gap: '8px', minHeight: '26px' },
 			stepper: { display: 'flex', alignItems: 'center', gap: '2px', flex: 'none' },
 			stepButton: (on) => ({ width: '22px', height: '24px', padding: 0, font: '13px/1 inherit', color: 'var(--dsw-alias-label-secondary)', background: 'none', borderWidth: '.5px', borderStyle: 'solid', borderColor: 'var(--dsw-alias-border-l4)', borderRadius: '5px', cursor: on ? 'pointer' : 'default', opacity: on ? 1 : 0.5 }),
@@ -8285,6 +9073,12 @@ window.__ModuleLoader__.load({
 			value: { color: 'var(--dsw-alias-label-primary)', fontSize: '13px', fontVariantNumeric: 'tabular-nums' },
 			tag: { border: '.5px solid var(--dsw-alias-border-l4)', borderRadius: '6px', padding: '0 6px', fontSize: '11px', lineHeight: '18px', color: 'var(--dsw-alias-label-secondary)' },
 			reset: { font: 'inherit', color: 'var(--dsw-alias-label-secondary)', cursor: 'pointer', background: 'none', border: 'none', padding: 0, fontSize: '12px', lineHeight: 1.5 },
+			action: (on) => ({
+				height: '26px', padding: '0 10px', font: 'inherit', fontSize: '12px', lineHeight: '1.4',
+				color: 'var(--dsw-alias-label-primary)', background: 'none', cursor: on ? 'pointer' : 'default',
+				borderWidth: '.5px', borderStyle: 'solid', borderColor: 'var(--dsw-alias-border-l4)', borderRadius: '6px',
+				opacity: on ? 1 : 0.55,
+			}),
 			range: (on) => ({ width: '100%', height: '34px', accentColor: 'var(--dsw-alias-brand-primary)', cursor: on ? 'pointer' : 'default' }),
 			// 开关：一条 34×20 的轨道，圆钮左右滑。开着用品牌色，关着用宿主的"压暗"灰。
 			toggle: (checked, on) => ({
@@ -8319,7 +9113,7 @@ window.__ModuleLoader__.load({
 			read: { marginLeft: 'auto', color: 'var(--dsw-alias-label-secondary)', fontVariantNumeric: 'tabular-nums' },
 			pair: { display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' },
 			swatch: (on) => ({ flex: '0 0 56px', height: '26px', padding: 0, border: 'none', background: 'none', cursor: on ? 'pointer' : 'default' }),
-			picks: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' },
+			picks: { display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' },
 			// 最近字符可能 15 个：一行横着放，放不下就横向滚，不把卡片撑成好几行。
 			recent: { display: 'flex', alignItems: 'center', gap: '4px', overflowX: 'auto', minWidth: 0, flex: '1 1 120px', paddingBottom: '2px' },
 			// 形状按钮：里面画的就是那个形状本身，所以按钮上不写任何字
@@ -8339,12 +9133,16 @@ window.__ModuleLoader__.load({
 				borderRadius: '6px', cursor: on ? 'text' : 'default',
 			}),
 			hint: { color: 'var(--dsw-alias-label-tertiary)', margin: 0, fontSize: '12px', lineHeight: 1.5 },
-			// 两组设置之间用一条极淡的分隔线隔开：形状一维、颜色/线型一维，别让用户以为是一张平表。
-			group: { borderTop: '.5px solid var(--dsw-alias-border-l2)', marginTop: '8px', paddingTop: '2px' },
-			groupTitle: { margin: '10px 0 2px', color: 'var(--dsw-alias-label-primary)', fontSize: '12px', fontWeight: 600, letterSpacing: '.02em' },
-			groupHint: { margin: '0 0 4px', color: 'var(--dsw-alias-label-tertiary)', fontSize: '12px', lineHeight: 1.5 },
+			// 分类之间是一条真分割线；标题和说明并在一行，省掉两行竖向留白。
+			divider: { border: 0, borderTop: '.5px solid var(--dsw-alias-border-l2)', margin: '12px 0 0' },
+			group: { marginTop: '2px' },
+			groupHead: { display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: '2px 10px', margin: '10px 0 4px' },
+			groupTitle: { margin: 0, color: 'var(--dsw-alias-label-primary)', fontSize: '12px', fontWeight: 600, letterSpacing: '.02em' },
+			groupHint: { flex: '1 1 260px', margin: 0, color: 'var(--dsw-alias-label-tertiary)', fontSize: '12px', lineHeight: 1.5 },
 			// 某一行的形状选到单字符图标之后，尺寸就紧跟在形状格子后面，不再另起一组。
-			inline: { display: 'flex', alignItems: 'center', gap: '8px', marginTop: '2px' },
+			inline: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '2px' },
+			// 字符 / 图片两种覆盖并到同一行：能并排就并排，放不下再换行。
+			cover: { display: 'flex', alignItems: 'center', gap: '8px 14px', flexWrap: 'wrap', marginTop: '2px' },
 			inlineLabel: { flex: 'none', color: 'var(--dsw-alias-label-secondary)', fontSize: '12px', lineHeight: 1.5 },
 			select: (on) => ({
 				flex: 'none', height: '26px', padding: '0 6px', font: 'inherit', fontSize: '12px',
@@ -8437,6 +9235,9 @@ window.__ModuleLoader__.load({
 			])
 		}
 
+		/** 按字段名查设置项；分类表只存名字，渲染时从 FIELDS 取完整定义。 */
+		const FIELD_BY = new Map(FIELDS.map((spec) => [spec.field, spec]))
+
 		function SettingsCard(props) {
 			const store = props.store || {}
 			const state = useObservable(store) || {}
@@ -8444,6 +9245,18 @@ window.__ModuleLoader__.load({
 			const [open, setOpen] = react.useState(section)
 			const [hover, setHover] = react.useState(false)
 			const [failed, setFailed] = react.useState('')
+			// 「重构最近工作区」的进行状态。补全完成后会把处理过的工作区写回 localStorage。
+			const [backfill, setBackfill] = react.useState({ busy: false, text: '', done: 0, total: 0 })
+			const recentWorkspaces = readRecentWorkspaces()
+			// 「分支摘要模型」的候选项。只读宿主 /models；拿不到就保留手填输入框。
+			const [modelGroups, setModelGroups] = react.useState([])
+			react.useEffect(() => {
+				let live = true
+				Promise.resolve(getJson('/models'))
+					.then((body) => { if (live && body && Array.isArray(body.providers)) setModelGroups(body.providers) })
+					.catch(() => {})
+				return () => { live = false }
+			}, [])
 			const dark = useColorScheme()
 			// 只为一件事：iOS 上聚焦小于 16px 的输入框会把整页放大过去（见 NameField 那条注释）。
 			const canHover = useHover()
@@ -8477,7 +9290,7 @@ window.__ModuleLoader__.load({
 			/** 取一项的当前值：优先本地回显，其次设置，存的认不得就用默认。 */
 			const valueOf = (field) => {
 				if (draft[field] !== undefined) return draft[field]
-				const spec = FIELDS.find((one) => one.field === field)
+				const spec = FIELD_BY.get(field)
 				// 颜色和形状没被亲手改过时，实际画上去的是**方案色**（themeFrom 的规矩），
 				// 这里也得显示方案色 —— 否则色板上写着 A、树上画的是 B，还以为坏了
 				if (spec.kind === 'color' || spec.kind === 'shape') return themeFrom(values, user)[field]
@@ -8568,12 +9381,52 @@ window.__ModuleLoader__.load({
 							: null,
 						h('input', {
 							key: 'i', type: 'text', value: now, disabled: !on, 'aria-label': spec.label,
-							style: S.textInput(on), placeholder: 'prompt / hdl / provider id',
+							style: S.textInput(on), placeholder: spec.placeholder || 'prompt / hdl / provider id',
 							onChange: (event) => setTextDraft((old) => Object.assign({}, old, { [spec.field]: event.target.value })),
 							onBlur: (event) => commit(event.target.value),
 							onKeyDown: (event) => { if (event.key === 'Enter') commit(event.target.value) },
 						}),
 					]),
+				])
+			}
+
+			/** 模型项：一个可手填、也可从宿主模型目录里挑的输入框。 */
+			const modelRow = (spec) => {
+				const draft = textDraft[spec.field]
+				const now = draft === undefined ? String(valueOf(spec.field)) : draft
+				const changed = user[spec.field] === true
+				const id = 'forest-branch-models'
+				const commit = (raw) => {
+					const value = String(raw || '').trim()
+					setTextDraft((old) => { const next = Object.assign({}, old); delete next[spec.field]; return next })
+					if (value === '') clear([spec.field])
+					else put(spec.field, value)
+				}
+				const options = []
+				for (const group of modelGroups) {
+					if (group === null || typeof group !== 'object' || !Array.isArray(group.models)) continue
+					for (const model of group.models) {
+						if (model === null || typeof model !== 'object' || typeof model.id !== 'string') continue
+						const value = `${group.provider}/${model.id}`
+						options.push(h('option', { key: value, value }, `${group.name || group.provider} · ${model.name || model.id}`))
+					}
+				}
+				return h('div', { key: spec.field, style: S.field }, [
+					h('div', { key: 'hd', style: S.fieldLine }, [
+						h('label', { key: 'l', style: S.label, title: spec.hint || spec.label }, spec.label),
+						changed ? h('span', { key: 'g', style: S.tag }, '已修改') : null,
+						changed
+							? h('button', { key: 'r', type: 'button', style: S.reset, disabled: !on, onClick: () => clear([spec.field]) }, '重置')
+							: null,
+						h('input', {
+							key: 'i', type: 'text', value: now, disabled: !on, 'aria-label': spec.label, list: id,
+							style: S.textInput(on), placeholder: spec.placeholder || '',
+							onChange: (event) => setTextDraft((old) => Object.assign({}, old, { [spec.field]: event.target.value })),
+							onBlur: (event) => commit(event.target.value),
+							onKeyDown: (event) => { if (event.key === 'Enter') commit(event.target.value) },
+						}),
+					]),
+					h('datalist', { key: 'dl', id }, options),
 				])
 			}
 
@@ -8758,13 +9611,15 @@ window.__ModuleLoader__.load({
 				const fields = override === undefined ? [spot.shape, spot.char, spot.image] : [spot.shape, spot.char, spot.image, override.field]
 				return h('div', { key: spot.key, style: S.field }, [
 					head(spot.label, '', fields),
-					h('div', { key: 'sh', style: S.inline }, [
-						h('span', { key: 'l', style: S.inlineLabel }, '形状'),
+					// 形状、字号和两种覆盖压进同一块：形状选完紧跟着就是“用多大”，不用再往下找。
+					h('div', { key: 'sh', style: S.inline, role: 'group', 'aria-label': '形状' }, [
 						cssShapes(spot.shape, layers.shape, tint, spot.key === 'empty', spot.extra, iconSizeFor(spot.key)),
+						iconSizeControl(override, isIcon),
 					]),
-					charPicker(spot.char, layers.char),
-					imagePicker(spot.image, layers.image, tint, iconSizeFor(spot.key)),
-					iconSizeControl(override, isIcon),
+					h('div', { key: 'cv', style: S.cover }, [
+						charPicker(spot.char, layers.char),
+						imagePicker(spot.image, layers.image, tint, iconSizeFor(spot.key)),
+					]),
 					h('p', { key: 'p', style: S.hint }, spot.hint),
 				])
 			}
@@ -8809,10 +9664,100 @@ window.__ModuleLoader__.load({
 				])
 			}
 
-			/** 一组设置：标题 + 一句解释 + 若干行。 */
-			const group = (key, title, hint, rows) => h('div', { key: `g-${key}`, style: S.group }, [
-				h('p', { key: 't', style: S.groupTitle }, title),
-				h('p', { key: 'h', style: S.groupHint }, hint),
+			/**
+			 * 补全最近访问过的工作区：重拉大纲 + 按当前模型补分支摘要。
+			 * 真正的请求在 apply.js 的 `backfillRecent` 里；这里只负责按钮状态和进度。
+			 */
+			const runBackfill = () => {
+				if (typeof props.onBackfillRecent !== 'function' || backfill.busy) return
+				setBackfill({ busy: true, text: '正在准备…', done: 0, total: 0 })
+				const progress = (info) => {
+					if (info === undefined || info === null) return
+					const at = `${info.index + 1}/${info.total}`
+					setBackfill({
+						busy: true,
+						done: info.stage === 'discover' ? 0 : info.index + 1,
+						total: info.stage === 'discover' ? 0 : info.total,
+						text: info.stage === 'summaries'
+							? `补摘要 ${at}：${info.cwd}（${info.count} 条分支）`
+							: info.stage === 'discover'
+								? '正在发现最近工作区…'
+								: `重建大纲 ${at}：${info.cwd}`,
+					})
+				}
+				Promise.resolve()
+					.then(() => props.onBackfillRecent(valueOf('branchSummaryModel'), progress))
+					.then((result) => {
+						const done = result || {}
+						const failed = (done.failed || 0) + (done.failedWorkspaces || 0)
+						setBackfill({
+							busy: false,
+							done: 0,
+							total: 0,
+							text: done.aborted
+								? `已中止（${done.abortReason || '模型连续失败'}）：${done.workspaces || 0} 个工作区 / ${done.sessions || 0} 条分支，更新 ${done.updated || 0}，失败 ${failed}`
+								: `完成：${done.workspaces || 0} 个工作区 / ${done.sessions || 0} 条分支，更新 ${done.updated || 0}，失败 ${failed}`,
+						})
+					})
+					.catch((error) => setBackfill({ busy: false, done: 0, total: 0, text: `重构失败：${String((error && error.message) || error)}` }))
+			}
+			const backfillRow = () => {
+				const count = recentWorkspaces.length
+				const disabled = backfill.busy || typeof props.onBackfillRecent !== 'function'
+				return h('div', { key: 'backfill', style: S.field }, [
+					h('div', { key: 'line', style: S.fieldLine }, [
+						h('label', { key: 'l', style: S.label }, backfill.busy
+							? backfill.total > 0
+								? `正在处理 ${backfill.done} / ${backfill.total} 个工作区`
+								: '正在准备最近工作区…'
+							: `已记录 ${count} / ${WORKSPACE_RECENT_MAX} 个工作区`),
+						h('button', {
+							key: 'b', type: 'button', style: S.action(!disabled), disabled,
+							onClick: runBackfill,
+						}, backfill.busy ? '重构中…' : '开始重构'),
+					]),
+					backfill.text !== ''
+						? h('p', { key: 's', style: S.note, role: 'status' }, backfill.text)
+						: count === 0
+							? h('p', { key: 's', style: S.note }, '还没有访问记录；点开始重构会按最近会话活动补足最近 15 个工作区。')
+							: null,
+				])
+			}
+
+			/** 一组标量参数：按分类表里的顺序排进自适应网格，宽屏一行两项。 */
+			const grid = (rows, min) => h('div', {
+				key: 'grid',
+				style: Object.assign({}, S.grid, { gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${min || 260}px), 1fr))` }),
+			}, rows)
+
+			/** 分类表只存字段名；控件类型仍由 FIELDS 的 kind 决定。 */
+			const scalarRows = (one) => (one.fields || []).map((field) => {
+				const spec = FIELD_BY.get(field)
+				if (spec === undefined) return null
+				if (spec.kind === 'range') return row(spec)
+				if (spec.kind === 'text') return textRow(spec)
+				if (spec.kind === 'model') return modelRow(spec)
+				if (spec.kind === 'switch') return flag(spec)
+				return null
+			}).filter((cell) => cell !== null)
+
+			/** 一组设置的正文：标量走网格，形状 / 颜色走自己的整行控件。 */
+			const sectionBody = (one) => {
+				if (one.layout === 'shape') return [grid(SHAPE_ROWS.map(shapeRow), 300)]
+				if (one.layout === 'ink') return [grid(INK_ROWS.map(inkRow), one.min || 280)]
+				const scalar = scalarRows(one)
+				if (one.layout === 'special') return [grid(SPECIAL_SHAPE_ROWS.map(shapeRow), 300), h('div', { key: 'extra' }, scalar)]
+				if (one.key === 'summary') return [grid(scalar, one.min || 280), typeof props.onBackfillRecent === 'function' ? backfillRow() : null]
+				return [grid(scalar, one.min || 260)]
+			}
+
+			/** 一组设置：分割线 + 标题 / 说明同一行 + 内容。 */
+			const group = (one, first, rows) => h('div', { key: `g-${one.key}`, 'data-section': one.key, style: S.group }, [
+				first ? null : h('hr', { key: 'divider', style: S.divider }),
+				h('div', { key: 'hd', style: S.groupHead }, [
+					h('p', { key: 't', style: S.groupTitle }, one.title),
+					h('p', { key: 'h', style: S.groupHint }, one.hint),
+				]),
 				...rows,
 			])
 
@@ -8824,18 +9769,13 @@ window.__ModuleLoader__.load({
 				h('button', { key: 'h', type: 'button', style: S.header, 'aria-expanded': open, onClick: () => setOpen(!open) }, [
 					h('span', { key: 't', style: S.headText }, [
 						h('span', { key: 'n', style: S.name }, '会话森林'),
-						h('span', { key: 'd', style: S.description }, '显示范围、大小，以及压缩形状与已阅状态的配色'),
+						h('span', { key: 'd', style: S.description }, '按尺度、窗口、提示、摘要与形状分组；同类参数并排，调密度不用来回找'),
 					]),
 					h(Chevron, { key: 'c', open }),
 				]),
 				open
 					? h('div', { key: 'b', style: S.body }, [
-							...FIELDS.filter((spec) => spec.kind === 'range' && spec.group !== 'iconSize').map(row),
-							...FIELDS.filter((spec) => spec.kind === 'text').map(textRow),
-							...FIELDS.filter((spec) => spec.kind === 'switch').map(flag),
-							group('shape', '压缩与摘要形状', '每行三层：CSS 形状打底，Unicode 覆盖优先级更高，图片再盖住前两者；清空覆盖就退回下一层。', SHAPE_ROWS.map(shapeRow)),
-							group('special', '特殊形状', '空节点、根节点和默认收藏图标不是压缩状态，但同样可以挑形状 / Unicode / 图片。', SPECIAL_SHAPE_ROWS.map(shapeRow)),
-							group('ink', '颜色与线型', '颜色和线型画在节点形状的轮廓上；图片形状没有轮廓，线型对它不生效。', INK_ROWS.map(inkRow)),
+							...SETTING_SECTIONS.map((one, index) => group(one, index === 0, sectionBody(one))),
 							failed === '' ? null : h('p', { key: 'e', style: S.note, role: 'status' }, `保存失败：${failed}`),
 							on ? null : h('p', { key: 'w', style: S.note, role: 'status' }, `设置暂时不可写（状态 ${state.status || '未连接'}，模式 ${state.mode || '未知'}）。树按默认值画。`),
 						])
@@ -8861,6 +9801,70 @@ window.__ModuleLoader__.load({
 			const item = entry === undefined || entry === null ? {} : entry
 			const label = turnSummaryOf(item, source) || '（没有提问摘要）'
 			return '#' + (no === undefined ? item.turn : no) + ' ' + label
+		}
+
+		/**
+		 * 一条分支在森林视角的摘要。
+		 *
+		 * 这不是原生 session/title：原生标题是“本分支 + 下面各子分支”的子树归纳，
+		 * 用来给宿主侧栏 / 窗口标题；树上每一条分支是平等的，读的是 sidecar 里的
+		 * `branchSummary`。还没生成（老数据 / 刚 fork）才退回原生标题和轮摘要。
+		 * @param item - 分支头节点或会话项
+		 * @param source - 设置的轮摘要来源，只在兜底时用
+		 * @returns 一行分支名
+		 */
+		function branchTitleOf(item, source = SUMMARY_SOURCE_DEFAULT) {
+			const one = item === undefined || item === null ? {} : item
+			const session = one.session === undefined ? one : one.session
+			const branch = session !== undefined && session !== null && typeof session.branchSummary === 'string' ? session.branchSummary.trim() : ''
+			if (branch !== '') return branch
+			const title = session !== undefined && session !== null && typeof session.title === 'string' ? session.title.trim() : ''
+			if (title !== '') return title
+			if (one.entry !== undefined) return foldItemText(one.entry, one.no, source)
+			return session !== undefined && session !== null && typeof session.id === 'string' && session.id !== '' ? session.id : '（未命名分支）'
+		}
+
+		/**
+		 * 取一段文字的第一个 grapheme（用户眼里的一个字）。
+		 *
+		 * 用 `Intl.Segmenter` 而不是 `[...str][0]`：ZWJ 组合 emoji、带变体选择符的符号
+		 * 按码点取会只剩半个。老环境没有 Segmenter 就退回码点。
+		 * @param text - 原文
+		 * @returns 第一个字；空串 / 全是空白时为空串
+		 */
+		function firstGlyphOf(text) {
+			const raw = String(text === undefined || text === null ? '' : text).trim()
+			if (raw === '') return ''
+			try {
+				if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+					const first = [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(raw)][0]
+					return first === undefined ? '' : first.segment
+				}
+			} catch {
+				/* 老环境 / 被裁掉的 Intl：下面按码点兜底 */
+			}
+			return [...raw][0] || ''
+		}
+
+		/**
+		 * 根节点图标最终用哪个形状值。
+		 *
+		 * 优先级：**单树手填 > 全局根节点的 Unicode / 图片 > 自动首字 > 全局根节点形状**。
+		 * 全局那个 Unicode / 图片是用户明确设过的根节点外观，不能被自动首字悄悄盖掉；
+		 * 反过来，全局只设了 CSS 形状时，自动首字就应该顶替它。
+		 * @param title - 主对话标题
+		 * @param options - `{own, auto, globalIcon}`：单树值 / 开关 / 全局根节点生效形状
+		 * @returns 形状值；空串 = 没有自动图标，继续走全局形状
+		 */
+		function rootIconOf(title, options) {
+			const opt = options === undefined || options === null ? {} : options
+			const own = typeof opt.own === 'string' ? opt.own.trim() : ''
+			if (own !== '') return own
+			const globalIcon = typeof opt.globalIcon === 'string' ? opt.globalIcon.trim() : ''
+			if (globalIcon.startsWith(CUSTOM) || globalIcon.startsWith(PICTURE)) return ''
+			if (opt.auto !== true) return ''
+			const glyph = firstGlyphOf(title)
+			return glyph === '' ? '' : CUSTOM + glyph
 		}
 
 		/**
@@ -8891,6 +9895,20 @@ window.__ModuleLoader__.load({
 				style: { position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: '0 0 auto', width: `${width}px`, height: `${size}px`, overflow: 'visible' },
 			}, dot)
 		}
+
+		/** 森林图标：1.5 倍（18 → 27px）。 */
+		const FOREST_ICON = 27
+
+		/** 顶端常驻树图标最多几个；多出来的进弹出列表。 */
+		const TREE_QUICK_MAX = 4
+		// 根节点单击 / 双击判定：等这么久没有第二下才当单击。
+		const ROOT_DOUBLE_MS = 260
+		// boot 级固定槽位：树第一次出现时发一个号，之后活动 / 切树都不改号。
+		const forestSlots = new Map()
+		const TREE_RAIL_COLUMNS = 2
+		const TREE_RAIL_SIZE = 20
+		const TREE_RAIL_GAP = 1
+		const TREE_RAIL_WIDTH = TREE_RAIL_SIZE * TREE_RAIL_COLUMNS + TREE_RAIL_GAP * (TREE_RAIL_COLUMNS - 1)
 
 		/** 树本体。 */
 		function Rail(props) {
@@ -8942,9 +9960,54 @@ window.__ModuleLoader__.load({
 			const [expandedBranches, setExpandedBranches] = react.useState(new Set())
 			// 用户点“折回”的分支根；优先于自动强信号，避免被下一帧重新撑开。
 			const [collapsedBranches, setCollapsedBranches] = react.useState(new Set())
-			// 根节点的整树开关：expand = 完全展开所有分支，collapse = 完全收起所有侧分支。
+			// 根节点的整树开关：expand = 展开所有分支，nodes = 展开全部节点，collapse = 收起所有侧分支。
 			// 用户随后手动点任一分支时清空，回到逐分支记忆。
 			const [allMode, setAllMode] = react.useState(null)
+			// 森林层：悬停预览、单击固定、双击切换“全部树根 / 只当前树”。
+			const [forestOpen, setForestOpen] = react.useState(false)
+			const [forestPinned, setForestPinned] = react.useState(false)
+			const [forestAll, setForestAll] = react.useState(false)
+			const forestTimer = react.useRef(null)
+			const forestRef = react.useRef(null)
+			const forestButtonRef = react.useRef(null)
+			const rootClickTimer = react.useRef(null)
+			// 当前建出来的树属于哪一次 /outlines；最近树只认真实切换，不认悬停和预览。
+			const graphTreeRef = react.useRef(null)
+			const keepForest = () => {
+				if (forestTimer.current !== null) {
+					clearTimeout(forestTimer.current)
+					forestTimer.current = null
+				}
+			}
+			const openForestSoon = () => {
+				keepForest()
+				forestTimer.current = setTimeout(() => {
+					forestTimer.current = null
+					setForestOpen(true)
+				}, tipDelay)
+			}
+			const closeForestSoon = () => {
+				if (forestPinned) return
+				keepForest()
+				forestTimer.current = setTimeout(() => {
+					forestTimer.current = null
+					setForestOpen(false)
+				}, Z.tipLeaveMs)
+			}
+			react.useEffect(() => () => keepForest(), [])
+			react.useEffect(() => {
+				if (!forestPinned) return undefined
+				const onDown = (event) => {
+					const panel = forestRef.current
+					const button = forestButtonRef.current
+					if (panel !== null && panel.contains(event.target)) return
+					if (button !== null && button.contains(event.target)) return
+					setForestOpen(false)
+					setForestPinned(false)
+				}
+				document.addEventListener('pointerdown', onDown, true)
+				return () => document.removeEventListener('pointerdown', onDown, true)
+			}, [forestPinned])
 			// 滚轮进入浏览后，窗口保持 visibleDepth 行，只在完整索引上移动起点。
 			const [wheelMode, setWheelMode] = react.useState(false)
 			// 导航关键节点：最后一次提问、本次点过的节点、最后点开的节点。
@@ -8995,24 +10058,26 @@ window.__ModuleLoader__.load({
 				keepFold()
 				foldTimer.current = setTimeout(() => { foldTimer.current = null; setFoldList(null) }, Z.tipLeaveMs)
 			}
-			const openFold = (node, x, y, pin) => {
+			// anchor / dx 只给「-N 分支标识」用：它的列表项是伪节点，不在 graph 里，
+			// 但列表要贴着父节点重新定位。普通省略段不传，anchor 就是它自己。
+			const openFold = (node, x, y, pin, anchor, dx, dy) => {
 				keepFoldOpen()
 				keepFold()
 				closeAction()
 				dismiss()
 				setFoldPinned(pin === true)
-				setFoldList({ node, x, y })
+				setFoldList({ node, anchor: anchor === undefined ? node : anchor, dx: dx || 0, dy: dy || 0, x, y })
 			}
-			const openFoldSoon = (node, x, y) => {
+			const openFoldSoon = (node, x, y, anchor, dx, dy) => {
 				// 已经开在同一个标识上就保持；换一个标识同样要停够 restMs 才切，
-				// 和节点详情卡共用 restMs / tipLeaveMs。
+				// 和节点详情卡共用 restMs / tipLeaveMs。伪节点每帧都会重建，按 key 比。
 				if (foldPinned) return
-				if (foldList !== null && foldList.node === node) return
+				if (foldList !== null && foldList.node !== undefined && foldList.node.key === node.key) return
 				keepFold()
 				keepFoldOpen()
 				closeAction()
 				dismiss()
-				foldOpenTimer.current = setTimeout(() => { foldOpenTimer.current = null; setFoldPinned(false); setFoldList({ node, x, y }) }, tipDelay)
+				foldOpenTimer.current = setTimeout(() => { foldOpenTimer.current = null; setFoldPinned(false); setFoldList({ node, anchor: anchor === undefined ? node : anchor, dx: dx || 0, dy: dy || 0, x, y }) }, tipDelay)
 			}
 			react.useEffect(() => () => {
 				if (foldTimer.current !== null) clearTimeout(foldTimer.current)
@@ -9106,6 +10171,13 @@ window.__ModuleLoader__.load({
 			const [nonce, setNonce] = react.useState(0)
 			const [echo, setEcho] = react.useState(undefined)
 			const outlines = useOutlines(cwd, listState, nonce)
+			// 设置卡补完最近工作区后会发这个事件；当前树也立刻重拉一次，别等下一次切工作区。
+			react.useEffect(() => {
+				if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
+				const refresh = () => setNonce((value) => value + 1)
+				window.addEventListener(OUTLINES_REFRESH_EVENT, refresh)
+				return () => window.removeEventListener(OUTLINES_REFRESH_EVENT, refresh)
+			}, [])
 			// 服务端答复一到就让位给它；回显只用来填补这一两百毫秒
 			react.useEffect(() => setEcho(undefined), [outlines])
 			/**
@@ -9136,6 +10208,18 @@ window.__ModuleLoader__.load({
 			const favIcons = react.useMemo(() => readFavIcons(), [tick, outlines])
 			// 每个收藏点自己挑的颜色（没改过的不在里面，画默认的那个黄）。同一个 `tick`，理由同上。
 			const favColors = react.useMemo(() => readFavColors(), [tick, outlines])
+			// 树级标注 / 最近树 / 每树最后会话。树图标独立于收藏，所以取消标记后仍保留。
+			const treeIcons = react.useMemo(() => readTreeIcons(), [tick, outlines])
+			const recentTrees = react.useMemo(() => readRecentTrees(), [tick, outlines])
+			const treeSessions = react.useMemo(() => readTreeSessions(), [tick, outlines])
+			// 最近树只在“当前树真的变了”时写：悬停 / 预览 / 折叠都不算打开。
+			react.useEffect(() => {
+				const seen = graphTreeRef.current
+				if (seen === null || seen.current !== current || seen.cwd !== cwd) return
+				writeRecentTree(seen.key)
+				writeTreeSession(seen.key, current)
+				setTick((value) => value + 1)
+			}, [current, cwd, outlines])
 			// 收藏点没挑过图标时用设置里的默认收藏图标（已是合成后的 char: / img: / CSS 值）。
 			const favStyleOf = (key) => favIcons[key] || theme.favoriteShape
 			const favoriteDefault = theme.favoriteShape
@@ -9281,6 +10365,7 @@ window.__ModuleLoader__.load({
 				return () => clearTimeout(timer)
 			}, [flash])
 			react.useEffect(() => () => clearTimeout(restTimer.current), [])
+			react.useEffect(() => () => { if (rootClickTimer.current !== null) clearTimeout(rootClickTimer.current) }, [])
 
 			// 触摸设备上卡片怎么关：戳导轨以外的任何地方。
 			// （鼠标那边靠 onMouseLeave + Z.tipLeaveMs 计时器，手指上没有对应的东西。）
@@ -9356,14 +10441,17 @@ window.__ModuleLoader__.load({
 					}
 				}
 				if (foldList !== null) {
-					const node = byKey.get(foldList.node.key)
+					// 分支 -N 的 foldList.node 是伪节点（不在 graph 里），按 anchor 重新定位；
+					// 省略段没有 anchor 以外的偏移，行为不变。
+					const anchor = foldList.anchor === undefined ? foldList.node : foldList.anchor
+					const node = byKey.get(anchor.key)
 					if (node === undefined || !view.shown.has(node)) {
 						setFoldList(null)
 						setFoldPinned(false)
 					} else {
-						const x = tipXOf.current(node.column)
-						const y = tipYOf.current(tipRowOf.current(node))
-						if (x !== foldList.x || y !== foldList.y) setFoldList({ node, x, y })
+						const x = tipXOf.current(node.column) + (foldList.dx || 0)
+						const y = tipYOf.current(tipRowOf.current(node)) + (foldList.dy || 0)
+						if (x !== foldList.x || y !== foldList.y) setFoldList(Object.assign({}, foldList, { x, y }))
 					}
 				}
 			})
@@ -9401,7 +10489,10 @@ window.__ModuleLoader__.load({
 			//    目录的（useOutlines 拉取期间保留旧数据，图才不闪空）——那份里当然找不到当前会话，
 			//    不能拿它当"当前会话没有轮次"，更不能拿它建图。
 			const fresh = outlines !== undefined && outlines.cwd === cwd
-			const picked = fresh ? conversationOf(visibleTree(outlines.sessions || [], visible), current, shape.groupOf) : []
+			// 森林层需要**全部树**的会话；当前树仍只画 picked，别把别的树塞进 rail。
+			// 先按 visible 选出整个工作区的会话，再由 buildGraph 按归属过滤出当前树。
+			const allSessions = fresh ? visibleTree(outlines.sessions || [], visible) : []
+			const picked = fresh ? conversationOf(allSessions, current, shape.groupOf) : []
 
 			// ⚠️ 新分支会先出现在会话列表里、后出现在 /outlines 里（拉取有 120ms 防抖），
 			//    这中间 picked 是空的。直接 return null 会让整条导轨**整个消失再冒出来**，
@@ -9413,7 +10504,8 @@ window.__ModuleLoader__.load({
 			// graph.js 据此把那条分支的最后一轮标成未读（绿点）。
 			// 「在跑」host 的大纲里有一份（collect.js），但 0.2 宿主的实时状态在会话列表那张表上（withStatus 并进去的）——
 			// 两边取或，开岔路要不要拦、删除要不要带 stopActivity 看的都是它。
-			const marked = picked.map((item) => Object.assign({}, item, {
+			// 整片森林都要带状态：allTrees 在 buildGraph 过滤当前树之前算，别的树也要有运行 / 未读。
+			const marked = allSessions.map((item) => Object.assign({}, item, {
 				completed: (listState.byId[item.id] || {}).completed === true,
 				running: item.running === true || (listState.byId[item.id] || {}).running === true,
 			}))
@@ -9423,7 +10515,9 @@ window.__ModuleLoader__.load({
 			const graphFocus = browse && browseKey !== null ? browseKey : Number.isFinite(activeTurn) ? keyOf(current, activeTurn) : undefined
 			let graph
 			try {
-				graph = picked.length > 0 ? buildGraph(marked, current, cutSet(shape.detached, picked), shape.adopted, treeOfSession(picked, shape.groupOf, current), graphFocus, {
+				const pickedIds = new Set(picked.map((item) => item.id))
+				const currentMarked = marked.filter((item) => pickedIds.has(item.id))
+				graph = picked.length > 0 ? buildGraph(currentMarked, current, cutSet(shape.detached, picked), shape.adopted, treeOfSession(picked, shape.groupOf, current), graphFocus, {
 					maxBranchColumns: tuned.maxBranchColumns,
 					favorites,
 					keyNodes,
@@ -9434,16 +10528,18 @@ window.__ModuleLoader__.load({
 					expanded: expandedBranches,
 					collapsed: collapsedBranches,
 					expandAll: allMode === 'expand',
+					expandAllNodes: allMode === 'nodes',
 					collapseAll: allMode === 'collapse',
 					pinCurrentPath: tuned.pinCurrentPath !== false,
 				}) : undefined
 			} catch (error) {
 				warn('建图失败，先拿上一棵顶着', error)
 			}
-
 			const failed = outlines !== undefined && outlines.error !== undefined
 			if (graph !== undefined) lastGraph.current = { cwd, graph }
 			else if (!failed && lastGraph.current !== undefined && lastGraph.current.cwd === cwd) graph = lastGraph.current.graph
+			// 最近树只认“建出来的这棵树真的对应现在的当前会话”，不认数据空窗期顶着的旧树。
+			if (graph !== undefined) graphTreeRef.current = { cwd, current, key: graph.treeKey }
 			// 一棵树都没有、而且宿主那边报了错 → 说一声，别整条导轨静悄悄消失
 			if (graph === undefined) {
 				panelCardsRef.current = []
@@ -9467,6 +10563,119 @@ window.__ModuleLoader__.load({
 				wasUnread.current = seen
 			}
 			const phaseOf = (node) => (readAt.current.has(node.key) ? readPhase(readAt.current.get(node.key), Date.now()) : 'done')
+			// 森林层的树卡片：树归属键 + 标题 + 图标 + 状态。只消费 buildGraph 给的 allTrees，
+			// 不在渲染里重新分树（左右两侧 / 剪开树才不会各算一套）。
+			const sessionTitleOf = (id) => {
+				const item = listState.byId[id]
+				const title = item === undefined ? '' : item.title
+				return typeof title === 'string' ? title.trim() : ''
+			}
+			const sessionSummaryOf = (id) => {
+				const item = listState.byId[id]
+				const summary = item === undefined ? '' : item.branchSummary
+				return typeof summary === 'string' ? summary.trim() : ''
+			}
+			const treeTitleOf = (tree) => {
+				const label = labels[tree.key]
+				if (typeof label === 'string' && label.trim() !== '') return label.trim()
+				return sessionSummaryOf(tree.defaultSessionId) || sessionSummaryOf(tree.rootSessionId) || sessionTitleOf(tree.defaultSessionId) || sessionTitleOf(tree.rootSessionId) || '未命名树'
+			}
+			// 主对话 = 这棵树的归属会话（剪开的树就是剪点那条），不是最近活跃的分支。
+			const mainTitleOf = (tree) => sessionTitleOf(tree.rootSessionId) || sessionTitleOf(tree.defaultSessionId)
+			const autoRootOn = tuned.autoRootIcon === true
+			// 自动首字只补“没手填过图标”的树；全局 Unicode / 图片也会在 rootIconOf 里挡住它。
+			const autoIconOf = (tree) => rootIconOf(mainTitleOf(tree), {
+				own: treeIcons[tree.key],
+				auto: autoRootOn,
+				globalIcon: theme.treeRootShape,
+			})
+			// 脊柱分支（本树最后一次提问所在会话）的森林摘要。根节点没有自己的分支标识，
+			// 悬停它时把当前路径的名字当提示，别让主路径成为唯一没有名字入口的一条。
+			// 这里读 branchSummary，不读原生 session/title —— 后者是整棵子树的归纳名。
+			const spineNode = graph !== undefined && typeof graph.spineKey === 'string' ? graph.nodes.find((node) => node.key === graph.spineKey) : undefined
+			const spineTitle = spineNode === undefined ? '' : branchTitleOf(spineNode, tuned.summarySource)
+			const treeStatusOf = (tree) => {
+				const ids = Array.isArray(tree.sessions) ? tree.sessions : []
+				let running = false
+				let unread = false
+				for (const id of ids) {
+					const item = listState.byId[id]
+					if (item === undefined) continue
+					if (item.running === true) running = true
+					if (item.completed === true) unread = true
+				}
+				return { running, unread }
+			}
+			// 不能打开的树（剪开后只剩前缀的旧树）只保留标注，不放进森林列表。
+			// 当前树用 buildGraph 的 allTrees（带剪开 / 认领）；其余树只按归属键分组，
+			// 不能把它们塞进当前树的图里当隐藏分支。
+			const currentTreeMap = new Map((graph.allTrees || []).map((tree) => [tree.key, tree]))
+			const forestSource = forestTrees(allSessions, shape.groupOf).map((tree) => currentTreeMap.get(tree.key) || tree)
+			for (const tree of graph.allTrees || []) if (!forestSource.some((one) => one.key === tree.key)) forestSource.push(tree)
+			const treeCards = forestSource.filter((tree) => tree.navigable !== false || tree.key === graph.treeKey).map((tree) => {
+				const status = treeStatusOf(tree)
+				const preferred = treeSessions[tree.key]
+				const allowed = Array.isArray(tree.navigableSessions) ? tree.navigableSessions : tree.sessions
+				const defaultSessionId = typeof preferred === 'string' && Array.isArray(allowed) && allowed.includes(preferred)
+					? preferred
+					: tree.defaultSessionId
+				return Object.assign({}, tree, {
+					title: treeTitleOf(tree),
+					// 自动首字也走 tree.icon，森林条 / 森林列表 / 顶端常驻图标都读这一份。
+					icon: autoIconOf(tree) || (favorites.has(tree.key) ? favIcons[tree.key] : ''),
+					pinned: favorites.has(tree.key),
+					currentTree: tree.key === graph.treeKey,
+					running: status.running,
+					unread: status.unread,
+					defaultSessionId,
+				})
+			})
+			if (!treeCards.some((tree) => tree.currentTree)) {
+				treeCards.push({
+					key: graph.treeKey,
+					rootSessionId: current,
+					sessions: [current],
+					defaultSessionId: current,
+					lastAt: 0,
+					title: labels[graph.treeKey] || sessionTitleOf(current) || '当前树',
+					icon: autoIconOf({ key: graph.treeKey, rootSessionId: current, defaultSessionId: current }) || '',
+					pinned: favorites.has(graph.treeKey),
+					currentTree: true,
+					running: listState.byId[current] !== undefined && listState.byId[current].running === true,
+					unread: listState.byId[current] !== undefined && listState.byId[current].completed === true,
+				})
+			}
+			const treeMetaByKey = new Map(treeCards.map((tree) => [tree.key, tree]))
+			// 根节点画什么图标：单树手填、自动首字、全局图标三层在这里汇合。
+			// 只认 `node.root`，普通空节点不走这条路。
+			const rootIconOfNode = (node) => {
+				if (node === undefined || node === null || node.root !== true) return ''
+				const tree = treeMetaByKey.get(node.key)
+				const title = tree === undefined
+					? (node.session !== undefined && node.session !== null && typeof node.session.title === 'string' ? node.session.title : '')
+					: mainTitleOf(tree)
+				return rootIconOf(title, { own: treeIcons[node.key], auto: autoRootOn, globalIcon: theme.treeRootShape })
+			}
+			// 快捷区只决定“哪几棵常驻”，不决定顺序：顺序由 orderForestQuick 的首次出现槽位固定。
+			// 当前树只保证在列表里；收藏 / 最近打开是成员来源，都不把图标往前挪。
+			const quickMembership = [
+				...treeCards.filter((tree) => tree.pinned && tree.key !== graph.treeKey).map((tree) => tree.key),
+				...recentTrees,
+			]
+			const quickTrees = orderForestQuick(treeCards, quickMembership, graph.treeKey, TREE_QUICK_MAX, forestSlots)
+			const quickKeys = new Set(quickTrees.map((tree) => tree.key))
+			// 顶端常驻的树图标不再放进弹出列表；双击森林图标才展开“全部”。
+			const restTrees = forestAll ? treeCards : treeCards.filter((tree) => !quickKeys.has(tree.key))
+			const switchTree = (tree) => {
+				if (tree === undefined || tree === null) return
+				const target = typeof tree.defaultSessionId === 'string' && tree.defaultSessionId !== '' ? tree.defaultSessionId : tree.rootSessionId
+				// 点选就是一次真实的“打开这棵树”：在切走之前记下来，不靠之后的大纲刷新。
+				writeRecentTree(tree.key)
+				if (typeof target === 'string' && target !== '') writeTreeSession(tree.key, target)
+				setTick((value) => value + 1)
+				if (typeof target === 'string' && target !== '' && target !== current) api.open?.(target)
+				if (!forestPinned) setForestOpen(false)
+			}
 			/**
 			 * 这一帧的**已阅状态**：颜色和线型从这里查。
 			 * 读过没多久的仍按未读画；当前路径单独一档；空节点不是"阅没阅"。
@@ -9483,11 +10692,17 @@ window.__ModuleLoader__.load({
 			}
 			/** 这个节点画什么形状。收藏是更高一层，仍然整个盖掉；空节点走自己的形状字段。 */
 			const shapeAt = (node, span) => {
+				// 树根自己的图标优先于收藏图标：树图标独立存在，取消标记后还要在。
+				// 单树手填 / 自动首字 / 全局 Unicode 图片都在 rootIconOfNode 里排好序了。
+				if (node.root === true) {
+					const treeIcon = rootIconOfNode(node)
+					if (treeIcon !== '') return favShape(treeIcon, span)
+					return specialShapeOf('treeRoot', theme, span)
+				}
 				if (favorites.has(node.key)) {
 					const icon = favIcons[node.key]
 					return favShape(icon === undefined || icon === null || icon === '' ? theme.favoriteShape : icon, span)
 				}
-				if (node.root === true) return specialShapeOf('treeRoot', theme, span)
 				if (node.kind === 'empty') return specialShapeOf('empty', theme, span)
 				return compressionShapeOf(compressionStateOf(node), theme, span)
 			}
@@ -9503,13 +10718,53 @@ window.__ModuleLoader__.load({
 				const isFocused = focused === undefined ? isFocusedNode(node, activeTurn) : focused
 				const state = stateOf(node)
 				const compression = compressionStateOf(node)
+				const treeIcon = rootIconOfNode(node)
 				const star = favorites.has(node.key)
-					? Object.assign(starSkin(isFocused, favStyleOf(node.key), favColors[node.key], theme, span), { keepShape: favoriteTintOnly })
+					? Object.assign(starSkin(isFocused, favStyleOf(node.key), favColors[node.key] || (node.root === true ? TREE_ROOT_FAVORITE : undefined), theme, span), { keepShape: favoriteTintOnly })
 					: undefined
+				// 树图标压过收藏图标的外形，但收藏的金色 / 标记状态仍然保留。
+				const shape = treeIcon !== undefined && treeIcon !== null && treeIcon !== ''
+					? favShape(treeIcon, span)
+					: (star === undefined ? shapeAt(node, span) : star.shape)
+				const effectiveStar = star !== undefined && shape !== star.shape ? Object.assign({}, star, { shape }) : star
 				const iconState = star === undefined ? (node.root === true ? 'treeRoot' : compression) : 'favorite'
-				const shape = star === undefined ? shapeAt(node, span) : star.shape
-				const skin = star === undefined ? inkFor(state, isFocused, theme) : star
-				return { theme, state, focused: isFocused, compression, star, iconState, shape, skin, line: lineOf(state, theme) }
+				const skin = effectiveStar === undefined ? inkFor(state, isFocused, theme) : effectiveStar
+				return { theme, state, focused: isFocused, compression, star: effectiveStar, iconState, shape, skin, line: lineOf(state, theme) }
+			}
+			/** 森林条 / 森林列表里的树根图标：和 rail 根节点同一套形状与配色。 */
+			const forestDotOf = (tree, size = 18) => {
+				const explicit = typeof tree.icon === 'string' && tree.icon !== '' ? tree.icon : undefined
+				const shape = explicit === undefined ? specialShapeOf('treeRoot', theme, 1) : favShape(explicit, 1)
+				const state = tree.currentTree ? 'current' : tree.pinned ? 'favorite' : tree.unread ? 'unread' : 'normal'
+				const starBase = tree.pinned
+					? starSkin(tree.currentTree, explicit === undefined ? favStyleOf(tree.key) : explicit, favColors[tree.key] || TREE_ROOT_FAVORITE, theme, 1)
+					: undefined
+				const star = starBase !== undefined && explicit !== undefined ? Object.assign({}, starBase, { shape }) : starBase
+				const skin = star === undefined ? inkFor(state, tree.currentTree, theme) : star
+				const line = lineOf(state, theme)
+				const style = dotStyle('empty', tree.currentTree, false, size, tree.currentTree, theme, undefined, star, star === undefined ? shape : undefined, line, star === undefined ? skin : undefined)
+				return h('span', { key: 'forest-dot', style: Object.assign({}, style, { position: 'relative' }) }, dotInside(shape, size, skin, 1.5 * size / dotBase, line === 'dashed', undefined, iconSizeFor(state)))
+			}
+			/** 顶端常驻的一个树根图标。 */
+			const forestRailCell = (tree, index, count, size = dotBase) => {
+				const status = tree.running ? ' · 运行中' : tree.unread ? ' · 未读' : ''
+				const lastOdd = count % 2 === 1 && index === count - 1
+				return h('button', {
+					key: 'rail-' + tree.key,
+					type: 'button',
+					'data-forest-rail-cell': '1',
+					title: tree.title + (tree.currentTree ? '（当前树）' : '') + status,
+					'aria-label': '切换到 ' + tree.title,
+					onClick: () => switchTree(tree),
+					style: {
+						width: TREE_RAIL_SIZE + 'px', height: TREE_RAIL_SIZE + 'px', padding: 0,
+						border: tree.currentTree ? '1px solid ' + theme.favoriteColor : '1px solid transparent',
+						borderRadius: '5px', background: tree.currentTree ? 'rgba(255,212,59,0.08)' : 'transparent',
+						gridColumn: lastOdd ? '1 / span 2' : 'auto', justifySelf: 'center',
+						display: 'flex', alignItems: 'center', justifyContent: 'center',
+						cursor: 'pointer', pointerEvents: 'auto',
+					},
+				}, forestDotOf(tree, size))
 			}
 			/** 卡片悬停时贴在节点旁边的 tip：只拼编号 / 压缩 / 话题，不读正文。 */
 			const panelTipOf = (node) => {
@@ -9530,10 +10785,12 @@ window.__ModuleLoader__.load({
 			const browseNode = browse && browseKey !== null ? graph.nodes.find((node) => node.key === browseKey) : undefined
 			const focusNode = browseNode === undefined ? anchorNode(graph.nodes, activeTurn) : browseNode
 			const capacity = rowCapacity(box.height - Z.pad * 2, rowHeight)
-			const indexMode = wheelMode && browse
+			// indexView 的 `rows=0` 表示"整棵树"，没有可滚的起点；不限行数时必须走
+			// windowView，它才按容量开窗并用 scrollRow 移动。
+			const indexMode = wheelMode && browse && windowRows > 0
 			const view = indexMode
-				? indexView(graph.nodes, focusNode, { rows: windowRows, capacity, start: scrollRow })
-				: windowView(graph.nodes, focusNode, { visibleRows: windowRows, capacity, scrollRow })
+				? indexView(graph.nodes, focusNode, { rows: windowRows, capacity, start: scrollRow, lift: !wheelMode })
+				: windowView(graph.nodes, focusNode, { visibleRows: windowRows, capacity, scrollRow, lift: !wheelMode })
 			const focusKey = browse && browseNode !== undefined ? browseNode.key : undefined
 			const rowOfNode = (node) => view.rowOf.get(node.depth)
 			// 第一帧进入索引滚动时，从焦点在完整索引里的位置开始，不从折叠图的行号开始。
@@ -9549,7 +10806,7 @@ window.__ModuleLoader__.load({
 				const state = stateOf(node)
 				const isFocused = isFocusedNode(node, activeTurn)
 				const isFav = favorites.has(node.key)
-				const star = isFav ? starSkin(isFocused, favStyleOf(node.key), favColors[node.key], theme, 1) : undefined
+				const star = isFav ? starSkin(isFocused, favStyleOf(node.key), favColors[node.key] || (node.root === true ? TREE_ROOT_FAVORITE : undefined), theme, 1) : undefined
 				const shape = star === undefined ? shapeAt(node, 1) : star.shape
 				const skin = star === undefined ? inkFor(state, isFocused, theme) : star
 				const topic = node.entry.topicStart
@@ -9599,7 +10856,7 @@ window.__ModuleLoader__.load({
 				nodes: graph.nodes,
 				sessionCount: (listState.ids || []).length,
 				sidebar: foldReport,
-				browse, browseKey, scrollRow,
+				browse, browseKey, scrollRow, expanded: expandedBranches, collapsed: collapsedBranches, wheelMode, windowRows,
 			})
 
 			// 这棵树上画出来最宽的那个形状占多少像素 —— 列距按它留（见 railLayout）。
@@ -9854,6 +11111,127 @@ window.__ModuleLoader__.load({
 				setCollapsedBranches((now) => new Set(now).add(open.root.key))
 			}
 
+			/**
+			 * 「还有 N 条分支」这个标识的伪节点。它只服务折叠列表，不进 graph、不占行。
+			 * @param owner - 分叉节点
+			 * @param roots - 被折起来的分支头
+			 * @returns foldList 能认的节点
+			 */
+			const branchFoldNode = (owner, roots) => ({
+				key: 'branches:' + owner.key + ':' + roots.map((one) => one.key).join('|'),
+				synthetic: 'branches',
+				hiddenBranches: roots,
+				count: roots.length,
+				session: owner.session,
+				parent: owner,
+				tree: owner.tree,
+				entry: undefined,
+				label: branchMarkText(roots.length),
+			})
+
+			/**
+			 * 省略段数字和分支 -N 共用的标识画法：一个数字 + 一块命中区，
+			 * hover 开列表、单击固定列表。两者的区别只在位置和字体样式。
+			 * @param spec - {key,label,x,y,ink,style,hitStyle,ariaLabel,node,anchor,dx}
+			 */
+			const summaryMarker = (spec) => {
+				const node = spec.node
+				const anchor = spec.anchor === undefined ? node : spec.anchor
+				const dx = spec.dx || 0
+				const dy = spec.dy || 0
+				const enter = () => openFoldSoon(node, spec.x, spec.y, anchor, dx, dy)
+				const leave = closeFoldSoon
+				const open = (event) => {
+					if (event !== undefined && typeof event.stopPropagation === 'function') event.stopPropagation()
+					openFold(node, spec.x, spec.y, true, anchor, dx, dy)
+				}
+				const markLine = Math.max(1, Math.round(markerPx * 1.25))
+				const height = spec.height === undefined ? markLine : spec.height
+				const top = spec.top === undefined ? spec.y - height / 2 : spec.top
+				parts.push(h('span', {
+					key: `sum${spec.key}`,
+					style: Object.assign({
+						position: 'absolute', top: `${top}px`, height: `${height}px`, boxSizing: 'border-box',
+						color: spec.ink, font: `${spec.font || markerPx + 'px/' + height + 'px -apple-system,"Segoe UI","PingFang SC",sans-serif'}`,
+						textAlign: 'center', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto',
+					}, spec.style || { left: `${spec.x}px`, transform: 'translateX(-50%)', minWidth: '10px', padding: '0 1px' }),
+					TAPPABLE,
+					'data-fold-tip': '1',
+					'aria-label': spec.ariaLabel,
+					onMouseEnter: enter,
+					onMouseLeave: leave,
+					onClick: open,
+				}, spec.label))
+				parts.push(h('span', {
+					key: `hit${spec.key}`,
+					style: Object.assign({ position: 'absolute', top: `${spec.y - rowH / 2}px`, height: `${rowH}px`, cursor: 'pointer' }, spec.hitStyle || {
+						left: `${spec.x - hitW / 2}px`, width: `${hitW}px`,
+					}),
+					TAPPABLE,
+					'data-fold-tip': '1',
+					'aria-label': spec.ariaLabel,
+					onMouseEnter: enter,
+					onMouseLeave: leave,
+					onClick: open,
+				}))
+			}
+
+			const refreshBranchSummaries = () => {
+				if (typeof api.branchSummaries !== 'function') return
+				// 脊柱分支排最前：宿主按这个顺序一条条生成，用户先看到当前路径的名字更新。
+				const spineId = graph !== undefined && typeof graph.spineSessionId === 'string' ? graph.spineSessionId : undefined
+				const ids = [...new Set([spineId, ...picked.map((item) => item.id)].filter((id) => typeof id === 'string' && id !== ''))]
+				Promise.resolve(api.branchSummaries(ids, tuned.branchSummaryModel)).then((result) => {
+					if (result === undefined) return
+					if (Array.isArray(result.updated) && result.updated.length > 0) setNonce((value) => value + 1)
+					if (Array.isArray(result.failed) && result.failed.length > 0) warn('有分支摘要没生成成功', result.failed)
+				}).catch((error) => warn('重生成分支摘要失败', error))
+			}
+			const closeRootTips = () => {
+				setFoldList(null)
+				setFoldPinned(false)
+			}
+			// 单击：展开 / 收起所有分支；双击展开全部节点（再双击收起）。
+			const rootSingleClick = () => {
+				closeRootTips()
+				if (allMode === 'expand' || allMode === 'nodes') {
+					setAllMode('collapse')
+					setExpandedBranches(new Set())
+					setCollapsedBranches(new Set())
+				} else {
+					setAllMode('expand')
+					setExpandedBranches(new Set(graph && Array.isArray(graph.allBranchKeys) ? graph.allBranchKeys : []))
+					setCollapsedBranches(new Set())
+				}
+				refreshBranchSummaries()
+			}
+			const rootDoubleClick = () => {
+				closeRootTips()
+				if (allMode === 'nodes') {
+					setAllMode('collapse')
+					setExpandedBranches(new Set())
+					setCollapsedBranches(new Set())
+				} else {
+					setAllMode('nodes')
+					setExpandedBranches(new Set())
+					setCollapsedBranches(new Set())
+				}
+				refreshBranchSummaries()
+			}
+			const rootClickSoon = () => {
+				if (rootClickTimer.current !== null) clearTimeout(rootClickTimer.current)
+				rootClickTimer.current = setTimeout(() => {
+					rootClickTimer.current = null
+					rootSingleClick()
+				}, ROOT_DOUBLE_MS)
+			}
+			const rootDoubleNow = () => {
+				if (rootClickTimer.current !== null) {
+					clearTimeout(rootClickTimer.current)
+					rootClickTimer.current = null
+				}
+				rootDoubleClick()
+			}
 			// 再画点
 			for (const node of graph.nodes) {
 				if (!view.shown.has(node)) continue
@@ -9863,36 +11241,19 @@ window.__ModuleLoader__.load({
 				const isHover = hover !== null && hover.node === node
 				// 折叠摘要 / 省略段：不是真实轮次，不画点、不能跳转，点开列隐藏内容。
 				if (node.synthetic !== undefined) {
-					const open = (event) => { if (event !== undefined && typeof event.stopPropagation === 'function') event.stopPropagation(); openFold(node, x, y, true) }
-					const openSoon = () => openFoldSoon(node, x, y)
 					const gap = node.synthetic === 'gap'
 					// 标识坐在哪条线上，就用哪条线的颜色：父节点在路径上，或它下面还有路径上的孩子。
 					const syntheticInk = gap
 						? lineInk((node.parent !== undefined && node.parent.active === true) || (node.children || []).some((child) => child.active === true))
 						: lineInk(node.active)
 					const label = node.synthetic === 'branches' && Number(node.count) > 9 ? 'N' : node.label
-					const markLine = Math.max(1, Math.round(markerPx * 1.25))
-					const markTop = y - markLine / 2
-					parts.push(h('span', {
-						key: `sum${node.key}`,
+					summaryMarker({
+						key: node.key, label, x, y, ink: syntheticInk, node,
+						ariaLabel: gap ? `还有 ${node.count} 轮没有展开` : `还有 ${node.count} 条分支没有展开`,
 						style: gap
-							? { position: 'absolute', left: `${x}px`, top: `${markTop}px`, transform: 'translateX(-50%)', minWidth: '10px', height: `${markLine}px`, boxSizing: 'border-box', padding: '0 1px', color: syntheticInk, font: `${markerPx}px/${markLine}px -apple-system,"Segoe UI","PingFang SC",sans-serif`, textAlign: 'center', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto' }
-							: { position: 'absolute', left: `${x - 13}px`, top: `${markTop}px`, minWidth: '26px', height: `${markLine}px`, boxSizing: 'border-box', padding: '0 2px', borderRadius: '4px', border: `1px solid ${syntheticInk}`, background: C.card, color: syntheticInk, font: `${markerPx}px/${markLine}px -apple-system,"Segoe UI","PingFang SC",sans-serif`, textAlign: 'center', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto' },
-						TAPPABLE,
-						'data-fold-tip': '1',
-						onMouseEnter: openSoon,
-						onMouseLeave: closeFoldSoon,
-						onClick: open,
-					}, label))
-					parts.push(h('span', {
-						key: `hit${node.key}`,
-						style: { position: 'absolute', left: `${x - hitW / 2}px`, top: `${y - rowH / 2}px`, width: `${hitW}px`, height: `${rowH}px`, cursor: 'pointer' },
-						TAPPABLE,
-						'data-fold-tip': '1',
-						onMouseEnter: openSoon,
-						onMouseLeave: closeFoldSoon,
-						onClick: open,
-					}))
+							? undefined
+							: { left: `${x - 13}px`, minWidth: '26px', padding: '0 2px', borderRadius: '4px', border: `1px solid ${syntheticInk}`, background: C.card, textAlign: 'center' },
+					})
 					continue
 				}
 				const size = sizeOf(node)
@@ -9925,20 +11286,7 @@ window.__ModuleLoader__.load({
 				const go = () => {
 					// 根节点是整棵会话森林的总开关：第一次点完全展开，再点完全收起。
 					if (node.root === true) {
-						setFoldList(null)
-						setFoldPinned(false)
-						// 展开 = 把每个分叉的分支头一次性加进 expanded，之后走和手动逐条展开
-						// 完全相同的折叠 / 列布局路径；这样再点任何一个分支折回，不会把其它
-						// 分支一起丢掉。收起才使用 collapseAll。
-						if (allMode === 'expand') {
-							setAllMode('collapse')
-							setExpandedBranches(new Set())
-							setCollapsedBranches(new Set())
-						} else {
-							setAllMode('expand')
-							setExpandedBranches(new Set(graph && Array.isArray(graph.allBranchKeys) ? graph.allBranchKeys : []))
-							setCollapsedBranches(new Set())
-						}
+						rootClickSoon()
 						return
 					}
 					setFoldList(null)
@@ -10002,6 +11350,7 @@ window.__ModuleLoader__.load({
 					),
 					onMouseEnter: () => { if (node.entry !== undefined) publishPanelFocus(node.key) },
 					onClick: go,
+					onDoubleClick: node.root === true ? rootDoubleNow : undefined,
 					onMouseDown: (event) => { if (event.button === 1) event.preventDefault() },
 					onAuxClick: (event) => { if (event.button === 1) { event.preventDefault(); event.stopPropagation(); openLocal(node) } },
 				}, dotInside(shape, drawn, skin, (1.5 * drawn) / dotBase, line === 'dashed', undefined, iconSizeFor(iconState))))
@@ -10009,9 +11358,16 @@ window.__ModuleLoader__.load({
 				parts.push(h('span', {
 					key: `hit${node.key}`,
 					style: Object.assign({ position: 'absolute', left: `${x - hitW / 2}px`, top: `${y - rowH / 2}px`, width: `${hitW}px`, height: `${rowH}px`, cursor: 'pointer' }, TAPPABLE),
-					onMouseEnter: () => { if (node.entry !== undefined) publishPanelFocus(node.key) },
-					title: node.root === true ? (allMode === 'expand' ? '收起所有分支' : '展开所有分支') : undefined,
+					onMouseEnter: () => {
+						if (node.entry !== undefined) publishPanelFocus(node.key)
+						else if (node.root === true && spineTitle !== '') openActionSoon(spineTitle, x, y)
+					},
+					onMouseLeave: node.root === true ? closeAction : undefined,
+					title: node.root === true
+						? (allMode === 'nodes' ? '收起全部节点' : allMode === 'expand' ? '收起所有分支' : '展开所有分支；双击展开全部节点') + (spineTitle === '' ? '' : `；当前分支：${spineTitle}`)
+						: undefined,
 					onClick: go,
+					onDoubleClick: node.root === true ? rootDoubleNow : undefined,
 					onMouseDown: (event) => { if (event.button === 1) event.preventDefault() },
 					onAuxClick: (event) => { if (event.button === 1) { event.preventDefault(); event.stopPropagation(); openLocal(node) } },
 				}))
@@ -10024,8 +11380,8 @@ window.__ModuleLoader__.load({
 						style: { position: 'absolute', left: (x - 8) + 'px', top: (y - 8) + 'px', width: '16px', height: '16px', background: 'transparent', cursor: 'pointer', pointerEvents: 'auto', zIndex: 3 },
 						TAPPABLE,
 						'data-action-tip': '1',
-						'aria-label': '折叠分支',
-						onMouseEnter: () => openActionSoon('折叠分支', x, y),
+						'aria-label': branchTitleOf(openEntry.open.root, tuned.summarySource),
+						onMouseEnter: () => openActionSoon(branchTitleOf(openEntry.open.root, tuned.summarySource), x, y),
 						onMouseLeave: closeAction,
 						onClick: foldOpen(openEntry.open),
 					}))
@@ -10046,7 +11402,6 @@ window.__ModuleLoader__.load({
 					const text = branchMarkText(hiddenBranches.length)
 					const textW = Math.max(7, Math.round(markerPx * (text === 'N' ? 0.9 : 0.62)))
 					const textLeft = x + lineW + 1
-					const font = '700 ' + markerPx + 'px/' + markerH + 'px -apple-system,"Segoe UI","PingFang SC",sans-serif'
 					const hitTop = labelY - markerH / 2
 					// 竖短杈：节点下沿到高位横线，只留顶端一小截。
 					parts.push(h('span', {
@@ -10058,22 +11413,14 @@ window.__ModuleLoader__.load({
 						key: 'brline' + node.key,
 						style: { position: 'absolute', left: x + 'px', top: (lineY - 0.5) + 'px', width: lineW + 'px', height: '1px', background: branchInk, pointerEvents: 'none', zIndex: 1 },
 					}))
-					parts.push(h('span', {
-						key: 'brcount' + node.key,
-						style: { position: 'absolute', left: textLeft + 'px', top: hitTop + 'px', width: textW + 'px', height: markerH + 'px', color: branchInk, font, textAlign: 'left', whiteSpace: 'nowrap', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
-						TAPPABLE,
-						'data-action-tip': '1',
-						'aria-label': '还有 ' + hiddenBranches.length + ' 条分支，点击展开',
-						onMouseEnter: () => openActionSoon('还有 ' + hiddenBranches.length + ' 条分支，点击展开', textLeft + textW, labelY),
-						onMouseLeave: closeAction,
-						onClick: (event) => {
-							event.stopPropagation()
-							closeAction()
-							setAllMode(null)
-							setExpandedBranches((now) => { const expand = new Set(now); for (const one of hiddenBranches) expand.add(one.key); return expand })
-							setCollapsedBranches((now) => { const next = new Set(now); for (const one of hiddenBranches) next.delete(one.key); return next })
-						},
-					}, text))
+					const pseudo = branchFoldNode(node, hiddenBranches)
+					summaryMarker({
+						key: pseudo.key, label: text, x: textLeft, y: labelY, ink: branchInk, node: pseudo, anchor: node, dx: textLeft - x, dy: rowH / 2,
+						height: markerH, top: hitTop, ariaLabel: '还有 ' + hiddenBranches.length + ' 条分支；单击固定分支摘要列表，双击展开全部节点',
+						font: '700 ' + markerPx + 'px/' + markerH + 'px -apple-system,"Segoe UI","PingFang SC",sans-serif',
+						style: { left: textLeft + 'px', width: textW + 'px', textAlign: 'left', zIndex: 1 },
+						hitStyle: { left: (textLeft - 2) + 'px', top: hitTop + 'px', width: (textW + 4) + 'px', height: markerH + 'px', zIndex: 1 },
+					})
 				}
 				// 展开中的分支：折回热区跟着支线放在靠近连接线顶端的 `┤` / `├` 接缝上，
 				// 不加额外符号。子列那头和分叉点这头都挂，点哪个都算数。
@@ -10092,8 +11439,8 @@ window.__ModuleLoader__.load({
 							style: { position: 'absolute', left: (headX - 6) + 'px', top: (busY - 6) + 'px', width: '12px', height: '12px', background: 'transparent', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
 							TAPPABLE,
 							'data-action-tip': '1',
-							'aria-label': '折叠分支',
-							onMouseEnter: () => openActionSoon('折叠分支', headX, busY),
+							'aria-label': branchTitleOf(open.root, tuned.summarySource),
+							onMouseEnter: () => openActionSoon(branchTitleOf(open.root, tuned.summarySource), headX, busY),
 							onMouseLeave: closeAction,
 							onClick: foldOne(open),
 						}))
@@ -10107,8 +11454,8 @@ window.__ModuleLoader__.load({
 							style: { position: 'absolute', left: (x - 5) + 'px', top: (busY - 5) + 'px', width: '10px', height: '10px', background: 'transparent', cursor: 'pointer', pointerEvents: 'auto', zIndex: 1 },
 							TAPPABLE,
 							'data-action-tip': '1',
-							'aria-label': '折叠这一条展开分支',
-							onMouseEnter: () => openActionSoon('折叠这一条展开分支', x, busY),
+							'aria-label': branchTitleOf(first.root, tuned.summarySource),
+							onMouseEnter: () => openActionSoon(branchTitleOf(first.root, tuned.summarySource), x, busY),
 							onMouseLeave: closeAction,
 							onClick: foldOne(first),
 						}))
@@ -10136,12 +11483,12 @@ window.__ModuleLoader__.load({
 			if (actionTip !== null) {
 				parts.push(h('span', {
 					key: 'actiontip',
-					style: { position: 'absolute', right: Math.max(0, railWidth - actionTip.x + 10) + 'px', top: (actionTip.y - 10) + 'px', maxWidth: '260px', padding: '3px 7px', border: '1px solid ' + C.line, borderRadius: '5px', background: tipBackground, color: C.text, font: '11px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', pointerEvents: 'none', zIndex: 6, boxShadow: 'none' },
+					style: { position: 'absolute', right: Math.max(0, railWidth - actionTip.x + 10) + 'px', top: (actionTip.y - 10) + 'px', maxWidth: '220px', padding: '4px 8px', border: '1px solid ' + C.line, borderRadius: '7px', background: tipBackground, color: C.text, font: '11px/1.5 -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'normal', wordBreak: 'break-word', pointerEvents: 'none', zIndex: 6, boxShadow: 'none' },
 				}, actionTip.text))
 			}
 
 			// 能合并进来的 / 已经合进来的别的对话。整棵树对整棵树，所以这里按树列。
-			const all = visibleTree((outlines && outlines.sessions) || [], visible)
+			const all = allSessions
 			const targets = mergeTargets(all, current, shape.groupOf)
 			const here = treeOfSession(all, shape.groupOf, current)
 
@@ -10153,16 +11500,134 @@ window.__ModuleLoader__.load({
 			// 贴着聊天区右缘。空间不够是靠上面压列距解决的（railRoom），不是靠挪位置。
 			const right = railRight(box, railWidth, window.innerWidth)
 			const height = available
-			const treeTop = Math.max(0, (height - treeHeight) / 2)
+			const forestHeader = FOREST_ICON + 8 + Math.ceil(quickTrees.length / TREE_RAIL_COLUMNS) * (TREE_RAIL_SIZE + TREE_RAIL_GAP)
+			const treeTop = forestHeader + Math.max(0, (height - forestHeader - treeHeight) / 2)
 
+			// 森林图标固定在带子顶部；树本身从常驻图标区下面开始，不被压住。
+			// 图标是 docs/icon.png（绿底版）缩到 64px 的内联副本：浏览器半必须是一个文件，
+			// 不能像普通网页那样另发一张资源图。
+			const forestButton = h('button', {
+				key: 'forest-button',
+				ref: forestButtonRef,
+				type: 'button',
+				'aria-label': '会话森林',
+				'aria-expanded': forestOpen ? 'true' : 'false',
+				title: '会话森林：常用树固定在下面；悬停预览其余，单击固定，双击展开 / 收起全部',
+				onMouseEnter: openForestSoon,
+				onMouseLeave: closeForestSoon,
+				onClick: (event) => {
+					if (event !== undefined && typeof event.detail === 'number' && event.detail > 1) return
+					keepForest()
+					setForestOpen(true)
+					setForestPinned((now) => !now)
+				},
+				onDoubleClick: (event) => {
+					if (event !== undefined && typeof event.stopPropagation === 'function') event.stopPropagation()
+					keepForest()
+					setForestOpen(true)
+					setForestPinned(true)
+					setForestAll((now) => !now)
+				},
+				style: {
+					position: 'absolute', right: ((railWidth - FOREST_ICON) / 2) + 'px', top: 0, width: FOREST_ICON + 'px', height: FOREST_ICON + 'px', padding: 0,
+					border: 0, borderRadius: '5px', background: forestPinned ? C.hover : 'transparent',
+					color: forestPinned ? theme.favoriteColor : C.muted, font: '13px/' + FOREST_ICON + 'px -apple-system,"Segoe UI","PingFang SC",sans-serif',
+					textAlign: 'center', cursor: 'pointer', pointerEvents: 'auto', zIndex: 2,
+				},
+			}, h('img', {
+				key: 'icon',
+				src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAACXBIWXMAAAsTAAALEwEAmpwYAAAIqElEQVR4nO1bfYxcVRV/BaVqECWKCCig+IHiF2L8KMhC2b57Z7YFoQ62GqwIVqFsu/vOebstYgfFqPxDjBI/iARBorFRgxpNQ0hIELv7zr1DK9aYNPqPErUIfkBIiUDX/O57Mzv7Oh9vPt8Q9iQ3mX1z7513zr3nnN/53buetyzLsix5ytrAvlqF9sM+24+rQLYpki9rlm8qNt9F0yTfUSxf02y+gu91aEsFNueu3jp3ovd8k1Jp19GKzAWaZKdmuVeTeUyzWeih/QPzKDI3Ko4+hPm9URR/ev7dbiVJHu1R4Xbtcewe/J43CuIH9kzNsnvASjduJL8sBNFb8lOe5EpN5lAuyidNsTytArNx6MoXAvsRRfJcnsrXjID3CE1xqAbQbH6ft+Kptm+4BqB8t36DXfDUcA3Acm/eSi9tsnuoBhiftadqloMjovzBIlVO84Ytemb+dYrkwVyVJ6msofk3eHnJWPn+F7l0yPLHIfv8nzTJ5pFBhuXywlFIRYrMbYrM3wez2uYxTeYORXYCv5ebsqXy/mNUYJVmuz0uZMyPNJsfx1DY3ACMoEMZK3D0GUXyLcUyp8g80amycC/F8j1Ncq3myrtyX+2J7Q8fr0i+oUn+kwmhkdxZH5wUm0ea9Yex/EBWwZ9L03te6o2SjIeVkxWboMuo/3hxpvK28Vn7Cs1yuLGxzB+8URQ/kFWuRie5IqnXu01TP0R93yKS72z0+2vL9mXY+v6Meb9PlXPQ8PfYtfuPHajipdKuo+N63vo1Y4T2wmYr2Eb5w5rlJsXmvqbuEspb3W9MV96kSHagbyt3ibOA+asm8xMV2Kvhmn01gGIzg22ffu6ifJsXSyl/ECnSjSVzaxNF9qrZudMVmZ91X1zJk5rkZj15YGXvyk/Zk7DlW2UAP4zWJtE5Umz+Wxe5D2kyz1Sj+CXb9r6yZjySB5oY4La+kSgkD+D9emd2guiibsePh3Nv1mx+6pQLZFv8dGGFYvl3Q/cguacvytcMaid6MkCpvP8YzebzPfMFLujJbsDluG5ouGKRZpnqnwHkcJGj9/T67h7Slgrk+n74lN7x0AlwmYarxSZISNQf9EH5/wEwef2S1VvnTgSq0yQbuvUrwFUXL8jsPXKrynPYHdW+Pke6qxKbzCEYcA3JO/qieLm8cBTSShV2wqd9soTMoDj6FP6GTzcaqyfnjyuE0fvA/2sWViShCu17NcmuI1dffpMeD+o71W+fZrEofBSbP6PgUmzEzUfyJWQlYIWeFB4PKycXQvkYDiMURZcj9yuWcU2yDqvvDjMAhGais4ocvVazlNN+pki+CoUBZ4sUnY9tv8QwDSpFn8x1qT5c5xqP4H28QUuBzbkoapqtaL3gUML5MgqTutigAznbD8yaZuPGyve/RLF5NuX7z8KYtTmqgZDMM4rllovDB1/uDUMURZd31D8wGxG4ljxjE4ATaDoGLnBk8Luv+r1mM5kgzN8O/bBjfNaeqth8tgpFW53tabKbsNpLDbCwAn5emw/xAsEstCW4Eio7Ny5lALgK+mM3KZZ/ajJXZdmFA5KFFUWyH9BB9AnsCJ9lvVOAZENh2r4TpSmCE1bZkR4sU9WRrkgJ7YUFNp9EkETcQDSemJI3wqiYQ5H8Lp2uLtoevQpsDlAgPnujKkUYhuwmRXbrOZvtizXbM0B2LA1c9hoo3GyONGeo2PwahtPT9oPe80HKWHWSDYDHjulhe0b1Oba/JjPbip46gh4juylXOqsX0WSmqy+vA3sesogrYVluqY/qtf47HjohlfufBjHSkGJzeAHxQqYUy5bERT7n4kQg25Bp+l72dioARNXP8HnEj3gnmBtxAQLwGc8XgZN8P4X976mfD0gQO8hdmsDZfxPEifgDeJ5wjCFcyMvTACWH3+Poj9V3pTFHl6YjeT24iavDxVNccIXIKIgtnb6HCuRiNG+YMuYAjWzB5wLZ1S6QAT2ybGmmhGZzVx32f6qeykLmQHrt9n3ASHc7tisBBqjyBNi2WO12ODzG8rXtv6v+O6A94Pm4tujgPSbnj4PyfSl7OxGs2Bra95o4HQq3649+CHo17M+yHs8RyKoEJ5RP0OUMgh8CXT3Mxhx+IK8HOQvuD+kYwXHgpGgr/3dIL5CzvTYCQLS4/c0TjlQNbQnjHWuEAAjGl2U9jBsXWubrcDWMh7LuxhhHlzoDzM6dnoviaQNk9b24JK6Bn7uxcs3gLiB5gaRQnRvKIuLDMHA31AvJ56uSa3ZhXMQNUTQi+uSBleliqJnEJXLN/9clp0pXKDaXYFVRgjuYjZwf2PPioimm4VFyK7ZfaMRM194nlDFFcpk3DJnY/vDxOpRPu/QzE52VZYwi+VUS/f/VKL87Yzq/Nje4v1kY+R7gKt4NUm5VICEAL5KuA5YiRecj7eHQIusYzeYvif/f3m5uB6YSYIVDFDceZAzJlYgN9fQ6gmK1+Boab6DZXhPD2sVKsO2OqQGgxdOlZgIUGZMzZiN2mPvMMg92GjQcdh8YpCQLbEgzTgMXFRc9H82as+GfyfZ/tBVZUpufzQwiPBQG1gA+aMdRDFWUi7pyfdb+WK2k9v92thsmllBoAWdkMdiQZWGFYvNFpKKsI0B0JP5/Qdu+uGhBsi5Nko6MFKlymmbzc+TmrGNi/5W/ZbnR4apGXJ/vx8HmIMR3B6Hm7qz9E9rsSaC6dn1jWG3uqsLkkRSF83qyW7P2B0HisH8gq9rPbSewu3IkRNsLVn9ies8pmfuTXAYMkOmsgeTOLIbKVTSZWzvp7463SG5uO+/kgZWdzp3XdbirOxmDays4H2zbj62PIsgbZZmY3nNKp7w9aO/qZ0BYoMJGDZR7s++aNXeQM2VP6s+/uZCZzdRQBZJsrjYHcpr2l52KzS9azRejysX5WjV3BReHNHUNtYM3quK7f5yaf7v3QhU/sGd6L2Qp5X2Xd1mWZVm8BvJ/shm0nXcWkIEAAAAASUVORK5CYII=',
+				alt: '',
+				draggable: false,
+				'aria-hidden': 'true',
+				style: { width: FOREST_ICON + 'px', height: FOREST_ICON + 'px', display: 'block', margin: '0 auto', pointerEvents: 'none' },
+			}))
+			const forestRail = h('div', {
+				key: 'forest-rail',
+				'data-forest-rail': '1',
+				style: {
+					position: 'absolute', right: ((railWidth - TREE_RAIL_WIDTH) / 2) + 'px', top: (FOREST_ICON + 5) + 'px',
+					display: 'grid', gridTemplateColumns: 'repeat(' + TREE_RAIL_COLUMNS + ', ' + TREE_RAIL_SIZE + 'px)',
+					justifyItems: 'center', gap: TREE_RAIL_GAP + 'px', pointerEvents: 'auto', zIndex: 2,
+				},
+			}, quickTrees.map((tree, index) => forestRailCell(tree, index, quickTrees.length, dotBase)))
+			const forestRestRow = (tree) => h('button', {
+				key: 'rest-' + tree.key,
+				type: 'button',
+				title: tree.title,
+				onClick: () => switchTree(tree),
+				style: {
+					display: 'flex', alignItems: 'center', gap: '6px', width: '100%', padding: '3px 5px',
+					border: 0, borderTop: '1px solid ' + C.line, background: 'transparent', color: C.text,
+					textAlign: 'left', font: '10px/1.35 -apple-system,"Segoe UI","PingFang SC",sans-serif',
+					cursor: 'pointer', pointerEvents: 'auto', overflow: 'hidden',
+				},
+			}, [
+				forestDotOf(tree, 12),
+				h('span', { key: 'name', style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, tree.title),
+			])
+			const forestPanel = !forestOpen ? null : h('div', {
+				key: 'forest-panel',
+				ref: forestRef,
+				'data-forest-panel': '1',
+				'aria-label': '会话森林树根列表',
+				onMouseEnter: keepForest,
+				onMouseLeave: closeForestSoon,
+				style: {
+					position: 'fixed', right: (right + railWidth + 8 + Math.max(0, (TREE_RAIL_WIDTH - railWidth) / 2)) + 'px', top: (box.top + Z.pad) + 'px',
+					width: '184px', maxHeight: Math.max(160, Math.min(440, window.innerHeight - box.top - 16)) + 'px',
+					overflowY: 'auto', zIndex: 6, pointerEvents: 'auto',
+					border: '1px solid ' + C.line, borderRadius: '7px', background: tipBackground,
+					boxShadow: '0 4px 14px rgba(0,0,0,0.10)',
+				},
+			}, [
+				h('div', {
+					key: 'head',
+					style: { padding: '4px 7px 3px', font: '10px/1.4 -apple-system,"Segoe UI","PingFang SC",sans-serif', color: C.muted },
+				}, forestAll ? '会话森林 · 双击收起全部' : '会话森林 · 双击展开全部'),
+				restTrees.length === 0 ? h('div', {
+					key: 'empty',
+					style: { padding: '6px 8px 8px', font: '10px/1.5 -apple-system,"Segoe UI","PingFang SC",sans-serif', color: C.muted },
+				}, forestAll ? '没有其它树' : '常用树已显示在上方') : h('div', {
+					key: 'rest-head',
+					style: { padding: '3px 7px', borderTop: '1px solid ' + C.line, font: '10px/1.4 -apple-system,"Segoe UI","PingFang SC",sans-serif', color: C.muted },
+				}, (forestAll ? '全部' : '其余') + '（' + restTrees.length + '）'),
+				restTrees.length === 0 ? null : h('div', { key: 'rest', style: { paddingBottom: '2px' } }, restTrees.map(forestRestRow)),
+			])
+
+			/** 分支列表行首：复用宿主「在新对话中分支」的分叉符号。 */
+			const branchListIcon = (size = 14) => h('span', {
+				key: 'branch-icon',
+				'aria-hidden': 'true',
+				style: { display: 'inline-flex', flex: '0 0 auto', width: size + 'px', height: size + 'px', color: C.muted },
+			}, h('svg', {
+				width: size, height: size, viewBox: '0 0 16 16', fill: 'none', strokeWidth: 1,
+				style: { display: 'block' },
+			}, [
+				h('path', { key: 'up', d: 'M1.01503 8.0001L5.6964 8.0001C6.41913 8.0001 6.78049 8.0001 7.12115 7.91951C7.4232 7.84804 7.71233 7.73014 7.97821 7.57C8.27809 7.38939 8.5364 7.13669 9.05303 6.63129L11.3281 4.40564', stroke: 'currentColor' }),
+				h('path', { key: 'down', d: 'M1.01221 7.9999L5.6964 7.9999C6.41913 7.9999 6.78049 7.9999 7.12115 8.08049C7.4232 8.15196 7.71233 8.26986 7.97821 8.43C8.27809 8.61061 8.5364 8.86331 9.05303 9.36871L11.3281 11.5944', stroke: 'currentColor' }),
+				h('circle', { key: 'top', cx: 12.4502, cy: 3.3079, r: 1.56962, stroke: 'currentColor' }),
+				h('circle', { key: 'bottom', cx: 12.4502, cy: 12.6921, r: 1.56962, stroke: 'currentColor' }),
+			]))
 			const foldCard = foldList === null ? null : (() => {
 				const node = foldList.node
 				const targets = node.synthetic === 'branches' ? (node.hiddenBranches || []) : (node.hiddenNodes || [])
 				const openTarget = (one) => {
 					setFoldList(null)
 					setFoldPinned(false)
+					// 分支摘要里的分支：只在 rail 里展开，不切会话、不跳到分支最后一个节点。
+					// 跳过分支 / 省略段才是"打开这一项"。
+					if (node.synthetic === 'branches') {
+						setAllMode(null)
+						setExpandedBranches((now) => new Set(now).add(one.key))
+						setCollapsedBranches((now) => {
+							const next = new Set(now)
+							next.delete(one.key)
+							return next
+						})
+						return
+					}
 					markVisited(one.key)
-					if (one.session !== undefined) setCollapsedBranches((now) => { const next = new Set(now); for (const key of next) if (key.startsWith(one.session.id + ':')) next.delete(key); return next })
 					if (one.entry === undefined) { api.open(one.session.id); return }
 					setBrowse(true)
 					setClickFocus(true)
@@ -10174,18 +11639,28 @@ window.__ModuleLoader__.load({
 				}
 				const item = (one, index) => {
 					const entry = one.entry
-					// 列表只留「图标 + 编号 + 摘要」；L1 / L2 / 压缩 / 话题这些状态牌
+					// 列表只留「图标 + 名称 / 摘要」；L1 / L2 / 压缩 / 话题这些状态牌
 					// 在导轨形状和详情卡里已经表达过，列表里再塞一遍只会挤掉摘要。
+					// 分支列表显示会话名（也就是分支摘要）；省略段仍显示「#编号 + 轮摘要」。
 					// 图标走和导轨同一个 lookOf / dotStyle，所以展开前后形状、颜色、线型一致。
-					const text = entry === undefined ? (one.session.title || one.session.id) : foldItemText(entry, one.no, tuned.summarySource)
-					const size = dotSizeOf(compressionStateOf(one), dotBase)
-					const look = lookOf(one, spanAt(size), focusKey === undefined ? undefined : one.key === focusKey)
-					const icon = foldItemIcon(one, look, size, (1.5 * size) / dotBase, iconSizeFor(look.iconState), hotspot !== null && hotspot === one.key)
+					const text = node.synthetic === 'branches'
+						? branchTitleOf(one, tuned.summarySource)
+						: (entry === undefined ? (one.session.title || one.session.id) : foldItemText(entry, one.no, tuned.summarySource))
+					const openOne = () => openTarget(one)
+					// 分支行只表示"这里能展开一条分叉"，不再画成某个节点的形状（那会被误读成轮次）。
+					// 省略段仍画它对应的轮次图标。
+					let icon
+					if (node.synthetic === 'branches') icon = branchListIcon(14)
+					else {
+						const size = dotSizeOf(compressionStateOf(one), dotBase)
+						const look = lookOf(one, spanAt(size), focusKey === undefined ? undefined : one.key === focusKey)
+						icon = foldItemIcon(one, look, size, (1.5 * size) / dotBase, iconSizeFor(look.iconState), hotspot !== null && hotspot === one.key)
+					}
 					return h('button', {
 						key: 'f' + index, type: 'button',
 						style: { display: 'flex', alignItems: 'center', gap: '6px', width: '100%', padding: '4px 6px', border: 0, borderTop: index === 0 ? 0 : '1px solid ' + C.line, background: 'transparent', color: C.text, textAlign: 'left', font: '11px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', cursor: 'pointer', overflow: 'hidden' },
-						onClick: () => openTarget(one),
-						title: text,
+						onClick: openOne,
+						title: text + (node.synthetic === 'branches' ? '（单击在 rail 中展开）' : '（单击打开）'),
 					}, [icon, h('span', { key: 'text', style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, text)])
 				}
 				// fixed 坐标：列表锚在标记旁边，而不是跟着 shell 的局部原点跑到左上角。
@@ -10197,6 +11672,8 @@ window.__ModuleLoader__.load({
 				const maxHeight = Math.max(120, Math.min(420, window.innerHeight - popTop - 8))
 				return h('div', {
 					'data-fold-pinned': '1',
+					'aria-label': '摘要列表',
+					title: '单击打开这一项',
 					style: { position: 'fixed', left: 'auto', right: foldAnchor(right, railWidth, foldList.x, dotSize / 2) + 'px', top: popTop + 'px', width: '280px', maxHeight: maxHeight + 'px', overflowY: 'auto', zIndex: 5, pointerEvents: 'auto', border: '1px solid ' + C.line, borderRadius: '7px', background: tipBackground, boxShadow: 'none' },
 					onClick: (event) => event.stopPropagation(),
 					// 进入列表 = 停在这个提示上，节点那边的切换表也要撤。
@@ -10273,6 +11750,9 @@ window.__ModuleLoader__.load({
 				foldBackdrop,
 				foldCard,
 				localPanel,
+				forestPanel,
+				forestRail,
+				forestButton,
 				// 会话跑着时撤回记录读不了（见 src/host/rewind.js），树先按上一次读到的画，
 				// 跑完自动重拉更正（hooks.js 的 rewindRetryDelay）。以前这里挂一个 ⏳ 提示，已去掉。
 				h(
@@ -10356,9 +11836,12 @@ window.__ModuleLoader__.load({
 						anchor: hover ? cardAnchor(railWidth, hover.x, dotSize / 2) : railWidth + CARD_GAP,
 						railWidth, labels, hold, release, onLock, onDismiss: dismiss,
 						favorites, favIcons, favColors, favoriteDefault, favoriteIconPx: dotSize, favoriteChars: readRecentChars('favoriteChar').slice(0, 5), favoriteImage: tuned.favoriteImage || '',
+						treeIcons, autoRootIcon: autoRootOn,
+						// 树图标独立于收藏：取消标记后仍保留，所以写的是 treeIcons 而不是 favIcons。
+						onTreeIcon: (key, value) => { writeTreeIcon(key, value); setTick((value2) => value2 + 1) },
 						// 卡片上那颗 ☆ 用**这个点自己的**颜色，不是全局那个黄 ——
 						// 不然改完颜色，树上变了、卡片上没变，看着像没生效。
-						starInk: starSkin(false, undefined, hover === null ? undefined : favColors[hover.node.key], theme).ink,
+						starInk: starSkin(false, undefined, hover === null ? undefined : (favColors[hover.node.key] || (hover.node.root === true ? TREE_ROOT_FAVORITE : undefined)), theme).ink,
 						// 色板里「恢复默认」那一格画的就是它 —— 不给的话那一格是个看不出颜色的空圈
 						defaultInk: starSkin(false, undefined, undefined, theme).ink,
 						onRename: (key, value) => { writeLabel(key, value); setTick((value2) => value2 + 1) },
@@ -10424,14 +11907,14 @@ window.__ModuleLoader__.load({
 
 		const __pure = {
 			// 选树、归组、节点上能做什么
-			visibleTree, conversationOf, treeOf, treeOfSession, indexOf, keyOf, ROOT_KEY, rootKeyOf, isRootKey, shapeOps,
+			visibleTree, conversationOf, treeOf, treeOfSession, indexOf, keyOf, ROOT_KEY, rootKeyOf, treeKeyOf, isRootKey, shapeOps,
 			// 两代宿主的会话列表差异：当前会话在哪、跑完未读在哪
 			currentOf, withStatus,
 			cutPointOf, cutSet, branchAction, forkBlockedWhy, forkCutSeq, isBranchHead, mergeTargets, blockedWhy, jumpTarget, isFocusedNode, breaksTopic, compressionStateOf, workspaceOf,
 			// 删除 = 归档整条支线：删哪些、为什么删不了、删之前先切到哪
 			deletePlan, deleteBlockedWhy, escapeFrom,
 			// 图
-			buildGraph, branchSpanOf, elide, fisheye, FADE, anchorNode,
+			buildGraph, branchSpanOf, forestTrees, orderForestQuick, elide, fisheye, FADE, anchorNode,
 			// 纵向行窗口：固定行高后算容量、焦点窗口和窗口内滚动
 			rowCapacity, windowPlan, windowView, indexView,
 			// 左侧会话列表怎么折：算座位的纯函数，以及往宿主行上贴记号的那半（测试用假 DOM 喂它）
@@ -10456,6 +11939,14 @@ window.__ModuleLoader__.load({
 			readFavColors, writeFavColor, nextFavColors, isColor,
 			// Unicode 覆盖的最近记录：新的在前、去重、最多 15 个
 			nextRecentChars, readRecentChars, recentCharsKey, rememberChar, RECENT_CHARS_KEY, RECENT_CHARS_MAX,
+			// 树级标注：树图标 / 最近树 / 每树最后会话
+			readTreeIcons, writeTreeIcon, nextTreeIcons, TREEICONS_KEY,
+			readRecentTrees, writeRecentTree, nextRecentTrees, TREE_RECENTS_KEY, TREE_RECENTS_MAX,
+			// 最近访问工作区：设置卡补全范围和 LRU 共用 15 个
+			WORKSPACE_RECENTS_KEY, nextRecentWorkspaces, readRecentWorkspaces, writeRecentWorkspace,
+			// 大纲缓存：LRU 顺序与命中；设置卡的最近工作区补全
+			cachedOutlinesCwds, backfillRecentWorkspaces,
+			readTreeSessions, writeTreeSession, TREE_SESSIONS_KEY,
 			// 详情卡里能离线测的那两件事：改没改过、这一下是不是输入法在拼字
 			isDirty, isComposingKey, keepsCard, clampGlyph,
 			// 焦点被宿主抢走时抢不抢回来
@@ -10470,18 +11961,22 @@ window.__ModuleLoader__.load({
 			tapNext, hasHover, overRail, watchViewport, TAPPABLE, NO_ZOOM,
 			// 撤回的重拉节奏；会话列表的指纹（0.2 宿主上 updatedAt 不跟回答走，得把 running 算进去）；跑完之后的补拉
 			isRewindPending, rewindRetryDelay, listStamp, runningCount, settleDelay, tagOutlines,
+			// 工作区大纲缓存：切回来先画上次的，再后台重拉
+			OUTLINES_CACHE_LIMIT, cachedOutlines, rememberOutlines, clearOutlinesCache,
 			// 现在看到的是第几轮：按位置挑，以及点击之后的钉住
 			pickActiveTurn, pinActiveTurn, unpinActiveTurn, pinnedTurn, settlePin, nudgePin, PIN_SLACK, PIN_SETTLE_MS,
 			// 未读节点读过之后的三段式节奏
 			readPhase, readAnimation, nextReadBoundary, READ_ANIM, READ_HOLD_MS, READ_FADE_MS, READ_MELT_MS,
 			// 设置（SETTINGS_NS 同时是 0.2 宿主眼里的 entry id，测试要核它）
-			SETTINGS_NS, settingsStore, scaleZ, DOT_STEPS, LANE_STEPS, ICON_STEPS, ICON_OVERRIDES, dotPxOf, laneSpacingOf, lanePitchOf, iconSizeOf, iconSizeText, FIELDS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, FAVORITE_CSS_BY_TYPE, favoriteCssCandidates, favoriteStyleOf, INK_ROWS, shapeLayersOf, isCharValue, isImageValue, branchMarkText, summaryFontOf, topicBoundaryOn, Z, C,
+			SETTINGS_NS, settingsStore, scaleZ, DOT_STEPS, LANE_STEPS, ICON_STEPS, ICON_OVERRIDES, dotPxOf, laneSpacingOf, lanePitchOf, iconSizeOf, iconSizeText, FIELDS, SETTING_SECTIONS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, FAVORITE_CSS_BY_TYPE, favoriteCssCandidates, favoriteStyleOf, INK_ROWS, shapeLayersOf, isCharValue, isImageValue, branchMarkText, summaryFontOf, topicBoundaryOn, Z, C,
 			ROW, ROWS, DOT, LANE, ICON, BRANCH, BRANCH_COLUMNS, WHEEL, WHEEL_STEPS, TIP, TIP_DELAY_STEPS, TIP_OPACITY_STEPS, ROW_STEPS, ROW_COUNTS, rowText, rowsText, rowSpacingOf, rowPitchOf, visibleRows, tipDelayOf, tipOpacityOf, tipBackgroundOf,
 			// 给树留的带子：档位、读数、实际宽度的夹法、往宿主 DOM 上垫 padding 的那段样式
 			BAND, BANDS, bandText, bandWidth, installBand,
 			stepsAway, layersAway,
 			// 组件：离线测试用 react-lite 挂起来测交互（tests/test-card.mjs 是例子）
-			Detail, NameField, FavIconRow, HexField, MergeList, SettingsCard, LocalPanel, SidebarLocalView, Rail, foldItemText, foldItemIcon,
+			Detail, NameField, FavIconRow, TreeIconField, HexField, MergeList, SettingsCard, LocalPanel, SidebarLocalView, Rail, branchTitleOf, foldItemText, foldItemIcon,
+			// 根节点图标：主对话标题首字 / 单树手填 / 全局图标的优先级
+			firstGlyphOf, rootIconOf,
 			SUMMARY_SOURCE_DEFAULT, SUMMARY_SOURCE_HDL, turnSummaryOf,
 			CARD_TEXT_MAX, CARD_FONT_MAX, CARD_FONT_MIN, fitCardText, cardHeaderText, sortPanelCards,
 			panelState, publishPanelState, subscribePanel,
@@ -10662,9 +12157,20 @@ window.__ModuleLoader__.load({
 				 * @returns 打完补丁的完整形状；失败是 undefined（调用方据此决定要不要回显）
 				 */
 				reshape: (patch) => attempt('改树形失败', () => postJson('/shape', patch)),
+
+				/**
+				 * 点树根时重生成森林摘要和原生标题。会话 id 只送当前这棵树，host 自己判断谁有变动。
+				 * @param ids - 当前树的会话 id
+				 * @param model - 空 = 沿用会话命名模型；否则 provider/model
+				 * @returns {updated, unchanged, skipped, failed}；失败是 undefined
+				 */
+				branchSummaries: (ids, model) => attempt('重生成分支摘要失败', () => postJson('/branch-summaries', { sessions: ids, model: model || '' })),
 			}
 
 			api.settings = settingsStore(ctx)
+
+			/** 设置卡的「开始重构」：沿用 hooks 里那份可测试的分批补全。 */
+			const backfillRecent = (model, onProgress) => backfillRecentWorkspaces({ model, onProgress })
 
 			// ===== 右侧栏局部页（宿主 0.2 有 sidebarRight 时）=====
 			//
@@ -10730,13 +12236,13 @@ window.__ModuleLoader__.load({
 			try {
 				ctx.inject(['settingsScope'], (scoped) =>
 					scoped.slots.inject('settings.plugin.item', () =>
-						scoped.slots.register({ name: 'settings.plugin.item', key: SETTINGS_NS, inject: () => ({ store: api.settings }) }, SettingsCard),
+						scoped.slots.register({ name: 'settings.plugin.item', key: SETTINGS_NS, inject: () => ({ store: api.settings, onBackfillRecent: backfillRecent }) }, SettingsCard),
 					),
 				)
 				ctx.inject(['configForms'], (scoped) =>
 					scoped.slots.inject('settings.section', () =>
 						scoped.slots.register(
-							{ name: 'settings.section', id: SETTINGS_NS, order: 60, label: () => '会话森林', inject: () => ({ store: api.settings, section: true }) },
+							{ name: 'settings.section', id: SETTINGS_NS, order: 60, label: () => '会话森林', inject: () => ({ store: api.settings, section: true, onBackfillRecent: backfillRecent }) },
 							SettingsCard,
 						),
 					),

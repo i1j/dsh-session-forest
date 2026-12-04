@@ -6,7 +6,7 @@
  */
 import { SETTINGS_NS } from './const.js'
 import { warn, postJson } from './net.js'
-import { pinActiveTurn } from './hooks.js'
+import { backfillRecentWorkspaces, pinActiveTurn } from './hooks.js'
 import { settingsStore } from './settings-model.js'
 import { SettingsCard } from './ui-settings.js'
 import { SidebarLocalView } from './local-panel.js'
@@ -176,9 +176,20 @@ export function apply(ctx) {
 		 * @returns 打完补丁的完整形状；失败是 undefined（调用方据此决定要不要回显）
 		 */
 		reshape: (patch) => attempt('改树形失败', () => postJson('/shape', patch)),
+
+		/**
+		 * 点树根时重生成森林摘要和原生标题。会话 id 只送当前这棵树，host 自己判断谁有变动。
+		 * @param ids - 当前树的会话 id
+		 * @param model - 空 = 沿用会话命名模型；否则 provider/model
+		 * @returns {updated, unchanged, skipped, failed}；失败是 undefined
+		 */
+		branchSummaries: (ids, model) => attempt('重生成分支摘要失败', () => postJson('/branch-summaries', { sessions: ids, model: model || '' })),
 	}
 
 	api.settings = settingsStore(ctx)
+
+	/** 设置卡的「开始重构」：沿用 hooks 里那份可测试的分批补全。 */
+	const backfillRecent = (model, onProgress) => backfillRecentWorkspaces({ model, onProgress })
 
 	// ===== 右侧栏局部页（宿主 0.2 有 sidebarRight 时）=====
 	//
@@ -244,13 +255,13 @@ export function apply(ctx) {
 	try {
 		ctx.inject(['settingsScope'], (scoped) =>
 			scoped.slots.inject('settings.plugin.item', () =>
-				scoped.slots.register({ name: 'settings.plugin.item', key: SETTINGS_NS, inject: () => ({ store: api.settings }) }, SettingsCard),
+				scoped.slots.register({ name: 'settings.plugin.item', key: SETTINGS_NS, inject: () => ({ store: api.settings, onBackfillRecent: backfillRecent }) }, SettingsCard),
 			),
 		)
 		ctx.inject(['configForms'], (scoped) =>
 			scoped.slots.inject('settings.section', () =>
 				scoped.slots.register(
-					{ name: 'settings.section', id: SETTINGS_NS, order: 60, label: () => '会话森林', inject: () => ({ store: api.settings, section: true }) },
+					{ name: 'settings.section', id: SETTINGS_NS, order: 60, label: () => '会话森林', inject: () => ({ store: api.settings, section: true, onBackfillRecent: backfillRecent }) },
 					SettingsCard,
 				),
 			),
