@@ -311,6 +311,10 @@ and those sidecars, so uninstalling the plugin loses nothing — and there is no
   re-uploading fixes it.
 - Branches on Claude Code keep their memory only with a `forkSession` patch to dsh-claude — see
   [AGENTS.md](AGENTS.md) §4 item 6.
+- dsh **0.2.2 no longer writes the parent session** for ordinary forks (only subagent sessions keep it).
+  The plugin infers the parent from the branch's inherited prefix, so the tree still connects; when it
+  cannot (the parent's log is gone, or the branch came from another machine) that branch shows up as a
+  tree of its own. See [docs/dev/INCIDENT-2026-12-08-no-parent-fork.md](docs/dev/INCIDENT-2026-12-08-no-parent-fork.md).
 
 ---
 

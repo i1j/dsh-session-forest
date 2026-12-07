@@ -48,6 +48,12 @@ fork 出来的会话在 `session.v3.jsonl.zstd` 的 header 里带：
 
 日志里还会打 `{"type":"session/end-seed","data":{"inherited":true}}` 标出继承前缀的终点。
 
+⚠️ **0.2.2 起这条边没有了**（2026-12-08 实测，排查过程见
+[INCIDENT-2026-12-08-no-parent-fork.md](INCIDENT-2026-12-08-no-parent-fork.md)）：普通 fork 的 header
+只剩 `{cwd?, isSeeded: true, agentPreset?}`，`parentSession` 不写，**也没有替代字段**；只有子代理
+（`origin: 'subagent'`）还记直接创建者。0.2.1 线（含 0.2.1-rc.5）仍然照上面这样写。
+上面两个实例是 0.2.0 时代的盘，照旧成立。
+
 实例（本机 TEST 桶，已核对）：
 
 | 子会话 | 父会话 |
@@ -76,6 +82,10 @@ interface SessionListEntry {
 
 **它是缩进平铺列表，不是树形图** —— 看不出「这个分支是从父会话第几轮岔出去的」。
 这正是 dsh-session-forest 的增量价值所在。
+
+> 0.2.2 起客户端把自己也收紧了：`flattenLineage` 只对 `origin === 'subagent'` 缩进
+> （`parentSessionId` 字段还在，但普通 fork 已经不写它了）。所以宿主侧栏同样看不出普通 fork 的父子关系 ——
+> 插件按继承前缀认父，是两边都缺这条边之后补出来的（见 §1 的提醒）。
 
 ---
 
@@ -316,7 +326,7 @@ composite 成 `window.__DSH_BOOT__` 的模块图送到浏览器。
 | `connection.requestRejection(req)`（Host/Origin 围栏 + 签名 cookie，403/401） | `dsh-client-connection` 的 `HostConnectionService.requestRejection` 原样；桌面窗口用 `authenticatedUrl` 带 token 进来换 cookie，之后和浏览器一样 |
 | `sessionPersistence.list()` → `{header, revision}`；`open(id,'read').read()` → `{events}` | `dsh-session-persistence-jsonl` 的 `list / open / read` 签名相同 |
 | `agent/created` 载荷 `{agent, source}`，`agent.session / inbox`，`agents.get(id).status` | `dsh-agent` 的 `announce()`；`agentOf` 两种形状都认 |
-| `sessions.fork(source, boundary)` 的 `parentSession / isSeeded / inheritedEventCount` | `dsh-session` 的 `fork()` |
+| `sessions.fork(source, boundary)` 的 `parentSession / isSeeded / inheritedEventCount` | `dsh-session` 的 `fork()`。⚠️ 0.2.2 起普通 fork **不写 `parentSession`**（见 §1） |
 | 浏览器半：`dsh.client` 声明、`exports["./client"]`、`/plugins/<id>/…` 路由 | `dsh-client-modules` 的 `parseDshClient` 同款；bundle 改由 `/plugins/??a/client.js,b/client.js&rev=` 合并下发 |
 | `sessions.list` 的 `ids / byId`（`id, displayTitle, running, blank, cwd, parentId, title`） | `dsh-api-session-controller/lib/client.js` 的 `projectList` |
 | `sessions.binding(id)`、`create({workspaceId|cwd})`；`fork({sessionId, atSeq, increaseTitle})` 的**签名** | 同上。⚠️ `atSeq` 的**语义变了**，见下面「fork 的 atSeq」 |
@@ -336,6 +346,7 @@ composite 成 `window.__DSH_BOOT__` 的模块图送到浏览器。
 | 兼容性门槛 `dsh.engines` | 只看 `peerDependencies` 里的 `@deepseek-ai/dsh*`（`evaluatePluginCompatibility`，含预发布）；我们没声明，不拦 |
 | `fork({atSeq})`：边界 = **第一个 seq ≥ atSeq 的 turn/end**，再抄到下一个 turn/start 之前 | `atSeq` 就是**精确的包含式切点**；切进一轮中间就补 `{kind:'forked'}` 的 turn/end 合上（见下） |
 | `sessions.list` 列表项的 `updatedAt` 跟日志走（答完就动） | 只在用户发消息时推进（`api-session/activity`）；回答结束不动它 —— 重拉指纹得把 `running` 算进去（hooks.js 的 `listStamp`） |
+| fork 出来的会话 header 带 `parentSession`（普通 fork 也带） | 普通 fork 不带，只有子代理带（见 §1、「宿主 0.2.2：普通 fork 是独立 Session」） |
 
 ### fork 的 atSeq：同名不同义（2026-10-01 从盘上的失忆分支倒推出来的）
 

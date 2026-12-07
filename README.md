@@ -255,6 +255,9 @@ ctx.inject(['sessionForestSummaries'], (ctx) => {
 - 自定义图片超过 200 张时，按最后使用时间淘汰（取图会刷新时间，所以正在用的会被顶在前面；
   真被淘汰了，那个节点就退回纯色形状，重新传一张即可）。
 - 用 Claude Code 的分支要带记忆，需要 dsh-claude 打一个 `forkSession` 补丁，见 [AGENTS.md](AGENTS.md) §4 第 6 条。
+- dsh **0.2.2 起普通分支不再写父会话**（只有子代理还写）。插件按分支继承的前缀自动认父，树照旧连得上；
+  认不出来的时候（父会话的日志被清掉了、或者这条分支是从别的机器搬来的）它才会单独成一棵树。
+  排查记录见 [docs/dev/INCIDENT-2026-12-08-no-parent-fork.md](docs/dev/INCIDENT-2026-12-08-no-parent-fork.md)。
 
 ---
 

@@ -10,6 +10,7 @@
 | [NATIVE-BASELINE.md](dev/NATIVE-BASELINE.md) | 宿主 0.1.5 / 0.2 的接口基线、压缩与 fork 的差异 |
 | [WORKFLOW.md](dev/WORKFLOW.md) | 多 agent 协作、任务卡格式、四道门 |
 | [BACKLOG.md](dev/BACKLOG.md) | 待办卡与已完成记录 |
+| [INCIDENT-2026-12-08-no-parent-fork.md](dev/INCIDENT-2026-12-08-no-parent-fork.md) | 一次完整排查记录：宿主 0.2.2 的无父 fork 怎么被发现、怎么修、怎么验证 |
 
 根目录的 [README.md](../README.md)（中文） / [README.en.md](../README.en.md)（English）是用户用法说明，
 不属于技术文档。图片素材（banner 与界面截图）直接放在本目录；项目图标与 App 图标在 [`../assets/icon/`](../assets/icon/)，README 顶部用 `icon-app.png`。
