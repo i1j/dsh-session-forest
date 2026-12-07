@@ -1198,6 +1198,47 @@ Claude 会话也一样：graft 的 `forkTurnOf` 看的是原始事件，合成�
 `agent/created` 载荷、`sessionPersistence` 的 revision 这几样。网页版升到 0.2 之后这些差异同样适用，
 到时候两代的代码路径应该能合回一条。
 
+### 宿主 0.2.2：普通 fork 是独立 Session（无父边）
+
+> 怎么查出来的（证据、被推翻的假设、WSL / Windows 两侧对比）在
+> [INCIDENT-2026-12-08-no-parent-fork.md](INCIDENT-2026-12-08-no-parent-fork.md)；这里只留结论和取舍。
+
+dsh 0.2.1 线的普通 fork 会把父写在 header 里（`parentSession: source.header.id`，见 WSL 侧
+`dsh-api-session-controller/lib/index.js` 的 `fork()`）。0.2.2 线改成不写：
+`agents.create({ meta: { cwd?, isSeeded: true, agentPreset? } })`，父 id 只留在 RPC 入参
+`request.sessionId` 里，日志里一点痕迹都没有。上游文档的原话是"省略 `SessionHeader.parentSession`
+及客户端的 `parentSessionId`，**不写入替代来源字段**"（`docs/upgrade-guide/v0.2.1-rc.3/independent-session-forks/`；
+注意文档目录名不准 —— 0.2.1-rc.5 的代码还没改，实测是 0.2.2 线生效）。
+
+后果：本插件整棵树都是按 `header.parentSession` 连边的，新 fork 全部变成"无父会话"，
+浏览器半（`graph.js` 的 `heads`、`tree.js` 的 `treeOf`）就把每条 fork 画成一棵新树的树根。
+本机的时间线：10-25 之后第一台 Win 桌面升到 0.2.2 线，11-17 起开出来的 fork 全部没有父边；
+同一个插件在 WSL 的 0.2.1-rc.5 上一直正常。
+
+能认回来的依据：`buildForkSeed` 把父日志的前 N 条**原样**抄进子分支（事件对象直接进 seed，
+`time` 都不改，只有 seq 重排成 0..N-1），后面紧跟 `session/end-seed{inherited:true}`。
+于是 `foldOutline` 顺手记一份整份日志的 `(type, time)` 列（`outline.stamps`），
+`parent-infer.js` 拿子分支的继承段逐条比对同一批会话：
+
+- 兄弟分支（同一轮同一个切点岔出来的两条 fork）继承段一模一样 —— 认"没有在切点被截断"的那条
+  （它的 `seedLength` 不等于继承长度），兄弟让位；
+- 祖孙同一切点时挂点相同，取最早创建的那条；
+- 父日志被清理 / 截断 / 跨机迁移后认不出来，就保持无父（宁可多一棵树，不要接错一条父边）；
+- 认出来的父会话在 `/outlines` 里带 `parentInferred: true`，诊断视图据此区分"日志写的"和"算出来的"。
+
+三个吃父边的地方各自怎么拿：
+
+- **画树**：`collect.js` 认父后写 `parentId`（带 `parentInferred: true`）并同步 `lineage`；
+- **graft**（`adopt.js`）：分支出生时父边可能还没有（`collect()` 还没跑），所以不干等 ——
+  排一次「认父后补接」，每拍用 `lineage.get(childId)` 现取父 id，取到就 graft，取不到就再等，
+  30s（`PARENT_WAIT_TRIES`）还没认出来就放弃。普通 provider 会在取到父的那一拍直接
+  返回 `native-context-is-enough` 自动收手，所以这个定时器对普通分支只是一两拍的事；
+- **分支摘要的原生子树标题**（`branch-summary.js`）：它自己那一批会话（当前树）里用同一套
+  `inferParents` 认父，不依赖 `/outlines` 有没有先跑过。
+
+⚠️ 别再假设 `header.parentSession` 一定有值，也不要绕开这几个入口自己读 header。
+钉住这条的用例：`tests/test-parent-infer.mjs`（用例 6~8）、`tests/test-branch-summary.mjs`（用例 5e）。
+
 ### 缩放（`scaleZ`）
 
 > ⚠️ 用户侧百分比缩放已删除，改成 px 字段

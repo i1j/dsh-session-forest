@@ -217,6 +217,62 @@ console.log('用例 5b：森林分支摘要各自独立；原生标题按子分�
 	check(sessions.P.appended[1].data.title.includes('森林:C2'), '父分支归纳输入要换成子分支的新标题')
 }
 
+console.log('用例 5e：父边缺失的 fork（宿主 0.2.2）也要归纳进父分支的原生标题')
+{
+	const logs = { P: events('父分支工作') }
+	// 子分支：抄父的前 5 条 + end-seed + 自己的一轮；header 里**没有** parentSession
+	logs.C = [
+		...logs.P,
+		{ seq: 5, time: 6, type: 'session/end-seed', data: { inherited: true } },
+		{ seq: 6, time: 7, type: 'turn/start', data: { turn: 2 } },
+		{ seq: 7, time: 8, type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '子分支工作' }] } },
+		{ seq: 8, time: 9, type: 'turn/end', data: { reason: { kind: 'completed' } } },
+	]
+	const sessions = { P: fakeSession('P', logs.P), C: fakeSession('C', logs.C) }
+	const calls = []
+	const ctx = {
+		logger: { warn() {} },
+		sessionPersistence: {
+			async list() {
+				return [
+					{ header: { id: 'P', cwd: '/x', createdAt: 1 }, revision: 'r1' },
+					{ header: { id: 'C', cwd: '/x', createdAt: 2, isSeeded: true }, revision: 'r1' },
+				]
+			},
+			async open(id, access) {
+				if (access !== 'read') throw new Error('unexpected open')
+				return { async read() { return { events: logs[id] } }, async close() {} }
+			},
+		},
+		get(name) {
+			if (name === 'sessions') return { get: (target) => sessions[target] }
+			if (name === 'llm') {
+				return {
+					stream(options) {
+						const prompt = options.messages[0].content[0].text
+						calls.push({ id: options.sessionId, prompt })
+						let text = '森林:?'
+						if (prompt.includes('下属分支：')) text = '归纳[' + prompt.split('\n').filter((line) => line.startsWith('本分支自身：') || line.startsWith('- ')).join(';') + ']'
+						else if (prompt.includes('子分支工作')) text = '森林:C'
+						else if (prompt.includes('父分支工作')) text = '森林:P'
+						return (async function* () {
+							yield { type: 'text-delta', index: 0, text }
+							yield { type: 'finish', reason: { kind: 'stop' } }
+						})()
+					},
+				}
+			}
+			return undefined
+		},
+	}
+	const statePath = join(dir, 'state-infer-rollup.json')
+	const first = await summarizeBranches(ctx, { sessions: ['P', 'C'], statePath })
+	check(first.updated.length === 2, `两条分支都该更新，实际 ${JSON.stringify(first)}`)
+	check(calls.length === 3, `两次森林摘要 + 一次父分支归纳，实际 ${calls.length}`)
+	check(sessions.P.appended.length === 1 && sessions.P.appended[0].data.title === '归纳[本分支自身：森林:P;- 森林:C]', `无父边也要认出来，父分支原生标题该由两条分支归纳，实际 ${JSON.stringify(sessions.P.appended)}`)
+	check(sessions.C.appended.length === 1 && sessions.C.appended[0].data.title === '森林:C', '叶子子分支的原生标题就是它自己的森林摘要')
+}
+
 console.log('用例 5c：补全前先预热模型，避免 llama.cpp 空闲退出后的冷启动超时')
 {
 	const id = 'branch-warm'

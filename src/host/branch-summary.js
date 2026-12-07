@@ -17,6 +17,7 @@
 import { randomUUID } from 'node:crypto'
 import { atomicWrite, pluginFile, readJsonFile } from './paths.js'
 import { outlineOf } from './outline.js'
+import { inferParents } from './parent-infer.js'
 
 /** 一次最多处理多少条分支；浏览器只送当前树，正常远小于这个数。 */
 export const BRANCH_SUMMARY_LIMIT = 200
@@ -449,7 +450,8 @@ async function summarizeBatch(ctx, options, ids) {
 		failed.push({ id, reason })
 	}
 
-	// 先把这批会话的日志读成大纲。父子关系用宿主 header 的血缘，和森林里的分支一致。
+	// 先把这批会话的日志读成大纲。父子关系以 header 的血缘为准，缺父边的（宿主 0.2.2
+	// 起的普通 fork）按继承前缀认回来，和 /outlines 画树用的是同一套判据。
 	const entries = new Map()
 	for (const id of ids) {
 		const snapshot = byId.get(id)
@@ -471,6 +473,18 @@ async function summarizeBatch(ctx, options, ids) {
 		}
 	}
 	const known = new Set(entries.keys())
+
+	// 宿主的 header 里没有父边的分支（0.2.2 起的普通 fork），按继承前缀认父。
+	// 不认的话这些分支的子树标题永远不并进父树 —— 每棵 fork 都成一片孤立的叶子。
+	const inferred = new Map(inferParents(
+		[...entries.values()].map((entry) => ({
+			id: entry.id,
+			createdAt: entry.snapshot.header.createdAt,
+			isSeeded: entry.snapshot.header.isSeeded === true,
+			parentId: entry.snapshot.header.parentSession,
+		})),
+		new Map([...entries.values()].map((entry) => [entry.id, entry.outline])),
+	).map((one) => [one.id, one.parentId]))
 
 	// 本地 llama.cpp 会在 `--sleep-idle-seconds` 后停掉模型进程；补全一批工作区时，
 	// 两次摘要之间读大纲的空档可能超过它，下一次就撞冷启动。先按实际路由预热一遍。
@@ -574,7 +588,7 @@ async function summarizeBatch(ctx, options, ids) {
 	// 第二层：原生 session/title。自底向上归纳：本分支摘要 + 直接子分支的子树标题。
 	const childrenOf = new Map()
 	for (const id of known) {
-		const parentId = entries.get(id).snapshot.header.parentSession
+		const parentId = inferred.has(id) ? inferred.get(id) : entries.get(id).snapshot.header.parentSession
 		if (typeof parentId !== 'string' || parentId === '' || parentId === id || !known.has(parentId)) continue
 		const list = childrenOf.get(parentId) || []
 		list.push(id)

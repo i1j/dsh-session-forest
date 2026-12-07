@@ -6,6 +6,7 @@ import { applyTopicStarts, topicStartsOf } from './ca-topics.js'
 import { isClaudeSession } from './graft.js'
 import { lineage } from './lineage.js'
 import { cache, effectiveForkTurn, outlineOf } from './outline.js'
+import { inferParents } from './parent-infer.js'
 import { hiddenCache, markRewound, rewindStateOf, statusProbe } from './rewind.js'
 import { attachSummaries } from './summaries.js'
 import { readTurnHdls, withTurnHdl } from './turn-hdl.js'
@@ -54,6 +55,8 @@ export async function collect(ctx, cwd) {
 	const status = statusProbe(ctx)
 	// 读旁车 fail-closed（认不出来就不读），拦合并 fail-open（认不出来就放行）
 	const busy = (id) => status(id) !== 'idle'
+	// 认父要拿每条会话的 (type, time) 列，outline 已经算好了，顺手收一份
+	const outlines = new Map()
 
 	for (const snapshot of snapshots) {
 		const header = snapshot.header
@@ -61,6 +64,7 @@ export async function collect(ctx, cwd) {
 		known.add(header.id)
 		if (cwd && header.cwd !== cwd) continue
 		const outline = await outlineOf(ctx, snapshot)
+		outlines.set(header.id, outline)
 		// 撤回有两个真相来源：surface replace 在日志里，outline 折的时候已经盖了戳；
 		// dsh-claude 的撤回只在旁车里，这儿再盖一次（rewind.js）。
 		const rewind = rewindStateOf(busy, header.id)
@@ -101,9 +105,24 @@ export async function collect(ctx, cwd) {
 			// 对话正文托管给了外部引擎（claude 这类）。前端据此判断"从这儿开分支要不要
 			// 先继承上下文"—— 普通 provider 不需要，日志里就是全文。
 			...(isClaudeSession(header.id) ? { claude: true } : {}),
-			// 该继承上下文却没继承到。前端在这条分支头上挂个牌子明说，别让人以为它记得前情。
-			...(contextMissing(header.id, header.isSeeded === true) ? { contextMissing: true } : {}),
 		})
+	}
+
+	// 宿主 0.2.2 起普通 fork 不再写 parentSession（DESIGN.md「宿主 0.2.2」那条），
+	// 这里按继承前缀把父认回来 —— 全部走 outline 缓存里的 (type, time) 列，不额外读盘。
+	const byId = new Map(sessions.map((one) => [one.id, one]))
+	for (const found of inferParents(sessions, outlines)) {
+		const target = byId.get(found.id)
+		if (target === undefined) continue
+		target.parentId = found.parentId
+		target.parentInferred = true // 认出来的，不是日志里写的；诊断视图据此区分
+		lineage.set(found.id, found.parentId) // graft / contextMissing 都顺着血缘表往上找
+	}
+
+	// 该继承上下文却没继承到。判据要顺 lineage 往上爬，所以放在认父之后算；
+	// 前端在这条分支头上挂个牌子明说，别让人以为它记得前情。
+	for (const one of sessions) {
+		if (contextMissing(one.id, one.isSeeded === true)) one.contextMissing = true
 	}
 
 	// 顺手清理已删除会话的残留，别让这几个 Map 无限长。

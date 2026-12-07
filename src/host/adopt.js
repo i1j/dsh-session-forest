@@ -76,6 +76,16 @@ export const GRAFT_RETRY_MS = 2000
 export const GRAFT_RETRY_MAX = 150
 
 /**
+ * 等 `collect()` 认父的最长轮数。
+ *
+ * dsh 0.2.2 起普通 fork 不写父边，父要等 `collect()` 按继承前缀认出来 —— 而 `collect()`
+ * 由浏览器拉 `/outlines` 触发，fork 完打开树的话一两拍就到了。所以这里的上限比
+ * `GRAFT_RETRY_MAX` 短得多：认不出来就是认不出来（父日志被清掉这类），别挂五分钟。
+ * 2s × 15 = 30s。
+ */
+export const PARENT_WAIT_TRIES = 15
+
+/**
  * 插件停用时取消所有等待中的补做。
  * @returns 取消掉的个数
  */
@@ -88,9 +98,12 @@ export function cancelPendingGrafts() {
 
 /**
  * 排一次「等父会话空下来再 graft」。
+ *
+ * `parentId` 也可以是一个函数：宿主 0.2.2 起普通 fork 不写父边，那时候还不知道父是谁，
+ * 得等 `collect()` 认出来 —— 每拍现取一次（`() => lineage.get(childId)`），取不到就再等。
  * @param ctx - 插件 context
  * @param childId - 新分支
- * @param parentId - 父分支
+ * @param parentId - 父分支，或每拍现取父分支的函数
  * @param turn - 岔路点轮次
  * @param opts - `{intervalMs, maxTries}`，给测试用的
  * @returns 取消这次等待的函数
@@ -109,9 +122,20 @@ export function scheduleGraftRetry(ctx, childId, parentId, turn, opts) {
 	const tick = () => {
 		pendingGrafts.delete(timer)
 		left -= 1
+		const parent = typeof parentId === 'function' ? parentId() : parentId
+		if (parent === undefined || parent === null || parent === '') {
+			// 还没认出父：`collect()` 还没跑过，或者这条分支本来就认不出父（父日志被清掉了）。
+			// 没到次数就再等一拍 —— 认父是异步的，这里不能干等。
+			if (left <= 0) {
+				ctx.logger?.warn?.(`dsh-session-forest: ${childId} 一直没认出父分支，放弃补接上下文`)
+				return
+			}
+			arm()
+			return
+		}
 		let result
 		try {
-			result = graft(childId, parentId, turn, (id) => status(id) !== 'idle')
+			result = graft(childId, parent, turn, (id) => status(id) !== 'idle')
 		} catch (error) {
 			ctx.logger?.warn?.(`dsh-session-forest: ${childId} 补接上下文失败：${String(error)}`)
 			return
@@ -147,8 +171,9 @@ export function scheduleGraftRetry(ctx, childId, parentId, turn, opts) {
  * 分支刚被造出来时接管它。**全程同步**，不留任何时间窗。
  * @param ctx - 插件 context
  * @param agent - 新建的 agent
+ * @param opts - `{intervalMs, maxTries, parentWaitTries}`，给测试用的
  */
-export function adoptBranch(ctx, agent) {
+export function adoptBranch(ctx, agent, opts) {
 	const session = agent.session
 	const header = session.header || {}
 	if (header.isSeeded !== true) return // 不是分支，不管
@@ -173,11 +198,22 @@ export function adoptBranch(ctx, agent) {
 		// 赌反了是打死父会话正在跑的那一轮。
 		const status = statusProbe(ctx)
 		const turn = forkTurnOf(session)
+		// 宿主 0.2.2 起普通 fork 的 header 里没有父边，父是 collect() 按继承前缀认出来的。
+		// 这里不能等（同步），先排队：认出来那一刻再 graft，普通 provider 到那一下自会收手
+		// （graft 返回 native-context-is-enough，不会再等）。
+		if (header.parentSession === undefined || header.parentSession === null || header.parentSession === '') {
+			scheduleGraftRetry(ctx, session.id, () => lineage.get(session.id), turn, {
+				intervalMs: opts?.intervalMs,
+				maxTries: opts?.parentWaitTries ?? PARENT_WAIT_TRIES,
+			})
+			ctx.logger?.info?.(`dsh-session-forest: ${session.id} 没有父边（宿主 0.2.2 起普通 fork 不写），已排队，等认父后补接上下文`)
+			return
+		}
 		const result = graft(session.id, header.parentSession, turn, (id) => status(id) !== 'idle')
 		if (result.grafted) ctx.logger?.info?.(`dsh-session-forest: ${session.id} 已接上上下文 ${JSON.stringify(result)}`)
 		else if (result.reason === 'parent-busy') {
 			// 现在不读，但也不放弃 —— 排队等它跑完再补（见上面那段）
-			scheduleGraftRetry(ctx, session.id, header.parentSession, turn)
+			scheduleGraftRetry(ctx, session.id, header.parentSession, turn, opts)
 			ctx.logger?.info?.(`dsh-session-forest: ${session.id} 父会话正在跑，读它会打断那一轮 —— 已排队，等它空下来再接`)
 		} else if (result.reason !== 'native-context-is-enough') ctx.logger?.info?.(`dsh-session-forest: ${session.id} 未接上下文（${result.reason}）`)
 	} catch (error) {

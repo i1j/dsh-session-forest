@@ -66,15 +66,16 @@ host 半（`index.js`）注册、浏览器半（`net.js` 的 `getJson` / `postJs
 | `ca-topics.js` | 读 ca-op-slim 的话题边界 sidecar | 路径与 `v` 必须和 ca-op-slim `reality-topic.js` 一致；坏行忽略 |
 | `turn-hdl.js` | 从 `ca_topics.db` 的 `turn_stream` 只读补轮要旨（`turn_hdl`） | 只读、fail-open（`node:sqlite` 不可用 / 库不在 / 查询失败都当没有）；有该轮就挂（不限 L2）；路径必须由 `CA_TURN_DB` / `DSH_CA_TURN_DB` 指定；未配置时直接跳过，不内置任何作者本机路径；读库结果缓存 2 秒 |
 | `summaries.js` | 第三方摘要 provider 注册表（`sessionForestSummaries`） | provider 只能补 `entry.summaries[id]`；同步 / Promise 都收；重复 id 覆盖、内置 `prompt` / `hdl` 保留；抛错只告警一次 |
-| `branch-summary.js` | 点根节点时按需重生成两层名字：森林视角的分支摘要（sidecar `branches`）+ 自底向上归纳的原生 `session/title`（sidecar `titles`） | 森林摘要只喂分支自己的轮次；原生标题只喂分支摘要；没变的分支不重复打模型；不读 dsh-claude 旁车 |
+| `branch-summary.js` | 点根节点时按需重生成两层名字：森林视角的分支摘要（sidecar `branches`）+ 自底向上归纳的原生 `session/title`（sidecar `titles`）；无父边的 fork 在本批次内按继承前缀认父 | 森林摘要只喂分支自己的轮次；原生标题只喂分支摘要；没变的分支不重复打模型；不读 dsh-claude 旁车 |
 | `rewind.js` | 撤回过的轮次 | ⚠️ 顶上那段"读旁车会打断正在跑的那一轮"的规矩**不许放宽** |
 | `shape.js` | 哪几条对话算一棵树、哪条支线被拆了 | 存盘格式改了要能读老数据 |
 | `split.js` | 把被多条 dsh 会话共用的 Claude 记录文件拆开（`tools/split-shared-claude.mjs` 的逻辑） | 只在 dsh 停着时跑；DESIGN.md §4 缺陷二 |
 | `icons.js` | 自定义节点图片 | 只收 PNG，id 只认 32 位十六进制（要拼进文件名） |
 | `lineage.js` | 血缘表（跨模块共享的可变状态） | 就一个 Map，别往里加逻辑 |
+| `parent-infer.js` | 给没有 `parentSession` 的 fork 认父（dsh 0.2.2 起普通 fork 不写父边） | 纯函数，只比 `(type, time)` 列；指纹由 `foldOutline` 顺手算好（`outline.stamps`），这里不读盘 |
 | `graft.js` | 把外部引擎的记忆嫁接给新分支 | ⚠️ 里面记着一条**还没修**的同类风险 |
-| `adopt.js` | 新分支一出生就接管 | 全同步，不许有时间窗 |
-| `collect.js` | 组装 `/outlines` 的响应体 | |
+| `adopt.js` | 新分支一出生就接管 | 全同步，不许有时间窗；宿主 0.2.2 的无父 fork 只在这里排队，等 `collect()` 认父后由 `scheduleGraftRetry` 补接 |
+| `collect.js` | 组装 `/outlines` 的响应体 | 末尾按继承前缀认父（`inferParents`），认出来的 `parentId` 带 `parentInferred: true` |
 | `detail.js` | 从大纲切出 `/detail` 的焦点前后几轮（纯函数） | 局部卡的字段规则在这里，别塞回 `/outlines` |
 | `http.js` | 路由外壳 + 信任围栏 | 加路由走 `route()`，别自己 `webServer.register`（那样就绕过了鉴权）|
 

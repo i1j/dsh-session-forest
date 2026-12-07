@@ -265,8 +265,18 @@ export function foldOutline(events) {
 	let titleRoute // 最近一次会话命名模型（session/title-llm-request 的路由）
 	let requestRoute // 最近一次主请求的模型；没有命名请求时兜底
 	let seedSeq // fork 继承前缀的终点
+	// 整份日志的 (type, time) 列，给 parent-infer.js 认父用：fork 把父的前 N 条原样抄过来
+	// （time 不改），逐条比这一列就能对上父。seq 必须连续（等于下标），否则列会错位 ——
+	// 那种情况认不出父就算了，别拿错位的列去比出个假父来。
+	const stamps = { times: [], types: [], dense: true }
 
 	for (const event of events) {
+		if (stamps.dense) {
+			if (event.seq === stamps.times.length) {
+				stamps.times.push(event.time)
+				stamps.types.push(event.type)
+			} else stamps.dense = false
+		}
 		const data = event.data || {}
 		switch (event.type) {
 			case 'turn/start':
@@ -443,7 +453,14 @@ export function foldOutline(events) {
 
 	// `seeded`：日志里有没有 fork 留下的 end-seed。有它却没有 forkTurn 不是半成品 ——
 	// 是继承段里一轮完整的都没有（只有被剔掉的空壳），这条分支从头开始，缓存照常。
-	return { turns, title, model, forkTurn, titleRoute, requestRoute, seeded: seedSeq !== undefined }
+	return {
+		turns, title, model, forkTurn, titleRoute, requestRoute,
+		seeded: seedSeq !== undefined,
+		// fork 的继承段长度（= end-seed 那条的 seq）；不是分支就没有。
+		seedLength: seedSeq,
+		// 整份日志的 (type, time) 列；seq 不连续时给 undefined（见上面那段）。
+		stamps: stamps.dense ? { times: stamps.times, types: stamps.types } : undefined,
+	}
 }
 
 // ===== 按 revision 缓存 =====
