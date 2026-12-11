@@ -49,13 +49,13 @@ window.__ModuleLoader__.load({
 		 * 给树留的带子（聊天区右侧垫出来的那一条）宽度，像素。0 = 不垫，树只用宿主本来留的空当。
 		 * 和 host schema 的 railBand 一致（test-contract.mjs 核对）。
 		 */
-		const BAND = { min: 0, max: 600, step: 20, fallback: 240 }
+		const BAND = { min: 0, max: 600, step: 20, fallback: 80 }
 
 		/** 固定行高（像素）。8 = 很挤，48 = 很松。 */
 		const ROW = { min: 2, max: 40, fallback: 13 }
 
 		/** 窗口最多显示几行；0 = 不限制。 */
-		const ROWS = { min: 6, max: 80, fallback: 18, off: 0 }
+		const ROWS = { min: 6, max: 80, fallback: 0, off: 0 }
 
 		/** 普通圆点直径（像素）。 */
 		const DOT = { min: 6, max: 20, fallback: 11 }
@@ -74,6 +74,12 @@ window.__ModuleLoader__.load({
 
 		/** 悬停提示：触发延时（毫秒）与底色不透明度（百分比）。 */
 		const TIP = { delayMin: 50, delayMax: 1000, delayFallback: 250, opacityMin: 20, opacityMax: 100, opacityFallback: 66 }
+
+		/** 提示 / 列表字号：0 = 自动（对话正文小一号），其余是显式像素数。 */
+		const TIP_FONT = { min: 10, max: 24, auto: 0 }
+
+		/** 字号档位：0 = 自动，后面是 10..24 里常用的几档。 */
+		const TIP_FONT_STEPS = [0, 10, 11, 12, 13, 14, 16, 18, 20, 24]
 
 		// hit = 命中区宽度，同时也是导轨右侧留给第 0 列的**下限**（圆心在这条宽度的一半处）。
 		// 以前 18 和 9 是散在渲染里的魔数，收进来才能跟着缩放一起动。
@@ -5397,6 +5403,72 @@ window.__ModuleLoader__.load({
 			return best === undefined ? undefined : best.node
 		}
 
+		// ===== rail-bottom.js ==========================================
+
+		/**
+		 * 「回到底部」按钮给导轨让出来的下缘空白。
+		 *
+		 * 宿主的聊天区右下角有一个浮动的圆形按钮（`aria-label` 是 `chat.toBottom`，画一个向下箭头），
+		 * 用户不贴在底部时才出现。导轨以前一路画到聊天区底边，最后一两轮会被这个按钮压住 ——
+		 * 现在把它的高度从导轨的可用高度里扣掉，导轨下缘正好齐着按钮上缘。
+		 *
+		 * 两个数都得从**按钮的实时位置**来，不能写死：
+		 *   · 字体 / 缩放 / 移动端会让按钮尺寸变；
+		 *   · 按钮在贴底时根本不渲染，这时只能退回一个常量（见 JUMP_RESERVE）。
+		 *
+		 * @module rail-bottom
+		 */
+
+		/**
+		 * 拿不到按钮时预留的高度（像素）。
+		 *
+		 * 宿主的槽 `[class*="_toBottomSlot"]` 是 `position:absolute; bottom:16px`，
+		 * 按钮本身 `margin-top:-34px`、高约 34px —— 两者相加就是按钮上缘到容器底边的距离。
+		 * 改宿主版本时先量一遍再改这个数。
+		 */
+		const JUMP_RESERVE = 50
+
+		/**
+		 * 量出「聊天容器底边 → 回到底部按钮上边」的距离。
+		 *
+		 * 任一步拿不到（没有 document、没有滚动容器、按钮没渲染、没有 getBoundingClientRect、
+		 * 量出非有限或 <= 0 的值、抛异常）都退回 {@link JUMP_RESERVE}：这条链上任何一环缺席都不该把树画歪。
+		 *
+		 * @param doc - 宿主文档（浏览器里传 `document`；测试里传假对象）
+		 * @returns 要预留的像素数，永远是正数
+		 */
+		function measureJumpReserve(doc) {
+			try {
+				if (doc === undefined || doc === null || typeof doc.querySelector !== 'function') return JUMP_RESERVE
+				const scroll = doc.querySelector('[data-conversation-scroll]')
+				if (scroll === null || scroll === undefined || typeof scroll.querySelector !== 'function') return JUMP_RESERVE
+				// 类名带哈希前缀（V4vHZW_toBottom），只能按子串找；槽 toBottomSlot 不匹配这个选择器。
+				const button = scroll.querySelector('button[class*="_toBottom"]')
+				if (button === null || button === undefined) return JUMP_RESERVE
+				if (typeof scroll.getBoundingClientRect !== 'function' || typeof button.getBoundingClientRect !== 'function') return JUMP_RESERVE
+				const bottom = scroll.getBoundingClientRect().bottom
+				const top = button.getBoundingClientRect().top
+				const reserve = bottom - top
+				if (!Number.isFinite(reserve) || reserve <= 0) return JUMP_RESERVE
+				return reserve
+			} catch (error) {
+				return JUMP_RESERVE
+			}
+		}
+
+		/**
+		 * 把盒子的高度扣掉一块，给下缘留白。**返回新对象，不改入参** —— 调用方还拿原 box 算带子和右缘。
+		 *
+		 * @param box - 聊天区的 `{top, height, right, width}`；undefined 原样返回
+		 * @param reserve - 要扣掉的像素；非有限数当 0
+		 * @returns 扣过高度的新盒子
+		 */
+		function withBottomReserve(box, reserve) {
+			if (box === undefined || box === null) return box
+			const drop = Number.isFinite(reserve) ? Math.max(0, reserve) : 0
+			return Object.assign({}, box, { height: Math.max(0, box.height - drop) })
+		}
+
 		// ===== icon-upload.js ==========================================
 
 		/**
@@ -7076,6 +7148,37 @@ window.__ModuleLoader__.load({
 			return `color-mix(in srgb, var(--dsw-alias-bg-layer-2) ${tipOpacityOf(values)}%, transparent)`
 		}
 
+		/**
+		 * 字号解析：显式档位优先，0 / 缺省 / 脏值一律落到「对话正文小一号」。
+		 * 提示和列表两个设置项算法相同，只是读的字段不同，所以合成一个。
+		 * @param values - 设置值对象
+		 * @param field - `'tipFontSize'` 或 `'listFontSize'`
+		 * @param chatPx - 对话正文字号（像素）；量不到时调用方传 undefined
+		 * @returns 整数像素字号，最小 10
+		 */
+		function fontSizeOf(values, field, chatPx) {
+			const raw = values === undefined || values === null ? undefined : values[field]
+			if (Number.isFinite(raw) && raw >= TIP_FONT.min && raw <= TIP_FONT.max) return Math.round(raw)
+			// 自动：正文量不到（宿主改版 / 测试环境）时按 13px 算，落到 12px。
+			const body = Number.isFinite(chatPx) ? chatPx : 13
+			return Math.max(TIP_FONT.min, Math.round(body) - 1)
+		}
+
+		/** 编号提示 / 动作提示的字号（像素）。 */
+		function tipFontOf(values, chatPx) {
+			return fontSizeOf(values, 'tipFontSize', chatPx)
+		}
+
+		/** 折叠列表 / 森林面板的字号（像素）。 */
+		function listFontOf(values, chatPx) {
+			return fontSizeOf(values, 'listFontSize', chatPx)
+		}
+
+		/** 字号档位读数：0 = 自动，其余显示像素。 */
+		function tipFontText(step) {
+			return step === TIP_FONT.auto ? '自动' : `${step}px`
+		}
+
 		/** 窗口行数：缺省 / 脏值都回到 18 行；0 = 不限制。 */
 		function visibleRows(values) {
 			const raw = values === undefined || values === null ? undefined : values.visibleDepth
@@ -7295,6 +7398,12 @@ window.__ModuleLoader__.load({
 			{ field: 'tipDelay', kind: 'range', label: '提示触发延时', steps: TIP_DELAY_STEPS, text: (step) => `${step}ms`, fallback: TIP.delayFallback,
 				accept: (value) => Number.isFinite(value) && value >= TIP.delayMin && value <= TIP.delayMax,
 				hint: '鼠标在节点或 n 上停多久才弹出详情卡 / 折叠列表；调大更不容易误触。' },
+			{ field: 'tipFontSize', kind: 'range', label: '提示字号', steps: TIP_FONT_STEPS, text: tipFontText, fallback: TIP_FONT.auto,
+				accept: (value) => Number.isFinite(value) && (value === TIP_FONT.auto || (value >= TIP_FONT.min && value <= TIP_FONT.max)),
+				hint: '编号提示与动作提示的字号；自动 = 比对话正文小一号。' },
+			{ field: 'listFontSize', kind: 'range', label: '列表字号', steps: TIP_FONT_STEPS, text: tipFontText, fallback: TIP_FONT.auto,
+				accept: (value) => Number.isFinite(value) && (value === TIP_FONT.auto || (value >= TIP_FONT.min && value <= TIP_FONT.max)),
+				hint: '折叠列表与森林面板的字号；自动 = 比对话正文小一号。' },
 			{ field: 'tipOpacity', kind: 'range', label: '提示不透明度', steps: TIP_OPACITY_STEPS, text: (step) => `${step}%`, fallback: TIP.opacityFallback,
 				accept: (value) => Number.isFinite(value) && value >= TIP.opacityMin && value <= TIP.opacityMax,
 				hint: '详情卡和 n 列表的底色不透明度；越低越透明，下面的树看得越清楚。' },
@@ -7367,7 +7476,7 @@ window.__ModuleLoader__.load({
 			{
 				key: 'interaction', title: '提示与交互', min: 260,
 				hint: '悬停提示的节奏，以及侧栏折叠、右缘固定、话题边界、根节点首字这四个开关。',
-				fields: ['tipDelay', 'tipOpacity', 'sidebarFold', 'pinCurrentPath', 'showTopicBoundary', 'autoRootIcon'],
+				fields: ['tipDelay', 'tipOpacity', 'tipFontSize', 'listFontSize', 'sidebarFold', 'pinCurrentPath', 'showTopicBoundary', 'autoRootIcon'],
 			},
 			{
 				key: 'summary', title: '摘要与命名', min: 280,
@@ -9790,6 +9899,24 @@ window.__ModuleLoader__.load({
 		 */
 
 		/**
+		 * 量宿主对话正文字号（像素）：提示 / 列表的「自动」就是它减一档。
+		 * 宿主改版、测试环境（没有 document / getComputedStyle）里量不到就返回 undefined，
+		 * 由 settings-model 的 fontSizeOf 落到 13px 正文再减一档。
+		 * @returns 正文字号；量不到时 undefined
+		 */
+		function chatFontPx() {
+			try {
+				if (typeof document === 'undefined' || document === null) return undefined
+				const el = document.querySelector('[data-conversation-scroll]')
+				if (el === null || el === undefined || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return undefined
+				const px = Number.parseFloat(window.getComputedStyle(el).fontSize)
+				return Number.isFinite(px) ? px : undefined
+			} catch (error) {
+				return undefined
+			}
+		}
+
+		/**
 		 * 折叠 / 省略段节点列表的一行文字：`#编号 + 摘要`。
 		 * 不把 L1 / L2 / 压缩 / 话题状态塞进来；那些在导轨形状和详情卡里表达。
 		 * @param entry - 轮次大纲
@@ -9919,6 +10046,8 @@ window.__ModuleLoader__.load({
 			const listState = react.useMemo(() => withStatus(rawList, statuses), [rawList, statuses])
 			const workspaceState = useObservable(api.workspaces)
 			const box = useChatBox()
+			// 导轨的可用高度要扣掉「回到底部」按钮那一截：下缘齐着按钮上缘。带子 / 右缘 / 拖动条仍按原 box 算。
+			const railBox = withBottomReserve(box, measureJumpReserve(document))
 			const activeTurn = useActiveTurn()
 			const settings = useObservable(api.settings) || {}
 			const dark = useColorScheme()
@@ -9928,6 +10057,10 @@ window.__ModuleLoader__.load({
 			const tuned = settings.values || {}
 			const tipDelay = tipDelayOf(tuned)
 			const tipBackground = tipBackgroundOf(tuned)
+			// 提示 / 列表字号：默认比对话正文小一号；正文多大得问宿主（见 chatFontPx）。
+			const chatPx = chatFontPx()
+			const tipPx = tipFontOf(tuned, chatPx)
+			const listPx = listFontOf(tuned, chatPx)
 			// 话题边界是纯展示层：关掉后折痕不画，断边也恢复，树读起来是一条连续链。
 			const showTopics = topicBoundaryOn(tuned)
 			// 省略段 / 分支标识的字号比节点设置里的「图标字号」大一档，不再写死 10/11/12px。
@@ -10547,7 +10680,7 @@ window.__ModuleLoader__.load({
 				if (!failed) return null
 				return h('div', {
 					style: { position: 'fixed', right: '14px', top: `${box.top + Z.pad}px`, zIndex: 40, maxWidth: '220px', pointerEvents: 'none',
-						font: '11px/1.5 -apple-system,"Segoe UI","PingFang SC",sans-serif', color: C.muted, whiteSpace: 'pre-wrap' },
+						font: tipPx + 'px/1.5 -apple-system,"Segoe UI","PingFang SC",sans-serif', color: C.muted, whiteSpace: 'pre-wrap' },
 				}, `会话森林拉不到数据：${outlines.error}`)
 			}
 
@@ -10881,7 +11014,7 @@ window.__ModuleLoader__.load({
 			// ⚠️ hit 不能跟着列间距长：命中区变宽会跟着抬高第 0 列的 edge，横向不够时反而把
 			//    用户调大的列距压得更窄。它只跟点径有关。
 			const sizes = { dot: dotBase, lane: laneSpacing, hit: Math.max(Z.hit, dotBase * 2) }
-			const natural = railLayout(box, 100, Math.max(1, view.rows), graph.maxColumn, widestOf, undefined, rowHeight, sizes)
+			const natural = railLayout(railBox, 100, Math.max(1, view.rows), graph.maxColumn, widestOf, undefined, rowHeight, sizes)
 			const wantedBand = bandDrag !== null
 				? bandWidth(bandDrag, box.width)
 				: fitBand(bandMax, natural.railWidth, Z.gap)
@@ -10889,7 +11022,7 @@ window.__ModuleLoader__.load({
 			const band = wantedBand
 			// 留了带子就只许在带子里长（用户：树不在分隔线右边 = 没意义）；没留才用正文旁边的空当
 			const room = band > 0 ? Math.max(0, band - 2 * Z.gap) : railRoom(box)
-			const { z, available, rowH, treeHeight, railWidth, lane, dotSize, xOf, yOf } = railLayout(box, 100, view.rows, graph.maxColumn, widestOf, room, rowHeight, sizes)
+			const { z, available, rowH, treeHeight, railWidth, lane, dotSize, xOf, yOf } = railLayout(railBox, 100, view.rows, graph.maxColumn, widestOf, room, rowHeight, sizes)
 			// 列距被压过之后（横向放不下，见 railLayout 的 `room`），带框的字**按压完的列距重截**：
 			// 框不许比列距宽，字装不下就少画几个加省略号。不这么做的话相邻两列的字框会叠在一起
 			// （youli42 报的 issue #1）。布局那边（widestOf）仍按全宽算，空间够了列距自然会撑回去。
@@ -11330,7 +11463,7 @@ window.__ModuleLoader__.load({
 					if (tip !== '') {
 						parts.push(h('span', {
 							key: `paneltip${node.key}`,
-							style: { position: 'absolute', right: `${railWidth - x + 9}px`, top: `${y - 7}px`, padding: '2px 5px', border: '1px solid ' + C.line, borderRadius: '4px', background: C.card, color: C.text, font: '10px/1.3 -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', pointerEvents: 'none', zIndex: 5 },
+							style: { position: 'absolute', right: `${railWidth - x + 9}px`, top: `${y - 7}px`, padding: '2px 5px', border: '1px solid ' + C.line, borderRadius: '4px', background: C.card, color: C.text, font: tipPx + 'px/1.3 -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', pointerEvents: 'none', zIndex: 5 },
 						}, tip))
 					}
 				}
@@ -11483,7 +11616,7 @@ window.__ModuleLoader__.load({
 			if (actionTip !== null) {
 				parts.push(h('span', {
 					key: 'actiontip',
-					style: { position: 'absolute', right: Math.max(0, railWidth - actionTip.x + 10) + 'px', top: (actionTip.y - 10) + 'px', maxWidth: '220px', padding: '4px 8px', border: '1px solid ' + C.line, borderRadius: '7px', background: tipBackground, color: C.text, font: '11px/1.5 -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'normal', wordBreak: 'break-word', pointerEvents: 'none', zIndex: 6, boxShadow: 'none' },
+					style: { position: 'absolute', right: Math.max(0, railWidth - actionTip.x + 10) + 'px', top: (actionTip.y - 10) + 'px', maxWidth: '220px', padding: '4px 8px', border: '1px solid ' + C.line, borderRadius: '7px', background: tipBackground, color: C.text, font: tipPx + 'px/1.5 -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'normal', wordBreak: 'break-word', pointerEvents: 'none', zIndex: 6, boxShadow: 'none' },
 				}, actionTip.text))
 			}
 
@@ -11559,7 +11692,7 @@ window.__ModuleLoader__.load({
 				style: {
 					display: 'flex', alignItems: 'center', gap: '6px', width: '100%', padding: '3px 5px',
 					border: 0, borderTop: '1px solid ' + C.line, background: 'transparent', color: C.text,
-					textAlign: 'left', font: '10px/1.35 -apple-system,"Segoe UI","PingFang SC",sans-serif',
+					textAlign: 'left', font: listPx + 'px/1.35 -apple-system,"Segoe UI","PingFang SC",sans-serif',
 					cursor: 'pointer', pointerEvents: 'auto', overflow: 'hidden',
 				},
 			}, [
@@ -11583,14 +11716,14 @@ window.__ModuleLoader__.load({
 			}, [
 				h('div', {
 					key: 'head',
-					style: { padding: '4px 7px 3px', font: '10px/1.4 -apple-system,"Segoe UI","PingFang SC",sans-serif', color: C.muted },
+					style: { padding: '4px 7px 3px', font: listPx + 'px/1.4 -apple-system,"Segoe UI","PingFang SC",sans-serif', color: C.muted },
 				}, forestAll ? '会话森林 · 双击收起全部' : '会话森林 · 双击展开全部'),
 				restTrees.length === 0 ? h('div', {
 					key: 'empty',
-					style: { padding: '6px 8px 8px', font: '10px/1.5 -apple-system,"Segoe UI","PingFang SC",sans-serif', color: C.muted },
+					style: { padding: '6px 8px 8px', font: listPx + 'px/1.5 -apple-system,"Segoe UI","PingFang SC",sans-serif', color: C.muted },
 				}, forestAll ? '没有其它树' : '常用树已显示在上方') : h('div', {
 					key: 'rest-head',
-					style: { padding: '3px 7px', borderTop: '1px solid ' + C.line, font: '10px/1.4 -apple-system,"Segoe UI","PingFang SC",sans-serif', color: C.muted },
+					style: { padding: '3px 7px', borderTop: '1px solid ' + C.line, font: listPx + 'px/1.4 -apple-system,"Segoe UI","PingFang SC",sans-serif', color: C.muted },
 				}, (forestAll ? '全部' : '其余') + '（' + restTrees.length + '）'),
 				restTrees.length === 0 ? null : h('div', { key: 'rest', style: { paddingBottom: '2px' } }, restTrees.map(forestRestRow)),
 			])
@@ -11658,7 +11791,7 @@ window.__ModuleLoader__.load({
 					}
 					return h('button', {
 						key: 'f' + index, type: 'button',
-						style: { display: 'flex', alignItems: 'center', gap: '6px', width: '100%', padding: '4px 6px', border: 0, borderTop: index === 0 ? 0 : '1px solid ' + C.line, background: 'transparent', color: C.text, textAlign: 'left', font: '11px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', cursor: 'pointer', overflow: 'hidden' },
+						style: { display: 'flex', alignItems: 'center', gap: '6px', width: '100%', padding: '4px 6px', border: 0, borderTop: index === 0 ? 0 : '1px solid ' + C.line, background: 'transparent', color: C.text, textAlign: 'left', font: listPx + 'px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', cursor: 'pointer', overflow: 'hidden' },
 						onClick: openOne,
 						title: text + (node.synthetic === 'branches' ? '（单击在 rail 中展开）' : '（单击打开）'),
 					}, [icon, h('span', { key: 'text', style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, text)])
@@ -11917,6 +12050,8 @@ window.__ModuleLoader__.load({
 			buildGraph, branchSpanOf, forestTrees, orderForestQuick, elide, fisheye, FADE, anchorNode,
 			// 纵向行窗口：固定行高后算容量、焦点窗口和窗口内滚动
 			rowCapacity, windowPlan, windowView, indexView,
+			// 导轨下缘给「回到底部」按钮让出的高度
+			JUMP_RESERVE, measureJumpReserve, withBottomReserve,
 			// 左侧会话列表怎么折：算座位的纯函数，以及往宿主行上贴记号的那半（测试用假 DOM 喂它）
 			foldHeads, foldRows, nextOpen, readOpenTrees, writeOpenTrees, OPEN_KEY,
 			applyFold, clearFold, foldReport, sessionIdOf, unitOf, FOLD_ATTR, FOLD_BUTTON,
@@ -11969,7 +12104,7 @@ window.__ModuleLoader__.load({
 			readPhase, readAnimation, nextReadBoundary, READ_ANIM, READ_HOLD_MS, READ_FADE_MS, READ_MELT_MS,
 			// 设置（SETTINGS_NS 同时是 0.2 宿主眼里的 entry id，测试要核它）
 			SETTINGS_NS, settingsStore, scaleZ, DOT_STEPS, LANE_STEPS, ICON_STEPS, ICON_OVERRIDES, dotPxOf, laneSpacingOf, lanePitchOf, iconSizeOf, iconSizeText, FIELDS, SETTING_SECTIONS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, FAVORITE_CSS_BY_TYPE, favoriteCssCandidates, favoriteStyleOf, INK_ROWS, shapeLayersOf, isCharValue, isImageValue, branchMarkText, summaryFontOf, topicBoundaryOn, Z, C,
-			ROW, ROWS, DOT, LANE, ICON, BRANCH, BRANCH_COLUMNS, WHEEL, WHEEL_STEPS, TIP, TIP_DELAY_STEPS, TIP_OPACITY_STEPS, ROW_STEPS, ROW_COUNTS, rowText, rowsText, rowSpacingOf, rowPitchOf, visibleRows, tipDelayOf, tipOpacityOf, tipBackgroundOf,
+			ROW, ROWS, DOT, LANE, ICON, BRANCH, BRANCH_COLUMNS, WHEEL, WHEEL_STEPS, TIP, TIP_DELAY_STEPS, TIP_OPACITY_STEPS, TIP_FONT_STEPS, tipFontOf, listFontOf, tipFontText, ROW_STEPS, ROW_COUNTS, rowText, rowsText, rowSpacingOf, rowPitchOf, visibleRows, tipDelayOf, tipOpacityOf, tipBackgroundOf,
 			// 给树留的带子：档位、读数、实际宽度的夹法、往宿主 DOM 上垫 padding 的那段样式
 			BAND, BANDS, bandText, bandWidth, installBand,
 			stepsAway, layersAway,

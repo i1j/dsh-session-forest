@@ -98,6 +98,7 @@ host 半（`index.js`）注册、浏览器半（`net.js` 的 `getJson` / `postJs
 | `window.js` | 纵向行窗口：容量、焦点窗口、固定窗口索引滚动（`indexView`，纯函数） |
 | `shapes.js` | 角色表 `ROLES`、12 个预设形状、配色、`dotStyle`；收藏图标的解析 `favShape` |
 | `geometry.js` | 导轨尺寸 `railLayout`、连线分段、分支高位出线 `branchBus` / `branchTop`、命中测试、折叠列表锚点 `foldAnchor` |
+| `rail-bottom.js` | 导轨下缘给宿主「回到底部」按钮让出的高度：`measureJumpReserve`（量按钮实时位置，拿不到退回常量 `JUMP_RESERVE`）、`withBottomReserve`（扣高度、不改入参） |
 | `icon-upload.js` | 传图前在浏览器里光栅化 |
 | `diagnose.js` | `window.__dshTree()` 自诊断 |
 | `hooks.js` | 量聊天区、跟踪当前轮次、订阅宿主快照、拉大纲 |

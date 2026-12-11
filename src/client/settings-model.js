@@ -4,7 +4,7 @@
  * **加一项设置只动三个地方**：host 的 SETTINGS_SCHEMA、这里的 FIELDS、以及（外观类的）SHAPE_ROWS / INK_ROWS。
  * 标量项还要在 `SETTING_SECTIONS` 里归组；卡片和 store 都按表渲染，不用改渲染代码。
  */
-import { BAND, BRANCH, DOT, ICON, LANE, ROW, ROWS, SETTINGS_NS, TIP, WHEEL } from './const.js'
+import { BAND, BRANCH, DOT, ICON, LANE, ROW, ROWS, SETTINGS_NS, TIP, TIP_FONT, TIP_FONT_STEPS, WHEEL } from './const.js'
 import { warn } from './net.js'
 import { CUSTOM, GLYPH_STORE_MAX, PICTURE, SHAPES, THEME, favShape, isLine, paletteOf, shapeSpec } from './shapes.js'
 import { SUMMARY_SOURCE_DEFAULT } from './summary.js'
@@ -145,6 +145,37 @@ export function tipOpacityOf(values) {
 /** 提示底色：不透明度由设置决定，仍走主题变量。 */
 export function tipBackgroundOf(values) {
 	return `color-mix(in srgb, var(--dsw-alias-bg-layer-2) ${tipOpacityOf(values)}%, transparent)`
+}
+
+/**
+ * 字号解析：显式档位优先，0 / 缺省 / 脏值一律落到「对话正文小一号」。
+ * 提示和列表两个设置项算法相同，只是读的字段不同，所以合成一个。
+ * @param values - 设置值对象
+ * @param field - `'tipFontSize'` 或 `'listFontSize'`
+ * @param chatPx - 对话正文字号（像素）；量不到时调用方传 undefined
+ * @returns 整数像素字号，最小 10
+ */
+function fontSizeOf(values, field, chatPx) {
+	const raw = values === undefined || values === null ? undefined : values[field]
+	if (Number.isFinite(raw) && raw >= TIP_FONT.min && raw <= TIP_FONT.max) return Math.round(raw)
+	// 自动：正文量不到（宿主改版 / 测试环境）时按 13px 算，落到 12px。
+	const body = Number.isFinite(chatPx) ? chatPx : 13
+	return Math.max(TIP_FONT.min, Math.round(body) - 1)
+}
+
+/** 编号提示 / 动作提示的字号（像素）。 */
+export function tipFontOf(values, chatPx) {
+	return fontSizeOf(values, 'tipFontSize', chatPx)
+}
+
+/** 折叠列表 / 森林面板的字号（像素）。 */
+export function listFontOf(values, chatPx) {
+	return fontSizeOf(values, 'listFontSize', chatPx)
+}
+
+/** 字号档位读数：0 = 自动，其余显示像素。 */
+export function tipFontText(step) {
+	return step === TIP_FONT.auto ? '自动' : `${step}px`
 }
 
 /** 窗口行数：缺省 / 脏值都回到 18 行；0 = 不限制。 */
@@ -366,6 +397,12 @@ export const FIELDS = [
 	{ field: 'tipDelay', kind: 'range', label: '提示触发延时', steps: TIP_DELAY_STEPS, text: (step) => `${step}ms`, fallback: TIP.delayFallback,
 		accept: (value) => Number.isFinite(value) && value >= TIP.delayMin && value <= TIP.delayMax,
 		hint: '鼠标在节点或 n 上停多久才弹出详情卡 / 折叠列表；调大更不容易误触。' },
+	{ field: 'tipFontSize', kind: 'range', label: '提示字号', steps: TIP_FONT_STEPS, text: tipFontText, fallback: TIP_FONT.auto,
+		accept: (value) => Number.isFinite(value) && (value === TIP_FONT.auto || (value >= TIP_FONT.min && value <= TIP_FONT.max)),
+		hint: '编号提示与动作提示的字号；自动 = 比对话正文小一号。' },
+	{ field: 'listFontSize', kind: 'range', label: '列表字号', steps: TIP_FONT_STEPS, text: tipFontText, fallback: TIP_FONT.auto,
+		accept: (value) => Number.isFinite(value) && (value === TIP_FONT.auto || (value >= TIP_FONT.min && value <= TIP_FONT.max)),
+		hint: '折叠列表与森林面板的字号；自动 = 比对话正文小一号。' },
 	{ field: 'tipOpacity', kind: 'range', label: '提示不透明度', steps: TIP_OPACITY_STEPS, text: (step) => `${step}%`, fallback: TIP.opacityFallback,
 		accept: (value) => Number.isFinite(value) && value >= TIP.opacityMin && value <= TIP.opacityMax,
 		hint: '详情卡和 n 列表的底色不透明度；越低越透明，下面的树看得越清楚。' },
@@ -438,7 +475,7 @@ export const SETTING_SECTIONS = [
 	{
 		key: 'interaction', title: '提示与交互', min: 260,
 		hint: '悬停提示的节奏，以及侧栏折叠、右缘固定、话题边界、根节点首字这四个开关。',
-		fields: ['tipDelay', 'tipOpacity', 'sidebarFold', 'pinCurrentPath', 'showTopicBoundary', 'autoRootIcon'],
+		fields: ['tipDelay', 'tipOpacity', 'tipFontSize', 'listFontSize', 'sidebarFold', 'pinCurrentPath', 'showTopicBoundary', 'autoRootIcon'],
 	},
 	{
 		key: 'summary', title: '摘要与命名', min: 280,

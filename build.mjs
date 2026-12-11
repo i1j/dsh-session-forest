@@ -52,6 +52,7 @@ const PARTS = [
 	'window.js',
 	'shapes.js',
 	'geometry.js',
+	'rail-bottom.js',
 	'icon-upload.js',
 	'diagnose.js',
 	'hooks.js',

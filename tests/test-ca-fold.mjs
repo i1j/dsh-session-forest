@@ -13,6 +13,7 @@
  * @module test-ca-fold
  */
 
+import { join } from 'node:path'
 import { check, loadClientPure, report } from './test-kit.mjs'
 import { foldOutline, __test } from '../index.js'
 
@@ -181,7 +182,8 @@ console.log('用例 8：CA 话题 sidecar 解析与挂边界')
 	const marked = applyTopicStarts(turns, starts)
 	check(marked[1].topicStart.id === 2 && marked[2].topicStart.id === 3, '边界该挂到切换后的第一轮')
 	check(turns[1].topicStart === undefined, 'applyTopicStarts 不该改原数组')
-	check(topicLogPath(session).includes('plugins/ca-op-slim/topics/'), 'sidecar 路径该和 CA 侧一致')
+	// 跨平台：Windows 用反斜杠，Linux / Android / HarmonyOS 用正斜杠，所以按段比而不是按字面量比。
+	check(topicLogPath(session).includes(join('plugins', 'ca-op-slim', 'topics')), 'sidecar 路径该和 CA 侧一致')
 	check(topicLogPath(session).endsWith('.jsonl'), 'sidecar 该是 JSONL')
 	console.log('  T2 挂 turn 3，T3 挂 turn 4；坏行忽略')
 }

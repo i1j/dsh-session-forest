@@ -12,12 +12,31 @@ import { anchorNode } from './elide.js'
 import { rowCapacity, windowView } from './window.js'
 import { CUSTOM, GLYPH_RADIUS, PICTURE, TREE_ROOT_FAVORITE, compressionShapeOf, dotInside, dotSizeOf, dotStyle, drawnWidth, fade, favShape, glyphSpanFor, inkFor, lineOf, shapeHeight, specialShapeOf, starSkin } from './shapes.js'
 import { CARD_GAP, bandWidth, branchBus, branchTop, cardAnchor, edgeOrder, fitBand, foldAnchor, glyphShift, hoverNext, nodeAt, railLayout, railRight, railRoom, reachFor, rowSlots, segments, shrinkToLane, trimRuns } from './geometry.js'
+import { measureJumpReserve, withBottomReserve } from './rail-bottom.js'
 import { indexView } from './window.js'
 import { RAIL_MARK, STAR_ANIM_MS, hideNativeRail, installStarAnimation, nextReadBoundary, readAnimation, readPhase, starAnimation, unpinActiveTurn, useActiveTurn, useChatBox, useObservable, useOutlines } from './hooks.js'
 import { useColorScheme } from './theme.js'
 import { foldReport, useSidebarFold } from './sidebar.js'
 import { TAPPABLE, overRail, tapNext, useHover } from './pointer.js'
-import { branchMarkText, dotPxOf, iconSizeOf, laneSpacingOf, rowPitchOf, rowSpacingOf, summaryFontOf, themeFrom, tipBackgroundOf, tipDelayOf, topicBoundaryOn, visibleRows } from './settings-model.js'
+import { branchMarkText, dotPxOf, iconSizeOf, laneSpacingOf, listFontOf, rowPitchOf, rowSpacingOf, summaryFontOf, themeFrom, tipBackgroundOf, tipDelayOf, tipFontOf, topicBoundaryOn, visibleRows } from './settings-model.js'
+
+/**
+ * 量宿主对话正文字号（像素）：提示 / 列表的「自动」就是它减一档。
+ * 宿主改版、测试环境（没有 document / getComputedStyle）里量不到就返回 undefined，
+ * 由 settings-model 的 fontSizeOf 落到 13px 正文再减一档。
+ * @returns 正文字号；量不到时 undefined
+ */
+function chatFontPx() {
+	try {
+		if (typeof document === 'undefined' || document === null) return undefined
+		const el = document.querySelector('[data-conversation-scroll]')
+		if (el === null || el === undefined || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return undefined
+		const px = Number.parseFloat(window.getComputedStyle(el).fontSize)
+		return Number.isFinite(px) ? px : undefined
+	} catch (error) {
+		return undefined
+	}
+}
 import { SUMMARY_SOURCE_DEFAULT, turnSummaryOf } from './summary.js'
 import { CARD_MARK, Detail } from './ui-detail.js'
 import { LocalPanel, cardHeaderText } from './local-panel.js'
@@ -153,6 +172,8 @@ export function Rail(props) {
 	const listState = react.useMemo(() => withStatus(rawList, statuses), [rawList, statuses])
 	const workspaceState = useObservable(api.workspaces)
 	const box = useChatBox()
+	// 导轨的可用高度要扣掉「回到底部」按钮那一截：下缘齐着按钮上缘。带子 / 右缘 / 拖动条仍按原 box 算。
+	const railBox = withBottomReserve(box, measureJumpReserve(document))
 	const activeTurn = useActiveTurn()
 	const settings = useObservable(api.settings) || {}
 	const dark = useColorScheme()
@@ -162,6 +183,10 @@ export function Rail(props) {
 	const tuned = settings.values || {}
 	const tipDelay = tipDelayOf(tuned)
 	const tipBackground = tipBackgroundOf(tuned)
+	// 提示 / 列表字号：默认比对话正文小一号；正文多大得问宿主（见 chatFontPx）。
+	const chatPx = chatFontPx()
+	const tipPx = tipFontOf(tuned, chatPx)
+	const listPx = listFontOf(tuned, chatPx)
 	// 话题边界是纯展示层：关掉后折痕不画，断边也恢复，树读起来是一条连续链。
 	const showTopics = topicBoundaryOn(tuned)
 	// 省略段 / 分支标识的字号比节点设置里的「图标字号」大一档，不再写死 10/11/12px。
@@ -781,7 +806,7 @@ export function Rail(props) {
 		if (!failed) return null
 		return h('div', {
 			style: { position: 'fixed', right: '14px', top: `${box.top + Z.pad}px`, zIndex: 40, maxWidth: '220px', pointerEvents: 'none',
-				font: '11px/1.5 -apple-system,"Segoe UI","PingFang SC",sans-serif', color: C.muted, whiteSpace: 'pre-wrap' },
+				font: tipPx + 'px/1.5 -apple-system,"Segoe UI","PingFang SC",sans-serif', color: C.muted, whiteSpace: 'pre-wrap' },
 		}, `会话森林拉不到数据：${outlines.error}`)
 	}
 
@@ -1115,7 +1140,7 @@ export function Rail(props) {
 	// ⚠️ hit 不能跟着列间距长：命中区变宽会跟着抬高第 0 列的 edge，横向不够时反而把
 	//    用户调大的列距压得更窄。它只跟点径有关。
 	const sizes = { dot: dotBase, lane: laneSpacing, hit: Math.max(Z.hit, dotBase * 2) }
-	const natural = railLayout(box, 100, Math.max(1, view.rows), graph.maxColumn, widestOf, undefined, rowHeight, sizes)
+	const natural = railLayout(railBox, 100, Math.max(1, view.rows), graph.maxColumn, widestOf, undefined, rowHeight, sizes)
 	const wantedBand = bandDrag !== null
 		? bandWidth(bandDrag, box.width)
 		: fitBand(bandMax, natural.railWidth, Z.gap)
@@ -1123,7 +1148,7 @@ export function Rail(props) {
 	const band = wantedBand
 	// 留了带子就只许在带子里长（用户：树不在分隔线右边 = 没意义）；没留才用正文旁边的空当
 	const room = band > 0 ? Math.max(0, band - 2 * Z.gap) : railRoom(box)
-	const { z, available, rowH, treeHeight, railWidth, lane, dotSize, xOf, yOf } = railLayout(box, 100, view.rows, graph.maxColumn, widestOf, room, rowHeight, sizes)
+	const { z, available, rowH, treeHeight, railWidth, lane, dotSize, xOf, yOf } = railLayout(railBox, 100, view.rows, graph.maxColumn, widestOf, room, rowHeight, sizes)
 	// 列距被压过之后（横向放不下，见 railLayout 的 `room`），带框的字**按压完的列距重截**：
 	// 框不许比列距宽，字装不下就少画几个加省略号。不这么做的话相邻两列的字框会叠在一起
 	// （youli42 报的 issue #1）。布局那边（widestOf）仍按全宽算，空间够了列距自然会撑回去。
@@ -1564,7 +1589,7 @@ export function Rail(props) {
 			if (tip !== '') {
 				parts.push(h('span', {
 					key: `paneltip${node.key}`,
-					style: { position: 'absolute', right: `${railWidth - x + 9}px`, top: `${y - 7}px`, padding: '2px 5px', border: '1px solid ' + C.line, borderRadius: '4px', background: C.card, color: C.text, font: '10px/1.3 -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', pointerEvents: 'none', zIndex: 5 },
+					style: { position: 'absolute', right: `${railWidth - x + 9}px`, top: `${y - 7}px`, padding: '2px 5px', border: '1px solid ' + C.line, borderRadius: '4px', background: C.card, color: C.text, font: tipPx + 'px/1.3 -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'nowrap', pointerEvents: 'none', zIndex: 5 },
 				}, tip))
 			}
 		}
@@ -1717,7 +1742,7 @@ export function Rail(props) {
 	if (actionTip !== null) {
 		parts.push(h('span', {
 			key: 'actiontip',
-			style: { position: 'absolute', right: Math.max(0, railWidth - actionTip.x + 10) + 'px', top: (actionTip.y - 10) + 'px', maxWidth: '220px', padding: '4px 8px', border: '1px solid ' + C.line, borderRadius: '7px', background: tipBackground, color: C.text, font: '11px/1.5 -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'normal', wordBreak: 'break-word', pointerEvents: 'none', zIndex: 6, boxShadow: 'none' },
+			style: { position: 'absolute', right: Math.max(0, railWidth - actionTip.x + 10) + 'px', top: (actionTip.y - 10) + 'px', maxWidth: '220px', padding: '4px 8px', border: '1px solid ' + C.line, borderRadius: '7px', background: tipBackground, color: C.text, font: tipPx + 'px/1.5 -apple-system,"Segoe UI","PingFang SC",sans-serif', whiteSpace: 'normal', wordBreak: 'break-word', pointerEvents: 'none', zIndex: 6, boxShadow: 'none' },
 		}, actionTip.text))
 	}
 
@@ -1793,7 +1818,7 @@ export function Rail(props) {
 		style: {
 			display: 'flex', alignItems: 'center', gap: '6px', width: '100%', padding: '3px 5px',
 			border: 0, borderTop: '1px solid ' + C.line, background: 'transparent', color: C.text,
-			textAlign: 'left', font: '10px/1.35 -apple-system,"Segoe UI","PingFang SC",sans-serif',
+			textAlign: 'left', font: listPx + 'px/1.35 -apple-system,"Segoe UI","PingFang SC",sans-serif',
 			cursor: 'pointer', pointerEvents: 'auto', overflow: 'hidden',
 		},
 	}, [
@@ -1817,14 +1842,14 @@ export function Rail(props) {
 	}, [
 		h('div', {
 			key: 'head',
-			style: { padding: '4px 7px 3px', font: '10px/1.4 -apple-system,"Segoe UI","PingFang SC",sans-serif', color: C.muted },
+			style: { padding: '4px 7px 3px', font: listPx + 'px/1.4 -apple-system,"Segoe UI","PingFang SC",sans-serif', color: C.muted },
 		}, forestAll ? '会话森林 · 双击收起全部' : '会话森林 · 双击展开全部'),
 		restTrees.length === 0 ? h('div', {
 			key: 'empty',
-			style: { padding: '6px 8px 8px', font: '10px/1.5 -apple-system,"Segoe UI","PingFang SC",sans-serif', color: C.muted },
+			style: { padding: '6px 8px 8px', font: listPx + 'px/1.5 -apple-system,"Segoe UI","PingFang SC",sans-serif', color: C.muted },
 		}, forestAll ? '没有其它树' : '常用树已显示在上方') : h('div', {
 			key: 'rest-head',
-			style: { padding: '3px 7px', borderTop: '1px solid ' + C.line, font: '10px/1.4 -apple-system,"Segoe UI","PingFang SC",sans-serif', color: C.muted },
+			style: { padding: '3px 7px', borderTop: '1px solid ' + C.line, font: listPx + 'px/1.4 -apple-system,"Segoe UI","PingFang SC",sans-serif', color: C.muted },
 		}, (forestAll ? '全部' : '其余') + '（' + restTrees.length + '）'),
 		restTrees.length === 0 ? null : h('div', { key: 'rest', style: { paddingBottom: '2px' } }, restTrees.map(forestRestRow)),
 	])
@@ -1892,7 +1917,7 @@ export function Rail(props) {
 			}
 			return h('button', {
 				key: 'f' + index, type: 'button',
-				style: { display: 'flex', alignItems: 'center', gap: '6px', width: '100%', padding: '4px 6px', border: 0, borderTop: index === 0 ? 0 : '1px solid ' + C.line, background: 'transparent', color: C.text, textAlign: 'left', font: '11px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', cursor: 'pointer', overflow: 'hidden' },
+				style: { display: 'flex', alignItems: 'center', gap: '6px', width: '100%', padding: '4px 6px', border: 0, borderTop: index === 0 ? 0 : '1px solid ' + C.line, background: 'transparent', color: C.text, textAlign: 'left', font: listPx + 'px/1.45 -apple-system,"Segoe UI","PingFang SC",sans-serif', cursor: 'pointer', overflow: 'hidden' },
 				onClick: openOne,
 				title: text + (node.synthetic === 'branches' ? '（单击在 rail 中展开）' : '（单击打开）'),
 			}, [icon, h('span', { key: 'text', style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, text)])

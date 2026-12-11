@@ -21,13 +21,13 @@ export const OUTLINES_REFRESH_EVENT = 'dsh-session-forest:refresh'
  * 给树留的带子（聊天区右侧垫出来的那一条）宽度，像素。0 = 不垫，树只用宿主本来留的空当。
  * 和 host schema 的 railBand 一致（test-contract.mjs 核对）。
  */
-export const BAND = { min: 0, max: 600, step: 20, fallback: 240 }
+export const BAND = { min: 0, max: 600, step: 20, fallback: 80 }
 
 /** 固定行高（像素）。8 = 很挤，48 = 很松。 */
 export const ROW = { min: 2, max: 40, fallback: 13 }
 
 /** 窗口最多显示几行；0 = 不限制。 */
-export const ROWS = { min: 6, max: 80, fallback: 18, off: 0 }
+export const ROWS = { min: 6, max: 80, fallback: 0, off: 0 }
 
 /** 普通圆点直径（像素）。 */
 export const DOT = { min: 6, max: 20, fallback: 11 }
@@ -46,6 +46,12 @@ export const WHEEL = { min: 1, max: 20, fallback: 3 }
 
 /** 悬停提示：触发延时（毫秒）与底色不透明度（百分比）。 */
 export const TIP = { delayMin: 50, delayMax: 1000, delayFallback: 250, opacityMin: 20, opacityMax: 100, opacityFallback: 66 }
+
+/** 提示 / 列表字号：0 = 自动（对话正文小一号），其余是显式像素数。 */
+export const TIP_FONT = { min: 10, max: 24, auto: 0 }
+
+/** 字号档位：0 = 自动，后面是 10..24 里常用的几档。 */
+export const TIP_FONT_STEPS = [0, 10, 11, 12, 13, 14, 16, 18, 20, 24]
 
 // hit = 命中区宽度，同时也是导轨右侧留给第 0 列的**下限**（圆心在这条宽度的一半处）。
 // 以前 18 和 9 是散在渲染里的魔数，收进来才能跟着缩放一起动。
