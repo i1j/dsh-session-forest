@@ -47,23 +47,89 @@ export const API = '/plugins/dsh-session-forest'
 /** POST body 上限。形状数据只有几十字节，64 KiB 已经宽得离谱，纯粹是防喂爆内存。 */
 export const MAX_BODY_BYTES = 64 * 1024
 
+/** 上一次围栏判定的现场说明（只在拒绝时写，跟着 503 的 `{error}` 一起回给浏览器）。 */
+let fenceNote = ''
+
+/**
+ * 上一次围栏判定为什么被拒。浏览器半只拿得到 `{error}`，把原因塞进去，
+ * 端侧没有控制台时这就是唯一证据。
+ * @returns 一句话；放行时是空串
+ */
+export function fenceNoteOf() {
+	return fenceNote
+}
+
 /**
  * 问宿主的 connection 服务：这个请求该不该被拒。
  *
  * 单独抽出来是为了**离线测试能替**：测试里没有真的 connection 服务，塞个假的就能跑。
  * @param ctx - 插件 context
  * @param req - Node 请求
+ * @param peer - 宿主在派发前判过并放行时交进来的 Peer（0.2.3+）；有它就说明已经放行
  * @returns 该回的状态码；放行则 undefined
  */
-export function rejectionOf(ctx, req) {
+export function rejectionOf(ctx, req, peer) {
+	// 宿主 0.2.3 起在**派发之前**就用 `webserver/authorize` 判过了，放行时会把 Peer
+	// 作为第三个参数交进来（dsh-host-webserver 的 `responder.handler(req, res, peer)`，
+	// 策略 `required` 下没有 Peer 根本走不到 handler）。这时再问一遍 connection 纯属多余，
+	// 而且拿 Node 请求去问它只会被拒 —— 那条闸收的是 webserver 造出来的 facts，不是 IncomingMessage。
+	if (peer !== undefined) {
+		fenceNote = ''
+		return
+	}
 	// connection 的包是浏览器半的，host 这边拿不到它的类型，只能 Reflect 取
 	// （第一方的 open-in-app 也是这么写的）
 	const connection = Reflect.get(ctx, 'connection')
-	if (connection === undefined || typeof connection.requestRejection !== 'function') {
+	if (connection === undefined) {
 		// 拿不到判决就当拒绝。fail-open 等于把上面那段全白写了。
+		fenceNote = '宿主没有 connection 服务'
 		return 503
 	}
-	return connection.requestRejection(req)
+	// 0.1.5 / 0.2.2 的公开面是 `requestRejection(request)`，返回状态码或 undefined。
+	if (typeof connection.requestRejection === 'function') {
+		const rejection = connection.requestRejection(req)
+		fenceNote = rejection === undefined ? '' : `requestRejection() → ${rejection}`
+		return rejection
+	}
+	// 0.2.3 起换成 `admit(request)`：返回 `{ peer }` 放行、`{ rejection: 401 | 403 }` 拒绝
+	// （见 @deepseek-ai/dsh-client-connection 的 PeerAdmission）。它要的是 webserver 的
+	// 请求 facts（`url` 是 URL 对象、`transport` 是 'http'），不是 Node 的 IncomingMessage，
+	// 所以先按那份形状组装一次。返回 `{}` 或别的东西 = 没给判决，按拒绝处理（fail-closed），
+	// 不能把「没说放行」当成放行。
+	if (typeof connection.admit === 'function') {
+		let admission
+		try {
+			admission = connection.admit({
+				headers: req.headers ?? {},
+				method: req.method,
+				url: new URL(req.url || '/', `http://${req.headers?.host || 'dsh.invalid'}`),
+				transport: 'http',
+				socket: req.socket,
+			})
+		} catch (error) {
+			// 判决过程自己抛错 = 说不清该不该放，按拒绝处理。
+			fenceNote = `admit() 抛错：${String((error && error.message) || error)}`
+			return 503
+		}
+		if (admission !== null && typeof admission === 'object' && typeof admission.rejection === 'number') {
+			fenceNote = `admit() → ${admission.rejection}`
+			return admission.rejection
+		}
+		if (admission !== null && typeof admission === 'object' && admission.peer !== undefined) {
+			fenceNote = ''
+			return
+		}
+		// `{}`、`null`、或别的没见过的形状：宿主没给判决，照样拒绝。
+		const shape = admission === null
+			? 'null'
+			: typeof admission === 'object'
+				? `{${Object.keys(admission).join(',')}}`
+				: typeof admission
+		fenceNote = `admit() 没有给出 peer 或 rejection（返回 ${shape}）`
+		return 503
+	}
+	fenceNote = 'connection 既没有 requestRejection 也没有 admit'
+	return 503
 }
 
 
@@ -139,7 +205,7 @@ export function route(ctx, path, handlers) {
 			ctx.webServer.register({
 				kind: 'exact',
 				path: `${API}${path}`,
-				handler: async (req, res) => {
+				handler: async (req, res, peer) => {
 					try {
 						const method = req.method === undefined ? 'GET' : req.method.toUpperCase()
 						const run = handlers[method]
@@ -147,14 +213,16 @@ export function route(ctx, path, handlers) {
 
 						// 闸一：宿主的鉴权围栏（Host/Origin + 登录 cookie）。
 						// 放在 405 之后是有意的：方法都不对的请求没必要惊动鉴权。
-						const rejection = rejectionOf(ctx, req)
+						// 0.2.3 起宿主会在派发前判一次并把 Peer 交进来，那时这里直接放行。
+						const rejection = rejectionOf(ctx, req, peer)
 						if (rejection !== undefined) {
 							throw new HttpError(
 								rejection,
 								rejection === 401
 									? '没有登录凭据。局域网访问要走 /remote 通道，见 src/client/net.js。'
 									: `请求被宿主的信任围栏拒绝（${rejection}）。` +
-											'走隧道/反代请把域名加进 client-connection 的 trustedHosts 再重启 dsh。',
+											'走隧道/反代请把域名加进 client-connection 的 trustedHosts 再重启 dsh。' +
+											(fenceNoteOf() === '' ? '' : `（判定现场：${fenceNoteOf()}）`),
 							)
 						}
 

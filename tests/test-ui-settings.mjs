@@ -24,6 +24,24 @@ import { check, h, loadClient, mount, report, tick } from './test-kit.mjs'
 const { __pure: pure } = await loadClient()
 const { SettingsCard, FIELDS, SETTING_SECTIONS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, INK_ROWS, DOT_STEPS, LANE_STEPS, ICON_STEPS, BRANCH_COLUMNS, WHEEL_STEPS, ROW_STEPS, ROW_COUNTS, DOT, LANE, ICON, BRANCH, WHEEL, ROW, ROWS, TIP, TIP_DELAY_STEPS, TIP_OPACITY_STEPS, WORKSPACE_RECENTS_KEY } = pure
 
+// ===== 第 0 步：字号「自动」= 与对话正文同号（0.1.5 的行为） =====
+console.log('用例 0：提示 / 列表的自动字号等于对话正文字号')
+{
+	check(pure.tipFontOf({}, 16) === 16, `量到正文 16px 时提示该是 16px，实际 ${pure.tipFontOf({}, 16)}`)
+	check(pure.listFontOf({}, 14) === 14, `量到正文 14px 时列表该是 14px，实际 ${pure.listFontOf({}, 14)}`)
+	check(pure.tipFontOf({ tipFontSize: 0 }, 16) === 16, '显式选「自动」(0) 时同样与正文同号')
+	check(pure.listFontOf({ listFontSize: 0 }, 15) === 15, '列表选「自动」时同样与正文同号')
+	check(pure.tipFontOf({}, 16.4) === 16 && pure.tipFontOf({}, 17.6) === 18, '小数正文四舍五入')
+	check(pure.tipFontOf({}, undefined) === 13, '量不到正文时仍回落 13px')
+	check(pure.tipFontOf({}, 8) === 10, '正文小于下限时夹到 10px')
+	check(pure.tipFontOf({ tipFontSize: 12 }, 16) === 12, '显式档位优先，不被自动覆盖')
+	check(pure.tipFontOf({ tipFontSize: 9 }, 16) === 16, '越界脏值回落到自动')
+	const hint = FIELDS.find((one) => one.field === 'tipFontSize').hint
+	const listHint = FIELDS.find((one) => one.field === 'listFontSize').hint
+	check(hint.includes('与对话正文同号'), `提示字号的说明该写「与对话正文同号」，实际「${hint}」`)
+	check(listHint.includes('与对话正文同号'), `列表字号的说明该写「与对话正文同号」，实际「${listHint}」`)
+}
+
 // ===== 第 1 步：假 store =====
 
 /**
