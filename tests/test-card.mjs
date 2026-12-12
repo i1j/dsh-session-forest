@@ -544,8 +544,8 @@ console.log('用例 12：节点列表每行前面的图标与导轨同形状、�
 	// 兜一层：符号丢了的话这里会是空的，要让断言**报错**而不是把测试文件自己摔崩
 	const subInner = (subDot.props.children || [])[0]
 	const subGlyph = subInner === undefined ? '' : [].concat(subInner.props.children).join('')
-	check(subGlyph === '⇢', `折叠列表行首该和导轨画同一个 ⇢，实际 ${JSON.stringify(subGlyph)}`)
-	check(subInner !== undefined && subInner.props.style.color === sub.skin.ink, '⇢ 的颜色仍走该节点原 state 的 inkFor，不许换色')
+	check(subGlyph === 'Ⓢ', `折叠列表行首该和导轨画同一个 Ⓢ，实际 ${JSON.stringify(subGlyph)}`)
+	check(subInner !== undefined && subInner.props.style.color === sub.skin.ink, 'Ⓢ 的颜色仍走该节点原 state 的 inkFor，不许换色')
 }
 
 // 焦点守卫挂在 document 上的监听，卸载后必须摘干净
