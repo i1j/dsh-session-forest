@@ -11,7 +11,7 @@ import { installDiagnostics } from './diagnose.js'
 import { anchorNode } from './elide.js'
 import { rowCapacity, windowView } from './window.js'
 import { CUSTOM, GLYPH_RADIUS, PICTURE, TREE_ROOT_FAVORITE, compressionShapeOf, dotInside, dotSizeOf, dotStyle, drawnWidth, fade, favShape, glyphSpanFor, inkFor, lineOf, shapeHeight, specialShapeOf, starSkin, subagentShapeOf } from './shapes.js'
-import { CARD_GAP, bandWidth, branchBus, branchTop, cardAnchor, edgeOrder, fitBand, foldAnchor, glyphShift, hoverNext, nodeAt, railLayout, railRight, railRoom, reachFor, rowSlots, segments, shrinkToLane, trimRuns } from './geometry.js'
+import { CARD_GAP, bandWidth, branchBus, branchTop, cardAnchor, edgeOrder, fitBand, foldAnchor, glyphShift, hoverNext, nodeAt, railLayout, railRight, reachFor, rowSlots, segments, shrinkToLane, trimRuns } from './geometry.js'
 import { measureJumpReserve, withBottomReserve } from './rail-bottom.js'
 import { indexView } from './window.js'
 import { RAIL_MARK, STAR_ANIM_MS, hideNativeRail, installStarAnimation, nextReadBoundary, readAnimation, readPhase, starAnimation, unpinActiveTurn, useActiveTurn, useChatBox, useObservable, useOutlines } from './hooks.js'
@@ -1155,14 +1155,18 @@ export function Rail(props) {
 		: fitBand(bandMax, natural.railWidth, Z.gap)
 	bandFit.current = wantedBand
 	const band = wantedBand
-	// 留了带子就只许在带子里长（用户：树不在分隔线右边 = 没意义）；没留才用正文旁边的空当
-	const room = band > 0 ? Math.max(0, band - 2 * Z.gap) : railRoom(box)
-	const { z, available, rowH, treeHeight, railWidth, lane, dotSize, xOf, yOf } = railLayout(railBox, 100, view.rows, graph.maxColumn, widestOf, room, rowHeight, sizes)
-	// 列距被压过之后（横向放不下，见 railLayout 的 `room`），带框的字**按压完的列距重截**：
-	// 框不许比列距宽，字装不下就少画几个加省略号。不这么做的话相邻两列的字框会叠在一起
-	// （youli42 报的 issue #1）。布局那边（widestOf）仍按全宽算，空间够了列距自然会撑回去。
-	// ⚠️ 这只是**不在这一屏上的字框**的退路；画出来的字框按下面 slotOf 给的那一行的空位截（T2）。
+	// 留了带子就只许在带子里长（用户：树不在分隔线右边 = 没意义）；`railBand = 0` 表示**不预留带子**，
+	// 这时不给上限 —— 树可以伸到正文上方，这是用户明确要的语义（不是漏判）。
+	const room = band > 0 ? Math.max(0, band - 2 * Z.gap) : Infinity
+	// 列距由「列间距 + 最宽形状」定死，`room` 只裁 railWidth（2026-12-13 用户定的原则）。
+	const { z, available, rowH, treeHeight, railWidth, capped, lane, dotSize, xOf, yOf } = railLayout(railBox, 100, view.rows, graph.maxColumn, widestOf, room, rowHeight, sizes)
+	// 列距**不再被压**，所以按列距算出来的 span 永远是"够用"的；这里留着是给不在 slotOf 里
+	// 的节点（合成节点 / 极端兜底）一条明确的路，不是死代码：`lane` 一旦被别处改小它就生效。
+	// ⚠️ 画出来的字框仍按下面 slotOf 给的那一行的空位截（T2），和列距无关。
 	const spanAt = (size) => glyphSpanFor(lane, z.laneGap, size)
+	// 左缘裁到哪（导轨坐标）。被 cap 截短时 `railWidth = room`，这里正好是 0 —— 负坐标的列
+	// 整条落在裁掉的那一侧；没被截短时是负数，也就是"树没占满，最左那列还能往空当里借一点"。
+	const clipLeft = Number.isFinite(room) ? Math.min(0, railWidth - room) : 0
 	// 命中区宽度。列被宽形状撑开时得跟着撑，否则两列之间会裂出一条点不中的缝。
 	// 反过来列距比 Z.hit 窄时**不收窄** —— 命中区互相重叠是故意的（点太小，靠 nodeAt 取最近的那个）。
 	const hitW = Math.max(z.hit, lane)
@@ -1227,9 +1231,9 @@ export function Rail(props) {
 	// 收藏的图标可换，所以让位量得按**它实际挑的那个形状**算，不能一律按五角星。
 	// 挑了个十字（1.11 倍）却按星星（1.67 倍）让位，连线会在点外面凭空断一截。
 	const starOf = (node) => (favorites.has(node.key) ? favShape(favStyleOf(node.key)) : false)
-	// 极端压缩：列距压到比最窄的框 / 星星还窄时（railLayout 的下限只管圆点分得开），把整个
-	// 形状**等比缩小**到塞得进列距，最小缩到一个普通圆点那么大 —— 这时它和圆点一样只剩
-	// 两像素缝，但不再叠上隔壁列（issue #1 的极端情形）。没压时恒为 1，见 shrinkToLane。
+	// 形状塞不进给它的那条缝时**等比缩小**，最小缩到一个普通圆点那么大（见 shrinkToLane）。
+	// 列距从 2026-12-13 起不再被压，所以按列距算那一档恒为 1；真正会窄的是字框那一行的地盘
+	// （见下面的 rowSlots）。留着是因为 `fitOf` / `reachOf` 都从这里拿倍数。
 	/** 这一帧画多大。行窗口只决定画哪几行，不再缩小 / 淡化节点。 */
 	const sizeOf = (node) => dotSizeOf(compressionStateOf(node), dotSize)
 
@@ -1237,7 +1241,7 @@ export function Rail(props) {
 	// 老规则按列距一刀切：列距一压，每个字框都只剩"列距 − 间隙"，2~4 个字全成「…」。
 	// 这里把每一行当一条线段分给这一行上的节点：字框能向空着的格子借地方，
 	// 但不压到同一行的邻居（圆点 / 星星原样留住自己那块）、不压到别人的岔路拐角。
-	// 左边最远借到 railRoom 的边上（树没占满那条空当时，最左那列能往导轨外面借一点）。
+	// 左边最远借到**上限**的边上（树没占满那条空当时，最左那列能往导轨外面借一点）。
 	const slotOf = new Map()
 	{
 		const rows = new Map()
@@ -1283,7 +1287,8 @@ export function Rail(props) {
 			if (corner < item.x) item.coreL = Math.max(item.coreL, item.x - corner + 0.5)
 			else item.coreR = Math.max(item.coreR, corner - item.x + 0.5)
 		}
-		const lo = Math.min(0, railWidth - room)
+		// 左边最远借到哪：只在**没被裁短**时才借到上限的边上（见上面 clipLeft）。
+		const lo = clipLeft
 		for (const list of rows.values()) {
 			if (!list.some((entry) => entry.item.glyph)) continue // 这一行没有字框，一切照旧
 			const slots = rowSlots(list.map((entry) => entry.item), lo, railWidth, z.laneGap)
@@ -1761,11 +1766,13 @@ export function Rail(props) {
 	const here = treeOfSession(all, shape.groupOf, current)
 
 	// 鼠标能落在哪些点上 —— 交给容器的 mousemove 做命中测试（见下面 hover intent）。
+	// 被裁到左缘外面的列（x + 半个命中区都够不着裁剪线）不算座位：它们画都画不出来，
+	// 留着的话鼠标贴着左缘一站，会浮出一张指着看不见的节点的卡片。
 	const seats = graph.nodes
-		.filter((node) => view.shown.has(node) && node.synthetic === undefined)
+		.filter((node) => view.shown.has(node) && node.synthetic === undefined && xOf(node.column) + hitW / 2 > clipLeft)
 		.map((node) => ({ x: xOf(node.column), y: yOf(rowOfNode(node)), node }))
 	const top = box.top + Z.pad
-	// 贴着聊天区右缘。空间不够是靠上面压列距解决的（railRoom），不是靠挪位置。
+	// 贴着聊天区右缘，不挪位置。空间不够是把左边的列裁掉（`room` = 宽度上限），不是压列距。
 	const right = railRight(box, railWidth, window.innerWidth)
 	const height = available
 	const forestHeader = FOREST_ICON + 8 + Math.ceil(quickTrees.length / TREE_RAIL_COLUMNS) * (TREE_RAIL_SIZE + TREE_RAIL_GAP)
@@ -2026,7 +2033,10 @@ export function Rail(props) {
 		h(
 			'div',
 			{
-				style: { position: 'absolute', right: 0, top: `${treeTop}px`, width: `${railWidth}px`, height: `${treeHeight}px`, pointerEvents: 'auto' },
+				// ⚠️ `overflow` 只在**被裁短**时开。常开会把"最左那列的字框往空当里借一点"（clipLeft < 0
+				// 那条，见 rowSlots 的 lo）一起切掉；被裁短时 clipLeft 恒为 0，那会儿本来就不借，
+				// 裁掉的正好是落在负坐标的列 —— 保证多出来的树不会画到聊天正文上。
+				style: { position: 'absolute', right: 0, top: `${treeTop}px`, width: `${railWidth}px`, height: `${treeHeight}px`, pointerEvents: 'auto', overflow: capped ? 'hidden' : 'visible' },
 				// hover intent：整条导轨只有这一个 mousemove 在做命中。
 				//   · 还没开卡片 → 碰到点就立刻开（要跟手）
 				//   · 已经开着  → 每次移动都把计时器清掉；只有**停住** restMs 才换目标

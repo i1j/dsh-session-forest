@@ -22,7 +22,8 @@ import { STAR, dotSizeOf, shapeHeight, shapeOf } from './shapes.js'
  *   最宽形状 = 11 × 1.67 = 18.4；lane = 6 + 18.4 = 24.4；edge = max(22, 24.4) = 24.4；
  *   railWidth = 24.4 + 2×24.4 = 73.2 —— 列跟着最宽形状撑开，星星不再和隔壁贴脸。
  *
- * 横向也有"放不下就压"这一档，和行高一个道理（见下面的 `room`）。
+ * 横向**不压列距**（2026-12-13 用户定的原则）：列距恒为「列间距 + 最宽形状」；
+ * 横向放不下时裁的是**宽度**（见下面的 `room`），超出的列被切开，行距一个像素都不动。
  *
  * @param box - 聊天区的位置和大小
  * @param scale - 节点缩放百分比
@@ -30,7 +31,8 @@ import { STAR, dotSizeOf, shapeHeight, shapeOf } from './shapes.js'
  * @param maxColumn - 图上最宽到第几列（**不是可见列** —— 省略随滚动变，导轨宽度不该跟着跳）
  * @param widestOf - `(dotSize) => 这棵树上画得最宽的那个形状占多少像素`；
  *                   省略就按"最宽的就是点本身"算（退回老几何）
- * @param room - 横向最多能占多宽（`railRoom` 算的）。省略 = 不设限
+ * @param room - 横向最多能占多宽的**上限**（`railRoom` 算的）。省略 / 不设限 = 不裁宽度。
+ *               它只决定 `railWidth = min(自然宽, room)`，**不参与列距**
  * @param sizes - 覆盖 `Z` 的尺寸；`sizes.lane` 是**列间距**，实际列距由它加最宽形状算出
  * @returns 尺寸表 + 两个换算函数
  */
@@ -54,34 +56,27 @@ export function railLayout(box, scale, rows, maxColumn, widestOf, room, rowHeigh
 	const widest = Math.max(dotSize, typeof widestOf === 'function' ? widestOf(dotSize) : 0)
 	const spacing = Number.isFinite(z.lane) ? Math.max(0, z.lane) : 0
 	// 第 0 列靠着导轨右缘，留的宽度同理要够它自己画完，否则星星的右半边会探到导轨外面
-	let edge = Math.max(z.hit, widest + spacing)
-	let lane = widest + spacing
-	let railWidth = edge + maxColumn * lane
-	// ⚠️ 横向也得有"放不下就压"这一档，和上面的行高一模一样的道理。
-	//    列距现在跟着最宽的形状长，岔路一多、再挂几个宽图标，整棵树能一路长到
-	//    盖住聊天正文、甚至从屏幕左边出去。`room` 是量出来的剩余空间（见 railRoom）。
-	//
-	//    压到底为止：`floor` 是"两个点还分得开"的最小列距，比这更窄就是叠在一起，
-	//    压了也白压。真到了连 floor 都塞不下的地步（屏幕特别窄 + 树特别宽），
-	//    那就让它超出去 —— 这时候把树画糊比画到界外更糟。
-	const floor = Math.min(lane, Math.max(z.rowMin, dotSize + 2))
-	if (Number.isFinite(room) && room > 0 && railWidth > room) {
-		if (maxColumn > 0) {
-			lane = Math.max(floor, (room - edge) / maxColumn)
-			railWidth = edge + maxColumn * lane
-		}
-		// 列压到底还超，就只能动第 0 列那格（下限是命中区宽度，再窄就点不中了）
-		if (railWidth > room) {
-			edge = Math.max(z.hit, edge - (railWidth - room))
-			railWidth = edge + maxColumn * lane
-		}
-	}
+	const edge = Math.max(z.hit, widest + spacing)
+	// ⚠️ 列距**恒为**「列间距 + 最宽形状」，`room` 一概不参与（2026-12-13 用户定的原则：
+	//    "就不应该在行间距上压缩……如果小于设定最大宽度就采用小值，如果大于最大宽度就用最大宽度"）。
+	//    以前横向放不下就压列距，压到 6 / 12 / 40 三个列间距算出来是同一个数 —— 设置整个失效。
+	const lane = widest + spacing
+	// 树**自然**画出来多宽（不设任何上限时的宽度）。
+	const naturalWidth = edge + maxColumn * lane
+	// 宽度上限。`room` 就是它：量不出来 / `railBand = 0`（不预留带子）都算**不设上限**，
+	// 那时候树就该伸到正文上方去 —— 这是用户明确要的语义，不是漏判。
+	const cap = Number.isFinite(room) && room > 0 ? room : Infinity
+	// 超宽只裁宽度：右边那列钉死在右缘不动，多出来的列从左边被切掉（导轨容器 overflow: hidden）。
+	const railWidth = Math.min(naturalWidth, cap)
 	return {
 		z,
 		available,
 		rowH,
 		treeHeight: rows * rowH,
 		railWidth,
+		naturalWidth,
+		cap,
+		capped: naturalWidth > cap,
 		lane,
 		edge,
 		dotSize,
@@ -93,22 +88,22 @@ export function railLayout(box, scale, rows, maxColumn, widestOf, room, rowHeigh
 }
 
 /**
- * 列距压到比一个形状还窄时，这个形状该等比缩到几分之几。
+ * 一个形状塞不进给它的那条缝时，该等比缩到几分之几。
  *
- * `railLayout` 压列距的下限是"两个圆点分得开"（`dotSize + 2`），不看形状有多宽：
- * 星星（1.67 倍）、菱形（1.41 倍）、带框的字（最窄也是 1.7 倍）在那种列距下都会
- * 叠到隔壁列上（youli42 报的 issue #1 的极端情形：窄到普通圆点都快贴上的时候）。
- * 修法：画的时候把它**整个等比缩小**到塞得进 `列距 − 间隙`，但**最小缩到一个圆点那么大**
- * —— 这时它和普通圆点一样只剩两像素缝，看得清是个星星就够了，再小就认不出来了。
+ * ⚠️ 列的缝现在**不会再变窄**：`railLayout` 的列距恒为「列间距 + 最宽形状」（2026-12-13 起
+ * 超宽只裁宽度、不压列距），所以在导轨上按列距算这一步恒为 1。它还在两处真的会用上：
+ *   · 字框走 `rowSlots` 分到的那块地盘（地盘可能比框窄）；
+ *   · 极窄的退化场面（列距给得比形状还小）兜底 —— 宁可缩成圆点那么大，也别叠到隔壁列。
+ * 留下的另一个理由：`rail.js` 的 `fitOf` / `reachOf` 都从这里拿倍数，删了得改一串调用点。
  *
- * 没压的时候列距本来就按最宽的形状留，算出来恒为 1，画法一个像素都不变。
+ * 规矩：塞得进就 1；塞不进就缩到塞得进，但**最小缩到一个圆点那么大**（再小就认不出来了）。
  *
  * 小例子（点 11px、间隙 5px）：
- *   星星 18.4px、列距 24.4（没压）→ 房间 max(11, 18.4) = 18.4 → 1，原样；
- *   星星 18.4px、列距 13（压到底）→ 房间 max(11, 8) = 11 → 11/18.4 = 0.6，星星画成 11px。
+ *   星星 18.4px、缝 24.4 → 房间 max(11, 18.4) = 18.4 → 1，原样；
+ *   星星 18.4px、缝 13 → 房间 max(11, 8) = 11 → 11/18.4 = 0.6，星星画成 11px。
  * @param wide - 这个形状按当前点直径画出来多宽（`drawnWidth`）
- * @param lane - 压完的列距
- * @param gap - 两列之间至少留多少（`Z.laneGap`）
+ * @param lane - 给它的缝（导轨上是列距，字框是那一行的地盘宽）
+ * @param gap - 两边各让多少（`Z.laneGap`）
  * @param dotSize - 点的直径 —— 缩的下限
  * @returns 0..1 的倍数
  */
@@ -247,8 +242,8 @@ export function bandWidth(want, boxWidth) {
  *
  * ⚠️ 中间试过"在空当里居中"，用户 试完说还是靠右好，撤回了。别再改回去：
  *    居中会让树的横坐标随树宽（岔路数、有没有宽图标）浮动，眼睛得重新找一遍它在哪；
- *    靠右则是钉死的，扫一眼就知道往哪看。空间不够是**压列距**解决的（见 railRoom），
- *    不是靠挪位置解决。
+ *    靠右则是钉死的，扫一眼就知道往哪看。空间不够是**裁掉左边的列**解决的
+ *    （见 railLayout 的 `cap` 与 railRoom），不是靠挪位置、也不是靠压列距。
  *
  * 参数留着 `railWidth` 没用上，是为了调用方不用记"这个函数现在不需要宽度了"——
  * 将来真要按宽度调整位置，签名不用再动一次。
@@ -332,16 +327,20 @@ export function fitBand(want, naturalWidth, gap) {
 }
 
 /**
- * 导轨横向最多能占多宽。
+ * 「聊天正文右缘 ～ 聊天区右缘」那条空当有多宽 —— 导轨横向能用多少地方。
  *
- * 就是「聊天正文右缘 ～ 聊天区右缘」那条空当，两头各让 `gap`。
- * 树贴着聊天区右缘往左长，长到这个数就该开始压列距了（见 railLayout 的 `room`）。
+ * ⚠️ 2026-12-13 起 `rail.js` **不再调它**：留了带子时上限是 `railBand - 2·gap`，没留
+ *    （`railBand = 0`）时是"不设上限"，两种情况都轮不到这条空当（用户要的就是
+ *    "不留带子时树可以伸到正文上方"）。留着它的理由：这是那条空当唯一的算法，`contentRight`
+ *    也还在量（hooks.js），将来若要回到"没留带子就限在正文旁边"，只有这一处要接回去。
+ * 它的语义仍然是**宽度上限**：长过这个数就从左边被裁掉，列距一个像素都不变
+ * （见 railLayout 的 `cap`；2026-12-13 之前这里是"压列距"）。
  *
  * ⚠️ 量不到正文右缘时**不能当作"随便长"**，要退回"到聊天区左缘为止"
  *    （`content = 0`）—— 那至少挡住了"从屏幕左边长出去"这一半。
  *
  * 小例子（聊天区右缘 1600、正文右缘 1100、gap 20）：
- *   room = 1600 - 20 - 1100 - 20 = 460，树最宽长到 460 就开始压。
+ *   room = 1600 - 20 - 1100 - 20 = 460，树自然宽超过 460 的部分从左边裁掉。
  * @param box - 聊天区的位置和大小，`contentRight` = 正文栏右缘
  * @param gap - 两头各让多少，缺省 `Z.gap`
  * @returns 像素，恒非负
