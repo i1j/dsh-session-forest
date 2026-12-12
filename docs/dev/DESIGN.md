@@ -1268,12 +1268,23 @@ dsh 0.2.1 线的普通 fork 会把父写在 header 里（`parentSession: source.
 | 未读 | 所属压缩形状 + 绿色 + 虚线 | `unreadColor` / `unreadLine`；`graph.js` 按 `completed` 标 |
 | 根节点 | 独立形状 + 当前路径色 / 线型 | `treeRootShape` / `currentColor` / `currentLine` |
 | 普通空节点 | 独立形状 + 空节点色 / 线型 | `emptyShape` / `emptyColor` / `emptyLine` |
+| 子代理支线的头 | `⇢`（固定符号）+ 该节点所属角色的颜色 | `subagentShapeOf`（`shapes.js`）：`node.session.origin === 'subagent'`（host 从会话日志头透出）+ `isBranchHead(node)`；符号优先于压缩形状；颜色照旧取该节点 state 的 `inkFor` / `lineOf`，**但单字符字形没有边框**，未读那圈虚线在这类字形上画不出来（用户自填的 Unicode 图标一直如此，见 BACKLOG T13）；树根图标和收藏星仍盖过它 |
 | 收藏 | 默认收藏图标（CSS / Unicode / 图片）+ 每点候选图标 / 收藏色 / 线型 / 只改颜色 | `favoriteShape` / `favoriteChar` / `favoriteImage` / `favoriteTintOnly` / `favoriteColor` / `favoriteLine` |
 | 正看着这一轮 | 实心填充 + 外发光 | `focused`（不换色） |
 | 最后点击的热点 | 外侧亮环 / 外发光 | `hotspot`（`rail.js` 的点击状态，用 `currentColor`，不换节点的形状和颜色） |
 
 `currentColor` / `currentLine` 只回答"在不在当前路径上"，不再单独拥有形状。
 `shapeOf(kind, active, theme)` 保留给旧调用方；新绘制路径用 `compressionShapeOf`。
+
+子代理支线的头是**形状这一维唯一的按支线身份**的例外：它不回答"压没压缩"，只回答"这条支线是
+谁开的"（空节点 / 树根同样会换掉压缩形状，只是判断更靠前，不算这里的例外）。所以它是一个写死的
+符号（走 `char:` 那条自定义字的路），没有新形状枚举、新色板、新开关 —— 颜色和线型仍由角色那一维给。
+挂的位置和「无上下文」牌同一处：支线的**头一个自有轮次**（`isBranchHead`），不是每一轮。
+
+⚠️ 两处已知边界，别把它们读成"已经对了"（细节写在 `shapes.js` 的 `subagentShapeOf` 注释里）：
+单字符字形没有边框，所以「未读」的虚线在 `⇢` 上画不出来（颜色还在；用户自填的 Unicode 图标一直如此，
+见 BACKLOG T13）；判据取"大纲里第一个非继承轮次"，那一轮若被撤回、图上不建该节点，这条支线
+就永远拿不到 `⇢` —— 这条记在 BACKLOG T12。
 
 ### 图例三层：CSS / Unicode / 图片（v1 已实现）
 

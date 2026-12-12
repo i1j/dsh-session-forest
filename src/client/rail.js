@@ -10,7 +10,7 @@ import { branchSpanOf, buildGraph, forestTrees, orderForestQuick } from './graph
 import { installDiagnostics } from './diagnose.js'
 import { anchorNode } from './elide.js'
 import { rowCapacity, windowView } from './window.js'
-import { CUSTOM, GLYPH_RADIUS, PICTURE, TREE_ROOT_FAVORITE, compressionShapeOf, dotInside, dotSizeOf, dotStyle, drawnWidth, fade, favShape, glyphSpanFor, inkFor, lineOf, shapeHeight, specialShapeOf, starSkin } from './shapes.js'
+import { CUSTOM, GLYPH_RADIUS, PICTURE, TREE_ROOT_FAVORITE, compressionShapeOf, dotInside, dotSizeOf, dotStyle, drawnWidth, fade, favShape, glyphSpanFor, inkFor, lineOf, shapeHeight, specialShapeOf, starSkin, subagentShapeOf } from './shapes.js'
 import { CARD_GAP, bandWidth, branchBus, branchTop, cardAnchor, edgeOrder, fitBand, foldAnchor, glyphShift, hoverNext, nodeAt, railLayout, railRight, railRoom, reachFor, rowSlots, segments, shrinkToLane, trimRuns } from './geometry.js'
 import { measureJumpReserve, withBottomReserve } from './rail-bottom.js'
 import { indexView } from './window.js'
@@ -963,6 +963,15 @@ export function Rail(props) {
 			return favShape(icon === undefined || icon === null || icon === '' ? theme.favoriteShape : icon, span)
 		}
 		if (node.kind === 'empty') return specialShapeOf('empty', theme, span)
+		// 子代理支线的头一个自有轮次：固定画 `subagentShapeOf` 给的那个符号（见 shapes.js）。
+		// ⚠️ 放在根节点 / 收藏**后面**是故意的：树根图标和收藏星是用户自己贴的记号，
+		//    比"这条支线是谁开的"更高一层，照旧整个盖掉。
+		// ⚠️ 放在压缩形状**前面**：符号优先于形状（一个既被压缩又是子代理支线头的节点画 `⇢`）。
+		//    状态那一维不参与这个判断：颜色照旧取 `inkFor(state)`、线型照旧取 `lineOf(state)`。
+		//    但单字符字形没有边框（`dotStyle` 的 drawn 分支 borderWidth: 0），未读那圈虚线在
+		//    `⇢` 上画不出来 —— 颜色还在。用户自填的 Unicode 图标一直如此，见 shapes.js 那段说明。
+		const subagent = subagentShapeOf(node)
+		if (subagent !== undefined) return subagent
 		return compressionShapeOf(compressionStateOf(node), theme, span)
 	}
 	/**

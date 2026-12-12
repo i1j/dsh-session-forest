@@ -171,4 +171,44 @@ console.log('用例 7：省略段 / 分支标识的字号跟随图标字号')
 	check(branchMarkText(9) === '9' && branchMarkText(10) === 'N', `分支 9 条写 9、10 条写大写 N，实际 ${branchMarkText(9)} / ${branchMarkText(10)}`)
 }
 
+console.log('用例 8：子代理支线的头一个自有轮次画 ⇢，别的节点一个字节都不变')
+{
+	// 一条子代理支线：继承来的 1-2 轮 + 自己跑的第 3 轮 —— 岔路口在 2 之后，
+	// 所以"头一个自有轮次"是 3（判据是 tree.js 的 isBranchHead，不在这儿重写一遍）。
+	const turns = [
+		{ turn: 1, inherited: true },
+		{ turn: 2, inherited: true },
+		{ turn: 3, inherited: false },
+	]
+	/**
+	 * 造一个够 `subagentShapeOf` 用的节点（形状和 graph.js 摊出来的那个一样）。
+	 * @param origin - 会话日志头的 origin；用户自己开的 fork 没有这个字段
+	 * @param turn - 这个节点是哪一轮
+	 * @returns 图节点
+	 */
+	const nodeOf = (origin, turn) => ({
+		key: `s:${turn}`,
+		root: false,
+		kind: 'normal',
+		active: false,
+		entry: { turn },
+		session: { id: 's', origin, turns },
+	})
+
+	check(pure.SUBAGENT_GLYPH === '⇢', `钉住的符号该是 ⇢，实际 ${pure.SUBAGENT_GLYPH}`)
+	const head = pure.subagentShapeOf(nodeOf('subagent', 3))
+	check(head !== undefined && head.glyph === '⇢', `子代理支线的头该画 ⇢，实际 ${JSON.stringify(head)}`)
+	// 单字符图标：不套字框、不占列宽，所以列距和连线不会为它让位 —— 别的节点一个字节都不变。
+	// （`subagentShapeOf` 不收 span：单字符字形的字号按 iconSize 走，摊宽参数在这儿是惰性的。）
+	check(head.icon === true && head.grow === 1, `⇢ 该是单字符图标，实际 ${JSON.stringify(head)}`)
+	check(pure.drawnWidth(head, 11) === 11 && pure.shapeHeight(head, 11) === 11, '⇢ 不该撑大自己的地盘')
+
+	check(pure.subagentShapeOf(nodeOf(undefined, 3)) === undefined, '用户自己开的 fork 没有 origin，不能画 ⇢')
+	check(pure.subagentShapeOf(nodeOf('user', 3)) === undefined, 'origin 不是 subagent 的不能画 ⇢')
+	check(pure.subagentShapeOf(nodeOf('subagent', 1)) === undefined, '子代理支线里**不是头**的轮次要照原样走压缩形状')
+	check(pure.subagentShapeOf(nodeOf('subagent', 2)) === undefined, '继承来的轮次连"自有"都不算，更不能画 ⇢')
+	check(pure.subagentShapeOf(undefined) === undefined && pure.subagentShapeOf({}) === undefined, '没有节点 / 没有会话时不许抛')
+	console.log('  只有 subagent + 头一个自有轮次 → ⇢；普通分支头 / 非头节点一律 undefined')
+}
+
 report()

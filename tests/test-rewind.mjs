@@ -509,7 +509,7 @@ console.log('用例 10：整条 /outlines 管线（假 ctx）')
 	}
 }
 
-console.log('用例 11：哪条分支该标成「无上下文」')
+console.log('用例 11：哪条分支该标成「无上下文」、哪条是子代理支线')
 {
 	const was = process.env.DSH_HOME
 	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-session-forest-amnesia-'))
@@ -530,6 +530,10 @@ console.log('用例 11：哪条分支该标成「无上下文」')
 		{ id: 'c-amnesiac', cwd: '/x', createdAt: 3, parentSession: 'p-claude', isSeeded: true },
 		{ id: 'p-plain', cwd: '/x', createdAt: 4 },
 		{ id: 'c-plain', cwd: '/x', createdAt: 5, parentSession: 'p-plain', isSeeded: true },
+		// 子代理跑出来的支线：日志头里明明白白写着身份，得原样透到 /outlines。
+		{ id: 'c-sub', cwd: '/x', createdAt: 6, parentSession: 'p-plain', isSeeded: true, origin: 'subagent' },
+		// 同一个字段在别的会话上没写（老版本 / 用户自己开的 fork），一个字节都不许补。
+		{ id: 'c-noorigin', cwd: '/x', createdAt: 7, parentSession: 'p-plain', isSeeded: true },
 	]
 	const ctx = {
 		agents: { get: () => ({ status: 'idle' }) },
@@ -547,7 +551,11 @@ console.log('用例 11：哪条分支该标成「无上下文」')
 		check(byId.get('c-plain').contextMissing === undefined, '普通 provider 的分支本来就没有外部记忆可继承，不许误报')
 		check(byId.get('p-claude').contextMissing === undefined, '不是 fork 出来的会话根本谈不上"继承"')
 		check(byId.get('p-claude').claude === true && byId.get('p-plain').claude === undefined, 'claude 标记认错了会话')
-		console.log('  没接上 → 标；接上了 / 普通 provider / 非分支 → 不标')
+		// 子代理支线的身份：前端靠它给支线头换符号（shapes.js 的 subagentShapeOf 读 node.session.origin）。
+		// 少发这一个字段，子代理支线和用户自己开的 fork 在树上就还是一模一样。
+		check(byId.get('c-sub').origin === 'subagent', `子代理支线的 header 身份没透到 /outlines，前端分不出支线，实际 ${JSON.stringify(byId.get('c-sub').origin)}`)
+		check(byId.get('c-noorigin').origin === undefined, 'header 里没写 origin 的会话不许凭空多出 origin')
+		console.log('  没接上 → 标；接上了 / 普通 provider / 非分支 → 不标；header 标了 subagent 的才带 origin')
 	} finally {
 		if (was === undefined) delete process.env.DSH_HOME
 		else process.env.DSH_HOME = was

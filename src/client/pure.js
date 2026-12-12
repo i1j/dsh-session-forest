@@ -61,6 +61,8 @@ import {
 	LINE_FIELDS,
 	compressionShapeOf,
 	specialShapeOf,
+	subagentShapeOf,
+	SUBAGENT_GLYPH,
 	inkFor,
 	lineOf,
 	isLine,
@@ -157,7 +159,7 @@ export const __pure = {
 	foldHeads, foldRows, nextOpen, readOpenTrees, writeOpenTrees, OPEN_KEY,
 	applyFold, clearFold, foldReport, sessionIdOf, unitOf, FOLD_ATTR, FOLD_BUTTON,
 	// 画
-	dotStyle, inkOf, inkFor, lineOf, fade, shapeSpec, preview, shapeOf, shapeBox, drawnWidth, shapeHeight, polyPoints, polyProps, roleOf, dashedOf, dotSizeOf, compressionShapeOf, specialShapeOf, SHAPE_FIELDS, INK_FIELDS, LINE_FIELDS, LINES, isLine,
+	dotStyle, inkOf, inkFor, lineOf, fade, shapeSpec, preview, shapeOf, shapeBox, drawnWidth, shapeHeight, polyPoints, polyProps, roleOf, dashedOf, dotSizeOf, compressionShapeOf, specialShapeOf, subagentShapeOf, SUBAGENT_GLYPH, SHAPE_FIELDS, INK_FIELDS, LINE_FIELDS, LINES, isLine,
 	// 形状怎么算出来的：面积、按面积配齐的放大倍数、正 n 边形、十字
 	polyArea, growOf, regularPoly, crossPoly,
 	SHAPES, THEME, ROLES, CUSTOM, PICTURE, ICON_EDGE,
