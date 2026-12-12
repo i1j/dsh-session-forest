@@ -91,6 +91,10 @@ export async function collect(ctx, cwd) {
 			parentId: header.parentSession,
 			isSeeded: !!header.isSeeded,
 			createdAt: header.createdAt,
+			// 这条会话是不是**子代理跑出来的支线**：日志头里已经写好了（`origin: 'subagent'`），
+			// 以前没往外发，前端就只能把它和用户自己开的 fork 画成一模一样。
+			// 只在明确标了 subagent 时才带 —— 普通会话一个字段都不多，前端靠"有没有 origin"分两拨。
+			...(header.origin === 'subagent' ? { origin: 'subagent' } : {}),
 			title: outline.title,
 			...(typeof branchSummaries[header.id] === 'string' && branchSummaries[header.id] !== '' ? { branchSummary: branchSummaries[header.id] } : {}),
 			// 岔路点按**这条分支自己的眼光**算：它撤掉了继承来的轮，岔路点就往前挪

@@ -81,7 +81,7 @@ host 半（`index.js`）注册、浏览器半（`net.js` 的 `getJson` / `postJs
 
 ### 浏览器半（`src/client/`）
 
-顺序就是 `build.mjs` 里 `PARTS` 的顺序，也是依赖顺序（下面的可以用上面的）：
+顺序就是 `build.mjs` 里 `PARTS` 的顺序，也是依赖顺序（下面的可以用上面的）。
 
 | 文件 | 管什么 |
 |---|---|
@@ -96,7 +96,7 @@ host 半（`index.js`）注册、浏览器半（`net.js` 的 `getJson` / `postJs
 | `graph.js` | `buildGraph` —— 唯一一处定义"图长什么样"；关键节点写成 `keyNode` / `keyReasons`，运行中只标最后存活节点，焦点可跨会话 / 分叉展开，折叠层级 / N 入口 / 折回清理也在这里；展开分支内部的叉点必须保留；无信号 / 无下一级展开头时主继续也保留，N 不能挂到数字省略段上 |
 | `elide.js` | 旧版省略 / 鱼眼淡出；rail 已改用 `window.js`，这里只保留兼容与旧测试 |
 | `window.js` | 纵向行窗口：容量、焦点窗口、固定窗口索引滚动（`indexView`，纯函数） |
-| `shapes.js` | 角色表 `ROLES`、12 个预设形状、配色、`dotStyle`；收藏图标的解析 `favShape` |
+| `shapes.js` | 角色表 `ROLES`、12 个预设形状、配色、`dotStyle`；收藏图标的解析 `favShape`；子代理支线头的符号 `subagentShapeOf`（**import `tree.js` 的 `isBranchHead`** —— 本文件里唯一一条「画法依赖节点语义」的边，方向合法：`PARTS` 里 shapes.js 在 tree.js 之后）|
 | `geometry.js` | 导轨尺寸 `railLayout`、连线分段、分支高位出线 `branchBus` / `branchTop`、命中测试、折叠列表锚点 `foldAnchor` |
 | `rail-bottom.js` | 导轨下缘给宿主「回到底部」按钮让出的高度：`measureJumpReserve`（量按钮实时位置，拿不到退回常量 `JUMP_RESERVE`）、`withBottomReserve`（扣高度、不改入参） |
 | `icon-upload.js` | 传图前在浏览器里光栅化 |
@@ -113,6 +113,9 @@ host 半（`index.js`）注册、浏览器半（`net.js` 的 `getJson` / `postJs
 | `pure.js` | 离线测试出口 `__pure` |
 | `apply.js` | 宿主 API 转调层 + 挂 slot；两代宿主的浏览器半分岔也在这里（`uiWorkspace.openSession` / `uiSession.sessionStatus`，用 `ctx.inject` 可选接，接不上走 0.1.5 的老路）|
 | `pure.js` | 离线测试出口 `__pure`（**纯函数和组件都挂在这张表里**，加一行就能被测到） |
+
+两条**跨级**的边也照"下面的用上面的"这个方向，别写成反向：`shapes.js` → `tree.js`（`isBranchHead`，
+给子代理支线头的符号选形状）、`geometry.js` → `shapes.js`（`shapeOf` / `shapeHeight` / `dotSizeOf` / `STAR`）。
 
 `hooks.js` 是浏览器半最大的一块（700 行上下），里面不止"拉数据"：`hideNativeRail` / `installBand`
 是往宿主 DOM 上贴的样式与带子，`useChatBox` 量聊天区，`useActiveTurn` + `pinActiveTurn` /

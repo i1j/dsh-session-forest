@@ -7,6 +7,9 @@
 import { h } from './runtime.js'
 import { C, Z } from './const.js'
 import { API, apiPrefix } from './net.js'
+// 只有一个符号的判定用得上它（`subagentShapeOf`）。tree.js 自己不 import 任何东西，
+// 所以这条依赖不会绕回来成环。
+import { isBranchHead } from './tree.js'
 
 /** 自定义形状的两个前缀：`char:★` = 画那个字；`img:<id>` = 画上传的那张图。 */
 export const CUSTOM = 'char:'
@@ -144,7 +147,7 @@ export function glyphEm(glyph) {
  *   `Hello` → em 3，字号 10（五个字母才占三个汉字宽，不用缩）。
  * @param glyph - 那几个字
  * @param size - 点的直径
- * @param span - 字最多摊到点的几倍宽；缺省 `GLYPH_SPAN`，列距被压过时给小一点（见 `glyphSpanFor`）
+ * @param span - 字最多摊到点的几倍宽；缺省 `GLYPH_SPAN`，给它的缝比字窄时给小一点（见 `glyphSpanFor`）
  * @returns 字号（像素）
  */
 export function glyphFont(glyph, size, span) {
@@ -164,22 +167,23 @@ export function spanOf(span) {
 }
 
 /**
- * 列距被压过之后，带框的字还能摊多宽（点直径的倍数）。
+ * 给一条缝，带框的字最多还能摊多宽（点直径的倍数）。
  *
- * 【为什么要有这个】列距本来按"画出来最宽的那个形状"留（geometry.js 的 railLayout），
- * 所以正常情况下字框之间不会碰。但横向放不下时列距会被**压**（同一个函数里的 `room`），
- * 压的时候只保证两个圆点分得开，根本不看框有多宽 —— 于是相邻两列的字框叠在一起
- * （youli42 报的 issue #1：「内容2」压在旁边的「1」上）。
+ * 【为什么要有这个】字框宽度按"给它那条缝"截：框宽 ≤ 缝 − 间隙，字装不下就少画几个加
+ * 省略号 —— 和"字太多"是同一条处理。
  *
- * 修法不是不压（那样树会盖到正文上），而是**画的时候按压完的列距重截**：
- * 框宽 ≤ 列距 − 间隙，字装不下就少画几个加省略号 —— 和"字太多"是同一条处理。
+ * 【现在是哪条路在用】列距从 2026-12-13 起**不再被压**（`railLayout` 的 `lane` 恒为
+ * 「列间距 + 最宽形状」，超宽只裁宽度），所以按列距算这一档恒为"够用"。真正在用的：
+ *   · `rowSlots` 分给字框的那块**行内地盘**（`spanFor` 走 `glyphSpanFor(slot.left+right, 0, size)`）；
+ *   · 不在 `slotOf` 里的节点（合成节点 / 极端兜底）退回按列距算。
+ * 以前它是 issue #1 的修法（youli42：「内容2」压在旁边的「1」上），那段历史见 DESIGN「横向落位」。
  *
  * 小例子（点 11px、间隙 5px）：
- *   列距 44.6（没压）→ (44.6−5)/11 − 1 = 2.6 → 夹到 [0.7, 3] 还是 2.6，`甲乙丙` 3 em 略缩；
- *   列距 25（压过）  → (25−5)/11 − 1 ≈ 0.82 → 只剩不到一个字的地方，`内容2` 画成 `…`
- *                      再缩到 0.6 倍字号，框 = 20px ≤ 列距 25，不再叠上隔壁。
- * @param lane - 压完的列距（像素）
- * @param gap - 两列之间至少留多少（像素，通常 `Z.laneGap`）
+ *   缝 44.6 → (44.6−5)/11 − 1 = 2.6 → 夹到 [0.7, 3] 还是 2.6，`甲乙丙` 3 em 略缩；
+ *   缝 25   → (25−5)/11 − 1 ≈ 0.82 → 只剩不到一个字的地方，`内容2` 画成 `…`
+ *             再缩到 0.6 倍字号，框 = 20px ≤ 缝 25，不叠上隔壁。
+ * @param lane - 给字框的缝（像素；导轨上是列距，行内是那块地盘）
+ * @param gap - 两边各让多少（像素，通常 `Z.laneGap`）
  * @param size - 点的直径（像素）
  * @returns 倍数，已夹好
  */
@@ -205,8 +209,8 @@ export function glyphSpanFor(lane, gap, size) {
  * 而列距按"这棵树上画得最宽的那个形状"留（geometry.js 的 railLayout），
  * 所以框再多字也只有那么宽，列距自动让开。纵向同理：框高恒为 `GLYPH_BOX`
  * 倍点直径，而点直径本来就卡在 `rowH - dotPad` 以内。
- * 唯一会叠的是**列距被压过**的时候（横向放不下），那也走同一条路：
- * 按压完的列距给一个更小的 `fitEm`（见 `glyphSpanFor`），多截几个字，框就窄回去了。
+ * 唯一会叠的是**给字框的缝比框还窄**的时候（行内地盘被邻居分薄、或者极端兜底），
+ * 那也走同一条路：按那条缝给一个更小的 `fitEm`（见 `glyphSpanFor`），多截几个字，框就窄回去了。
  * 所以真正的问题从来不是"要避让"，而是"缩到看不清"。
  *
  * 业界对"格子里塞不下的文本"就这一条成熟做法：**截断 + 省略号，全文放在
@@ -713,7 +717,7 @@ PICK_SHAPES.push(FOLD2)
  * 那是"一眼能扫出来"的全部依据，所以不改的话谁都是黄的；
  * 真要按点分色（比如红=待办、绿=已验证）也给得出，见 `want`。
  * @param want - 用户挑的形状值：预设 id / `char:<字>` / `img:<id>`；空 = 默认
- * @param span - 自定义字最多摊几倍宽（列距被压过时给小一点，见 `glyphSpanFor`）；缺省全宽
+ * @param span - 自定义字最多摊几倍宽（给它的缝比字窄时给小一点，见 `glyphSpanFor`）；缺省全宽
  * @returns 画法；空或认不得一律退回五角星
  */
 export function favShape(want, span) {
@@ -856,7 +860,7 @@ export function fitContrast(hex, backdrop, target, dir) {
  * @param icon - 这个点自己挑的图标；空 = 跟着默认走
  * @param want - 这个点自己挑的颜色；空 / 认不得 = 跟着默认走
  * @param theme - 当前主题；收藏的默认色和默认图标在设置里可改，从这儿取
- * @param span - 自定义字最多摊几倍宽（列距被压过时给小一点）；缺省全宽
+ * @param span - 自定义字最多摊几倍宽（给它的缝比字窄时给小一点）；缺省全宽
  * @returns 和 `inkOf` 一模一样的 `{accent, ink, fill, solid}`，外加一个 `shape`
  */
 export function starSkin(focused, icon, want, theme, span) {
@@ -980,6 +984,63 @@ export function specialShapeOf(state, theme, span) {
 }
 
 /**
+ * 子代理支线头上那个符号。改它等于改契约：前端一处画、测试一处钉。
+ *
+ * 挑 `Ⓢ`（U+24C8 CIRCLED LATIN CAPITAL LETTER S）的理由：圆圈里一个 S = **sub**agent，
+ * 一看就是"一个被圈起来的、独立的执行体"。它是**自成一体的形状**，不借方向说话 ——
+ * 箭头那种符号在导轨上会被读成"往哪儿走"，和满屏的分支连线 / 拐角抢同一个含义，
+ * 小尺寸下更容易和连线混成一片。圈起来反而让它在一排点里立刻跳出来。
+ */
+export const SUBAGENT_GLYPH = 'Ⓢ'
+
+/**
+ * 子代理支线的记号：一个固定的 Unicode 圆圈 S。
+ *
+ * 【为什么要它】子代理跑出来的支线和用户自己开的 fork，在树上以前长得**一模一样**
+ * —— 两者的区别只在会话日志头的 `origin` 字段里，而那个字段压根没传到前端。
+ * 现在 host 把 `origin: 'subagent'` 发出来了，这里把它画成一个符号。
+ *
+ * 【为什么是一个字，不是一种形状】形状这一维已经归"压没压缩"（DESIGN.md §节点形态）。
+ * 再往枚举里塞一个"子代理形"会把那一维搅成两件事。符号走的是**自定义字**那条
+ * 早已存在的路（`char:` 前缀），不新增形状、不加设置项、不动 ROLES / INK_FIELDS /
+ * LINE_FIELDS —— 颜色照旧由该节点 state 的 `inkFor` 决定，线型照旧由 `lineOf` 决定
+ * （状态那一维的**输入**没动：没加角色、没改色板）。
+ *
+ * ⚠️ 但**线型画不出来**，别把上面那句读成"虚线还在"：`Ⓢ` 是 `icon: true` 的
+ *    单字符字形，`dotStyle` 的 drawn 分支把 `borderWidth` 设成 0，`glyphIconStyle` 也不
+ *    收 dashed —— 所以「未读」那圈虚线在这个字形上**画不出来**（颜色还在，绿的还是绿）。
+ *    用户自填的单个 Unicode 图标一直如此，这不是本符号引入的；要连虚线一起保住就得换成
+ *    带框的多字字形（`glyphBoxStyle` 收 dashed），代价是这个节点变成 1.7 倍点高的字框。
+ *    **没修**：这要先把"虚线画在字形外面算不算加边框"在两维契约里定下来，见 BACKLOG T13。
+ *
+ * 【为什么挂在支线的头一个自有轮次上】和「无上下文」牌同一处（ui-detail.js）：
+ * 支线的身份是整条支线的属性，挂在岔路口那一个节点上最贴合"从这儿起它是子代理"，
+ * 每轮都挂就刷屏了。
+ *
+ * ⚠️ 已知边界（**本次不改判据**）：判据是 `isBranchHead`，也就是"大纲里第一个**非继承**轮次"。
+ *    要是那个轮次被撤回、图上根本不建这个节点，这条支线就永远拿不到 `Ⓢ` —— 一眼看过去
+ *    它和用户自己开的 fork 又混在一起了。要修得改成"第一个真正画出来的自有轮次"，
+ *    那要动 tree.js 的判据（`fold.js` / 详情卡的「无上下文」牌共用它），不在这一版里做。
+ *
+ * @param node - 图节点（`node.session` 是整条会话对象，见 graph.js）
+ * @returns 画法；不是子代理支线的头就返回 undefined（调用方照原样走压缩形状）
+ *
+ * ⚠️ **没有 theme 参数**（和 `compressionShapeOf` / `specialShapeOf` 不一样）：那两个要
+ *    按主题查"用哪个形状字段"，而这里画的是一个**写死的**符号；配色归 `inkFor`，也不关它。
+ *    硬加一个用不上的 theme 只会让人以为"改主题能改这个符号"。
+ *    `span` 同理：单字符字形用不上它（`grow` 恒为 1，字号按 `iconSize` 走），所以直接不收。
+ */
+export function subagentShapeOf(node) {
+	if (node === undefined || node === null) return undefined
+	const session = node.session
+	if (session === undefined || session === null || session.origin !== 'subagent') return undefined
+	if (!isBranchHead(node)) return undefined
+	// 单字符走 `char:` 那条路：`shapeSpec` 认出它只有一个字，按图标画（不套字框），
+	// 于是 `drawnWidth` / `shapeHeight` 都是一个点那么大，列距和连线不用为它让位。
+	return shapeSpec(CUSTOM + SUBAGENT_GLYPH)
+}
+
+/**
  * 某个已阅状态的皮肤（颜色 + 填充）。focused 只影响填充实不实，不换色。
  * @param state - normal / current / unread / empty
  * @param focused - 正看着这一轮
@@ -1069,7 +1130,7 @@ export function shapeSpec(want, span) {
 		// ⚠️ `value` 一律是**原文**，不是截断后的那几个字 —— 它是存进设置里的那个值，
 		//    截了就存不回去、`isShape` 也会当场认不得自己。截断只发生在 `glyph` 上。
 		if (raw !== '' && [...raw].length <= GLYPH_STORE_MAX) {
-			// `span` = 字最多摊几倍宽。不给就是全宽 `GLYPH_SPAN`；列距被压过时 Rail 会给小一点
+			// `span` = 字最多摊几倍宽。不给就是全宽 `GLYPH_SPAN`；缝比字窄时 Rail 会给小一点
 			// （`glyphSpanFor`），那就多截几个字 —— 框跟着窄回去，不再叠到隔壁列上。
 			const fit = spanOf(span)
 			const icon = isIconGlyph(raw)
@@ -1382,7 +1443,7 @@ export function glyphBoxStyle(shape, size, skin, stroke, dashed) {
 		whiteSpace: 'nowrap', pointerEvents: 'none',
 		// ⚠️ 实心底上必须换对比色。不换的话字和底同色 —— 而**恰好是"正看着的这一轮"
 		//    最看不清**，因为它填得最实。这就是设计系统里的 on-color。
-		// 字号按这个 spec 自己的 `span` 算：列距被压过时 spec 是按窄一点的 span 造的，字号要跟上
+		// 字号按这个 spec 自己的 `span` 算：缝窄时 spec 是按更小的 span 造的，字号要跟上
 		fontSize: `${glyphFont(shape.glyph, size, shape.span)}px`, lineHeight: 1,
 		color: skin.solid === true ? onAccent(skin.ink) : skin.ink,
 	}

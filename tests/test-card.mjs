@@ -535,6 +535,17 @@ console.log('用例 12：节点列表每行前面的图标与导轨同形状、�
 	const fav = { theme: pure.THEME, compression: 'normal', focused: false, star, iconState: 'favorite', shape: star.shape, skin: star, line: 'solid' }
 	const favDot = pure.foldItemIcon(node, fav, 11, 1.5, 13, false).props.children[0]
 	check(favDot.props.style.borderColor === star.ink, '收藏节点在列表里也该用收藏色')
+
+	// 子代理支线的头：符号只走 look 这一个通道。折叠列表里**不许**再判一次 origin ——
+	// 判了就有第二套解析，导轨和列表迟早长成两个样子（ARCHITECTURE.md:112 那条）。
+	const subShape = pure.subagentShapeOf({ entry: { turn: 2 }, session: { id: 'S', origin: 'subagent', turns: [{ turn: 2, inherited: false }] } })
+	const sub = { theme: pure.THEME, compression: 'normal', focused: false, star: undefined, iconState: 'normal', shape: subShape, skin: pure.inkFor('normal', false, pure.THEME), line: 'solid' }
+	const subDot = pure.foldItemIcon(node, sub, 11, 1.5, 13, false).props.children[0]
+	// 兜一层：符号丢了的话这里会是空的，要让断言**报错**而不是把测试文件自己摔崩
+	const subInner = (subDot.props.children || [])[0]
+	const subGlyph = subInner === undefined ? '' : [].concat(subInner.props.children).join('')
+	check(subGlyph === 'Ⓢ', `折叠列表行首该和导轨画同一个 Ⓢ，实际 ${JSON.stringify(subGlyph)}`)
+	check(subInner !== undefined && subInner.props.style.color === sub.skin.ink, 'Ⓢ 的颜色仍走该节点原 state 的 inkFor，不许换色')
 }
 
 // 焦点守卫挂在 document 上的监听，卸载后必须摘干净

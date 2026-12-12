@@ -4,7 +4,7 @@
  * 【导读】
  * 干嘛的：钉住这三件肉眼才看得见、代码里却最容易悄悄退化的事。
  *   · 列距要按**画出来最宽的那个形状**留，不是按点的直径留（收藏成星星就会贴脸）
- *   · 树贴着聊天区右缘钉死；横向放不下就压列距，别压到正文上或者从屏幕左边出去
+ *   · 树贴着聊天区右缘钉死；横向放不下就裁宽度（列距不动），别压到正文上或者从屏幕左边出去
  *   · 聊天被别的插件的浮层整个盖住时，树得跟着收起来
  *   · 同一行上的横段一像素只许画一次（不然一个父节点带几个孩子，横线就忽粗忽细）
  *   · 详情卡锚在**那个点**上，岔路多了也不许被甩到整棵树的左边去
@@ -13,12 +13,12 @@
  * 阅读顺序：
  *   第1步  取 client 的真函数
  *   第2步  用例 1：列距跟着最宽的形状走
- *   第3步  用例 2：靠右钉死 + 放不下就压列距
+ *   第3步  用例 2：靠右钉死 + 放不下就裁宽度（列距不动）
  *   第4步  用例 3：正文右缘怎么量
  *   第5步  用例 4：被盖住的判定
  *   第6步  用例 5：同一行的横段不许重复画
  *   第7步  用例 6：详情卡贴着那个点放，不贴整棵树的左缘
- *   第8步  用例 7：列距被压过之后，自定义字的框不许叠到隔壁列（issue #1）
+ *   第8步  用例 7：列距不再被压 —— 超宽只裁宽度，自定义字的框仍不许叠到隔壁列（issue #1）
  *   第9步  用例 8：滚动容器里挂的是别的页签（Trajectory）时，树该收起来
  *   第10步 用例 9：自定义字按"这一行"的空位摊开，邻居之间公平分（T2）
  *
@@ -95,7 +95,7 @@ const BOX = { top: 0, height: 600, right: 1600 }
 
 // ===== 第3步：用例 2 —— 靠右钉死 + 放不下就压列距 =====
 {
-	console.log('用例 2：导轨贴着聊天区右缘；横向放不下就压列距')
+	console.log('用例 2：导轨贴着聊天区右缘；横向放不下就裁宽度，列距一个像素都不动')
 
 	const view = 1600
 	const box = { top: 0, height: 600, right: view, contentRight: 1100 }
@@ -121,34 +121,62 @@ const BOX = { top: 0, height: 600, right: 1600 }
 	check(roomy.lane === free.lane && roomy.railWidth === free.railWidth, '空间够的时候不该压')
 	check(railLayout(BOX, 100, 12, 3, (size) => size, undefined).railWidth === free.railWidth, '不传 room 该等于不设限')
 
-	// ④ 放不下就压列距，压到正好塞进去
+	// ④ 放不下就**裁宽度**，列距一个像素都不动（2026-12-13 用户定的原则）：
+	//    "就不应该在行间距上压缩……如果大于最大宽度就用最大宽度"。
 	const room = 110
+	const free6 = railLayout(BOX, 100, 12, 6, (size) => size)
 	const tight = railLayout(BOX, 100, 12, 6, (size) => size, room)
-	check(tight.railWidth <= room + 1e-9, `压完该塞得进 ${room}，实际 ${tight.railWidth.toFixed(1)}`)
-	check(tight.lane < free.lane, `压完的列距该比原来窄（${tight.lane.toFixed(1)} vs ${free.lane}）`)
-	check(railLayout(BOX, 100, 12, 6, (size) => size).railWidth > room,
-		'改动前该是装不下的，否则这条用例抓不到 bug')
-	// 压的量要**刚好够**，不许顺手压过头（压过头 = 白白把点挤在一起）
-	check(tight.railWidth > room - 1, `压过头了：room ${room}，只用了 ${tight.railWidth.toFixed(1)}`)
+	check(free6.railWidth > room, `前提：不设限时这棵树比 room 宽（${free6.railWidth} > ${room}），否则这条用例抓不到 bug`)
+	check(tight.lane === free6.lane, `裁宽度时列距不许动（${free6.lane} vs ${tight.lane}）`)
+	check(tight.railWidth === Math.min(free6.railWidth, room), `railWidth 该正好是 min(自然宽 ${free6.railWidth}，room ${room})，实际 ${tight.railWidth.toFixed(1)}`)
+	check(tight.capped === true && free6.capped === false, 'capped 该如实反映有没有被裁')
+	// 最右那一列钉在导轨右缘：它离右缘的距离恒为 edge/2，裁掉的只是左边的列
+	check(tight.railWidth - tight.xOf(0) === free6.railWidth - free6.xOf(0), '最右那一列到导轨右缘的距离不许变')
+	check(tight.railWidth - tight.xOf(0) === tight.edge / 2, '第 0 列到右缘的距离该正好是 edge/2')
 
-	// ⑤ 宽图标把树撑开之后，同样要被 room 拉回来 —— 这才是 用户 说的"越界/压到正文"
+	// ⑤ 宽图标把树撑开之后，同样按 room 裁 —— 这才是 用户 说的"越界/压到正文"
 	const starW = shapeBox(STAR, free.dotSize)
 	const wideTree = railLayout(BOX, 100, 12, 8, () => starW)
 	check(wideTree.railWidth > 200, `前提：8 列带星星该长得很宽，实际 ${wideTree.railWidth.toFixed(0)}`)
 	const held = railLayout(BOX, 100, 12, 8, () => starW, 200)
-	check(held.railWidth <= 200 + 1e-9, `带星星的宽树也该被 room 拉回来，实际 ${held.railWidth.toFixed(1)}`)
+	check(held.railWidth === Math.min(wideTree.railWidth, 200), `带星星的宽树该被裁到 200，实际 ${held.railWidth.toFixed(1)}`)
+	check(held.lane === wideTree.lane, '裁宽度不许连累列距（星星的间距也不许缩）')
 
-	// ⑥ 压到底为止：再窄就是两个点叠在一起，压了也白压。
-	//    这时候**宁可超出去** —— 一棵糊成一团的树比一棵探出去一截的树更没用。
+	// ⑥ 裁到底也**不压列距**：railWidth 就是 room，第 0 列那格也不动。
+	//    （以前这里会一路压到"两个点刚分得开"，压不住了再动 edge。）
+	const free20 = railLayout(BOX, 100, 12, 20, (size) => size)
 	const crushed = railLayout(BOX, 100, 12, 20, (size) => size, 30)
-	const bottom = Math.min(free.lane, Math.max(Z.rowMin, free.dotSize + 2))
-	check(crushed.lane >= bottom - 1e-9,
-		`列距不许压到点都分不开（下限 ${bottom.toFixed(0)}，实际 ${crushed.lane.toFixed(1)}）`)
-	check(crushed.railWidth > 30, '压到底之后该老老实实超出去，而不是继续压')
-	// 第 0 列不许压到点不中
-	check(crushed.edge >= Z.hit - 1e-9, `第 0 列不许压到比命中区还窄，实际 ${crushed.edge.toFixed(1)}`)
+	check(crushed.railWidth === 30, `裁到底 railWidth 该正好是 room 30，实际 ${crushed.railWidth.toFixed(1)}`)
+	check(crushed.lane === free20.lane, `裁到底列距也不许动（${free20.lane} vs ${crushed.lane}）`)
+	check(crushed.edge === Math.max(Z.hit, free20.dotSize + Z.lane), `edge 该恒为 max(hit, 点径+列间距)，实际 ${crushed.edge.toFixed(1)}`)
+	// 超出去的那一大截落在负坐标 —— 导轨容器被裁短时开 overflow: hidden，正好把它们裁掉
+	// 这两种事实必须同时成立：capped 为 true（rail.js 据此开 overflow: hidden）、最左列 x < 0。
+	// 少一个都不行 —— 只裁不标就画到正文上，只标不裁就等于什么都没发生。
+	check(crushed.capped === true, 'capped 该是 true（rail.js 的 overflow: hidden 就认这个）')
+	check(crushed.xOf(19) < 0, `前提：20 列塞进 30px 时最左那列该落在负坐标，实际 ${crushed.xOf(19).toFixed(1)}`)
 
-	console.log(`  位置恒 ${floor}px；room ${railRoom(box)}px；6 列列距 ${free.lane}→${tight.lane.toFixed(1)}px 塞进 ${room}px`)
+	console.log(`  位置恒 ${floor}px；room ${railRoom(box)}px；6 列：列距 ${free6.lane}（裁前裁后一样），宽 ${free6.railWidth}→${tight.railWidth}`)
+}
+
+// ===== 第3步附：用例 2b —— 用户复现的那组数字：列间距必须真的改变列距 =====
+{
+	console.log('用例 2b：点 6 / 间距 12 与 40 / 14 列 / room 140 —— 两种间距必须给出不同的列距')
+	// 用户 的复现：以前这三个列距算出来是 8.4 / 8.0 / 8.0，设置完全失效。
+	// 现在列距 = 列间距 + 最宽形状，room 只裁宽度。
+	const sizes = (lane) => ({ lane, dot: 6 })
+	const A = railLayout(BOX, 100, 12, 14, (size) => size, 140, undefined, sizes(12))
+	const B = railLayout(BOX, 100, 12, 14, (size) => size, 140, undefined, sizes(40))
+	check(A.lane !== B.lane, `间距 12 和 40 该给出不同的列距，实际都是 ${A.lane}`)
+	check(Math.abs((B.lane - A.lane) - 28) < 1e-9, `两种间距的列距差该正好是 28（40−12），实际 ${(B.lane - A.lane).toFixed(2)}`)
+	check(A.railWidth === 140 && B.railWidth === 140, `两棵树超宽时都该被裁到 140，实际 ${A.railWidth} / ${B.railWidth}`)
+	check(A.capped === true && B.capped === true, '两棵树都该报"被裁短"')
+	// 列距与 room 无关：换成不设限的 room，列距一模一样
+	for (const [name, laid] of [['12', A], ['40', B]]) {
+		const free = railLayout(BOX, 100, 12, 14, (size) => size, undefined, undefined, sizes(Number(name)))
+		check(laid.lane === free.lane, `间距 ${name}：有 room 和没 room 的列距必须一样（${laid.lane} vs ${free.lane}）`)
+		check(free.railWidth > 140, `前提：不设限时这棵树比 140 宽（${free.railWidth}）`)
+	}
+	console.log(`  间距 12 → 列距 ${A.lane}；间距 40 → 列距 ${B.lane}；两次都被裁到 140px`)
 }
 
 // ===== 第4步：用例 3 —— 正文右缘怎么量 =====
@@ -326,80 +354,82 @@ const BOX = { top: 0, height: 600, right: 1600 }
 	console.log(`  五个岔路（maxColumn=4）：第 0 列 right=${right(0).toFixed(1)}，老写法 ${old.toFixed(1)} → 近了 ${(old - right(0)).toFixed(1)}px；卡片右缘离圆心 ${(edge + CARD_GAP).toFixed(1)}px`)
 }
 
-// ===== 第8步：用例 7 —— 列距被压过之后，带框的字不许叠到隔壁列 =====
+// ===== 第8步：用例 7 —— 列距不再被压；超宽只裁宽度，字框仍不叠 =====
 {
-	console.log('用例 7：列距被压过之后，自定义字的框按压完的列距重截，相邻两列不叠')
-	const { glyphSpanFor, shapeSpec, GLYPH_SPAN, GLYPH_BOX, GLYPH_PAD_X, spanOf } = pure
+	console.log('用例 7：列距不再被压 —— 超宽只裁宽度，自定义字的框仍不叠到隔壁列')
+	const { glyphSpanFor, shapeSpec, shapeHeight, GLYPH_SPAN, GLYPH_BOX, GLYPH_PAD_X, spanOf, shrinkToLane } = pure
 
 	// youli42 报的 issue #1：「内容2」和「1」相邻两列，宽框压在窄框上。
-	// 场面：两个带字框的收藏点在相邻两列，横向只有 80px，列距被压到比框窄（但还没压到底）。
+	// 当时是靠"压完列距再按压完的列距重截字框"修的。2026-12-13 起**列距根本不再被压**：
+	// 列距恒为「列间距 + 最宽形状」，横向不够就裁宽度（railWidth = min(自然宽, room)），
+	// 所以那条"叠上"的路从几何上就没了 —— 这条用例现在钉的是这个新契约。
 	const wide = (size) => drawnWidth(shapeSpec('char:内容2'), size)
 	const free = railLayout(BOX, 100, 12, 1, wide)
-	check(free.lane >= wide(free.dotSize) + Z.laneGap, '前提：没压的时候列距按框宽留')
+	check(free.lane === wide(free.dotSize) + free.z.lane, '列距该是「列间距 + 最宽形状」')
 	const tight = railLayout(BOX, 100, 12, 1, wide, 80)
-	check(tight.lane < wide(tight.dotSize), `前提：压完的列距 ${tight.lane.toFixed(1)} 该比框 ${wide(tight.dotSize).toFixed(1)} 窄，否则这条用例抓不到 bug`)
-	check(tight.lane >= GLYPH_BOX * tight.dotSize + tight.z.laneGap, '前提：还没压到比最小的框还窄（那是下面单独的一条）')
+	// ① 列距与 room 无关（这就是设置不再失效的那条）
+	check(tight.lane === free.lane, `room 不许改列距（${free.lane.toFixed(1)} vs ${tight.lane.toFixed(1)}）`)
+	check(tight.edge === free.edge, 'edge 也不许再被 room 抠（第 0 列那格恒为 max(hit, 最宽+间距)）')
+	// ② 宽度取 min(自然宽, room)
+	check(tight.railWidth === Math.min(free.railWidth, 80), `railWidth 该是 min(自然宽 ${free.railWidth.toFixed(1)}, 80)，实际 ${tight.railWidth.toFixed(1)}`)
+	check(tight.capped === true && free.capped === false, 'capped 该如实反映有没有被裁')
+	check(tight.railWidth === 80 && tight.xOf(0) > 0, `裁到 80 之后第 0 列仍该留在导轨里（x=${tight.xOf(0).toFixed(1)}）`)
+	// ③ 两列之间的空白仍然是设置的间距 —— 没压可压，也就没有"叠上"
+	const clear = Math.abs(tight.xOf(0) - tight.xOf(1)) - wide(tight.dotSize)
+	check(Math.abs(clear - tight.z.lane) < 1e-9, `相邻两列的字框之间该留 ${tight.z.lane}px，实际 ${clear.toFixed(1)}px`)
 
-	// 老画法：框按全宽画 → 两列之间的空白是负的，就是"叠上了"
-	const overlapWas = Math.abs(tight.xOf(0) - tight.xOf(1)) - wide(tight.dotSize)
-	check(overlapWas < 0, `改动前该是叠上的（算出来 ${overlapWas.toFixed(1)}px），否则这条用例抓不到 bug`)
+	// ④ 窄到装不下时，超出的列落到负坐标（被导轨容器裁掉），但**列与列的间距不变**
+	const many = railLayout(BOX, 100, 12, 6, wide, 100)
+	check(many.lane === free.lane, '列数变多也不许改列距')
+	check(many.railWidth === 100, `6 列塞进 100px 时 railWidth 该正好是 100，实际 ${many.railWidth.toFixed(1)}`)
+	check(many.xOf(5) < 0, '前提：最左那列该落到负坐标（会被 overflow: hidden 裁掉）')
+	const clearMany = Math.abs(many.xOf(0) - many.xOf(1)) - wide(many.dotSize)
+	check(Math.abs(clearMany - many.z.lane) < 1e-9, `裁宽度之后相邻两列仍该留 ${many.z.lane}px，实际 ${clearMany.toFixed(1)}px`)
 
-	// 新画法：按压完的列距给一个更小的 span，框跟着窄回去
-	const span = glyphSpanFor(tight.lane, tight.z.laneGap, tight.dotSize)
-	check(span < GLYPH_SPAN, `压过之后 span 该小于全宽 ${GLYPH_SPAN}，实际 ${span.toFixed(2)}`)
+	// ⑤ 列距这一档**仍然存在**的用法：字框不在 rowSlots 里时（合成节点 / 极端兜底），
+	//    画法按列距给的缝重截。函数没变，所以这里直接喂一个"比框窄"的缝，
+	//    钉住它照样会缩字号 / 截断，而且截出来的框一定 ≤ 缝 − 间隙。
+	const dot = free.dotSize
+	// 缝给到"最窄的框（一个正方块）+ 间隙"还多一点：这时字得截，但框缩得回去
+	const narrowLane = GLYPH_BOX * dot + 2 * Z.laneGap
+	check(narrowLane < wide(dot), `前提：构造的缝 ${narrowLane.toFixed(1)} 比框 ${wide(dot).toFixed(1)} 窄`)
+	const span = glyphSpanFor(narrowLane, Z.laneGap, dot)
+	check(span < GLYPH_SPAN, `缝比框窄时 span 该小于全宽 ${GLYPH_SPAN}，实际 ${span.toFixed(2)}`)
 	const squeezed = shapeSpec('char:内容2', span)
-	const boxW = drawnWidth(squeezed, tight.dotSize)
-	check(boxW <= tight.lane - tight.z.laneGap + 1e-9, `压完框宽 ${boxW.toFixed(1)} 该 ≤ 列距 − 间隙 ${(tight.lane - tight.z.laneGap).toFixed(1)}`)
-	const clear = Math.abs(tight.xOf(0) - tight.xOf(1)) - boxW
-	check(clear >= tight.z.laneGap - 1e-9, `相邻两列的字框之间该留得下 ${tight.z.laneGap}px，实际 ${clear.toFixed(1)}px`)
-	// 字要让路：先缩字号（到 GLYPH_MIN_SCALE 为止），还装不下才截断加省略号。
-	// 这一档只是压窄了些，缩字号就够；原文一个字不动（它是存进设置里的值）
-	const shrunk = pure.glyphFont(squeezed.glyph, tight.dotSize, squeezed.span) < pure.glyphFont('内容2', tight.dotSize) - 1e-9
-	check(squeezed.glyph.endsWith('…') || shrunk, `压过之后字该缩小或截断，实际画的是「${squeezed.glyph}」、字号没变`)
+	const boxW = drawnWidth(squeezed, dot)
+	check(boxW <= narrowLane - Z.laneGap + 1e-9, `截出来的框宽 ${boxW.toFixed(1)} 该 ≤ 缝 − 间隙 ${(narrowLane - Z.laneGap).toFixed(1)}`)
+	const shrunk = pure.glyphFont(squeezed.glyph, dot, squeezed.span) < pure.glyphFont('内容2', dot) - 1e-9
+	check(squeezed.glyph.endsWith('…') || shrunk, `缝变窄之后字该缩小或截断，实际画的是「${squeezed.glyph}」、字号没变`)
 	check(squeezed.value === 'char:内容2', '截断只许发生在画出来的字上，存的值不能变')
 	check(squeezed.span === span, '截过的 spec 要记着自己是按哪个 span 造的（字号按它算）')
-
-	// 再压狠一点（横向只剩 70px）：缩到字号下限还装不下，就截断加省略号
-	const tighter = railLayout(BOX, 100, 12, 1, wide, 70)
-	const spanT = glyphSpanFor(tighter.lane, tighter.z.laneGap, tighter.dotSize)
-	const clipped = shapeSpec('char:内容2', spanT)
-	check(clipped.glyph.endsWith('…') && clipped.glyph !== '内容2', `压得更狠时该截断加省略号，实际画的是「${clipped.glyph}」`)
-	check(drawnWidth(clipped, tighter.dotSize) <= tighter.lane - tighter.z.laneGap + 1e-9, '截断之后框宽也该 ≤ 列距 − 间隙')
-	check(pure.glyphFont(clipped.glyph, tighter.dotSize, spanT) >= pure.GLYPH_MIN_SCALE * tighter.dotSize - 1e-9, '截断之后字号不该低于下限（截断就是为了不再缩）')
-
-	// 没压的时候一个像素都不许变：列距本来就按这个框留的，算出来的 span 装得下全部字，
-	// spec 和不给 span 时一模一样（span 数值本身可以小于 GLYPH_SPAN —— 字只有 2.6 em 宽）
-	const roomy = glyphSpanFor(free.lane, free.z.laneGap, free.dotSize)
-	check(roomy >= pure.glyphEm('内容2') - 1e-9, `没压时 span ${roomy.toFixed(2)} 该装得下 ${pure.glyphEm('内容2')} em 的字`)
+	// 更窄：缩到字号下限还装不下，就截断加省略号
+	const tighterLane = GLYPH_BOX * dot + Z.laneGap + 1
+	const clipped = shapeSpec('char:内容2', glyphSpanFor(tighterLane, Z.laneGap, dot))
+	check(clipped.glyph.endsWith('…') && clipped.glyph !== '内容2', `缝更窄时该截断加省略号，实际画的是「${clipped.glyph}」`)
+	check(drawnWidth(clipped, dot) <= tighterLane - Z.laneGap + 1e-9, '截断之后框宽也该 ≤ 缝 − 间隙')
+	// 缝够宽时一个像素都不许变
+	const roomy = glyphSpanFor(free.lane, free.z.laneGap, dot)
+	check(roomy >= pure.glyphEm('内容2') - 1e-9, `缝够宽时 span ${roomy.toFixed(2)} 该装得下 ${pure.glyphEm('内容2')} em 的字`)
 	const same = shapeSpec('char:内容2', roomy)
-	check(same.glyph === '内容2' && same.grow === shapeSpec('char:内容2').grow, '没压时画法必须和原来逐像素相同')
-	// 三个字以上（本来就要缩字号的）同理：列距按它留过，压不压都一样
-	const long = 'char:甲乙丙丁'
-	const laid = railLayout(BOX, 100, 12, 1, (size) => drawnWidth(shapeSpec(long), size))
-	const longSpan = glyphSpanFor(laid.lane, laid.z.laneGap, laid.dotSize)
-	// 四个字要 4 em；列距按它留过，没压时给出来的 span 至少装得下它（封顶 GLYPH_SPAN 比 4 大，不会卡在封顶上）
-	check(longSpan >= 4 && longSpan <= GLYPH_SPAN, `列距按四个字留过，没压时 span 该 ≥ 4 且 ≤ ${GLYPH_SPAN}，实际 ${longSpan}`)
-	check(shapeSpec(long, longSpan).glyph === shapeSpec(long).glyph, '顶到全宽的字没压时画法不变')
+	check(same.glyph === '内容2' && same.grow === shapeSpec('char:内容2').grow, '缝够宽时画法必须和原来逐像素相同')
 
-	// 压到底：截字这一招到此为止 —— 框最窄也就是一个正方块（GLYPH_BOX）
+	// ⑥ 压到底：截字这一招到此为止 —— 框最窄也就是一个正方块（GLYPH_BOX）
 	const floor = glyphSpanFor(1, 0, 11)
 	check(Math.abs(floor - (GLYPH_BOX - 2 * GLYPH_PAD_X)) < 1e-9, `压到底的 span 该是 ${(GLYPH_BOX - 2 * GLYPH_PAD_X).toFixed(2)}，实际 ${floor.toFixed(2)}`)
 	check(Math.abs(shapeSpec('char:内容2', floor).grow - GLYPH_BOX) < 1e-9, '压到底时框该缩成一个正方块')
 
-	// 再往下（列距压到"两个圆点刚分得开"，比正方块和星星都窄）：整个形状等比缩小，
-	// 最小缩到一个圆点那么大 —— 和圆点一样只剩两像素缝，但不叠。用户 试出来的极端情形。
-	const { shrinkToLane } = pure
-	const crushed = railLayout(BOX, 100, 12, 20, () => drawnWidth(STAR, 11), 30)
-	check(crushed.lane < GLYPH_BOX * crushed.dotSize && crushed.lane < drawnWidth(STAR, crushed.dotSize), '前提：列距压到比正方块和星星都窄')
+	// ⑦ shrinkToLane 保留（列距不再被压时它恒为 1）：导轨上永远算不出"要塞"的场面，
+	//    但字框那一行的地盘、以及别处给的窄缝仍要用它，所以按显式参数钉住它本身。
+	const starW = drawnWidth(STAR, dot)
+	const crushedLane = Math.max(dot + 2, GLYPH_BOX * dot * 0.5)
+	check(crushedLane < GLYPH_BOX * dot && crushedLane < starW, '前提：构造的窄缝该比正方块和星星都窄')
 	for (const [name, spec] of [['字框', shapeSpec('char:内容2', floor)], ['星星', STAR], ['菱形', SHAPES.find((item) => item.spin === true)]]) {
-		const wide = drawnWidth(spec, crushed.dotSize)
-		const fit = shrinkToLane(wide, crushed.lane, crushed.z.laneGap, crushed.dotSize)
+		const wide1 = drawnWidth(spec, dot)
+		const fit = shrinkToLane(wide1, crushedLane, Z.laneGap, dot)
 		check(fit < 1, `${name} 该被缩小，实际倍数 ${fit}`)
-		const shown = wide * fit
-		check(shown <= Math.max(crushed.dotSize, crushed.lane - crushed.z.laneGap) + 1e-9, `${name} 缩完 ${shown.toFixed(1)}px 还是塞不进列距`)
-		check(shown >= crushed.dotSize - 1e-9, `${name} 缩得比圆点还小（${shown.toFixed(1)}px），认不出来了`)
-		const between = Math.abs(crushed.xOf(0) - crushed.xOf(1)) - shown
-		check(between >= 2 - 1e-9, `${name} 相邻两列之间该像圆点一样至少留 2px，实际 ${between.toFixed(1)}px`)
+		const shown = wide1 * fit
+		check(shown <= Math.max(dot, crushedLane - Z.laneGap) + 1e-9, `${name} 缩完 ${shown.toFixed(1)}px 还是塞不进缝里`)
+		check(shown >= dot - 1e-9, `${name} 缩得比圆点还小（${shown.toFixed(1)}px），认不出来了`)
 	}
 	// 没压的时候恒为 1：列距本来就按最宽的形状留过
 	const starry = railLayout(BOX, 100, 12, 2, (size) => drawnWidth(STAR, size))
@@ -409,7 +439,14 @@ const BOX = { top: 0, height: 600, right: 1600 }
 	// 乱给的 span 不许把画法搞坏
 	check(spanOf(undefined) === GLYPH_SPAN && spanOf(NaN) === GLYPH_SPAN && spanOf(99) === GLYPH_SPAN, '不合法 / 超大的 span 都该夹回全宽')
 
-	console.log(`  列距 ${free.lane.toFixed(1)} → 压到 ${tight.lane.toFixed(1)}：框 ${wide(tight.dotSize).toFixed(1)}px → ${boxW.toFixed(1)}px，画成「${squeezed.glyph}」，两列之间留 ${clear.toFixed(1)}px`)
+	// ⑧ 列距里"最宽形状"按**画出来的宽**算：三字标签在 rail.js 里只按方块高计（见 widestOf），
+	//    所以这里顺带钉住"按方块高算出来的列距确实比全宽标签窄" —— 字框必须去问行里要地方。
+	const blockOf = (size) => shapeHeight(shapeSpec('char:内容2'), size)
+	const byBlock = railLayout(BOX, 100, 12, 2, blockOf)
+	check(byBlock.lane < wide(byBlock.dotSize) + byBlock.z.lane,
+		`按方块高算的列距 ${byBlock.lane.toFixed(1)} 该窄于全宽标签 ${wide(byBlock.dotSize).toFixed(1)}，否则 T2 的借位就没必要了`)
+
+	console.log(`  列距 ${free.lane.toFixed(1)} / ${many.lane.toFixed(1)}（裁前裁后一样）；窄缝 ${narrowLane.toFixed(1)} 时框 ${wide(dot).toFixed(1)}→${boxW.toFixed(1)}px，画成「${squeezed.glyph}」`)
 }
 
 // ===== 第9步：用例 8 —— 容器里挂的是别的页签（Trajectory）时，树该收起来 =====
@@ -450,16 +487,20 @@ const BOX = { top: 0, height: 600, right: 1600 }
 // ===== 第10步：用例 9 —— 字框按"这一行"的空位摊开，不按列距一刀切（T2） =====
 {
 	console.log('用例 9：自定义字向同一行的空位借地方；邻居之间公平分，不叠、不越过圆点')
-	const { rowSlots, boxShift, shapeSpec, GLYPH_BOX, GLYPH_RADIUS, glyphSpanFor } = pure
+	const { rowSlots, boxShift, shapeSpec, shapeHeight, GLYPH_BOX, GLYPH_RADIUS, glyphSpanFor } = pure
 
-	// 场面：三列（maxColumn = 2），横向放不下、列距被压过 —— 用户 报"只剩 …"时就是这个样子。
-	const want = (size) => drawnWidth(shapeSpec('char:甲乙丙'), size)
+	// 场面：三列（maxColumn = 2），横向只有 100px，比树自然宽还窄 —— 列距**不再被压**，
+	// 超出的列被裁掉，而字框仍要去问它那一行要地方（T2 的借位就是这么来的）。
+	// ⚠️ `widestOf` 必须和 rail.js 一样：自定义字按它缩成方块时的**高**计，不按全宽。
+	//    按全宽算的话列距自己就把标签装下了，这条用例就抓不到"字框得向行里借"。
+	const want = (size) => shapeHeight(shapeSpec('char:甲乙丙'), size)
 	const L = railLayout(BOX, 100, 12, 2, want, 100)
 	const size = L.dotSize
 	const g = L.z.laneGap
-	const full = want(size)
+	const full = drawnWidth(shapeSpec('char:甲乙丙'), size)
+	check(full > L.lane - g, `前提：全宽标签（${full.toFixed(1)}px）该比"一个列距减间隙"（${(L.lane - g).toFixed(1)}px）宽`)
 	check(L.railWidth < 3 * (full + g), '前提：三列装不下三个全宽的字框，否则这条用例抓不到 bug')
-	check(drawnWidth(shapeSpec('char:甲乙丙', glyphSpanFor(L.lane, g, size)), size) < full - 1e-9, '前提：老规则按压完的列距截，字框画不全')
+	check(drawnWidth(shapeSpec('char:甲乙丙', glyphSpanFor(L.lane, g, size)), size) < full - 1e-9, '前提：只按一个列距给的缝截，字框画不全')
 	// 字框：中心附近至少盖住一个圆角那么宽（线从框的平边进出，不戳在圆角上）
 	const glyphCore = GLYPH_BOX * size * GLYPH_RADIUS + 1
 	const glyph = (column) => ({ x: L.xOf(column), coreL: glyphCore, coreR: glyphCore, want: full })
@@ -521,9 +562,10 @@ const BOX = { top: 0, height: 600, right: 1600 }
 		console.log(`  三列都有字：列距 ${L.lane.toFixed(1)}px，老规则每个框 ${(L.lane - g).toFixed(1)}px → 现在 ${widths.map((w) => w.toFixed(1)).join(' / ')}px`)
 	}
 
-	// ⑤ 空间够的时候一个像素都不动：框就居中画在自己那一列
+	// ⑤ 空间够的时候一个像素都不动：框就居中画在自己那一列。
+	//    "够"的意思是**列距自己就装得下整个标签**（`widestOf` 按全宽算的那种树）。
 	{
-		const roomy = railLayout(BOX, 100, 12, 2, want)
+		const roomy = railLayout(BOX, 100, 12, 2, (s2) => drawnWidth(shapeSpec('char:甲乙丙'), s2))
 		const items = [0, 1, 2].map((column) => ({ x: roomy.xOf(column), coreL: glyphCore, coreR: glyphCore, want: full }))
 		const slots = rowSlots(items, 0, roomy.railWidth, g)
 		slots.forEach((slot, at) => {
