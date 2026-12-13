@@ -110,7 +110,83 @@ T13（单字符字形没有边框，未读的虚线画不出来）。
 
 ---
 
+
+### T16  标签随树标题一起生成并保持同步（宿主侧）                    级别：L3
+
+**需求（用户原话）** 「生成树标题时就顺便生成了。可以要求同步」。
+
+- 首选：**和树标题同一次模型调用产出**。`src/host/branch-summary.js` 现在每条分支存
+  `{input, title, written}`（sidecar `branch-summaries.json`，`STATE_VERSION = 2`），
+  改存 `{input, title, label, written}`：提示词从"只回一行标题"改成两行——
+  ```
+  第一行：标题（一句话，纯文本）
+  第二行：标签：<动词>|<名词>     # 四个汉字，两行两字；给不出就留空
+  ```
+  解析要容错：没有第二行 / 写成 `修复 会话` / `修复／会话` / 英文 / 超过 4 字，都不许抛错，
+  取不到就是空标签。`STATE_VERSION` 升到 3，旧 sidecar 一律当没有摘要重生成。
+- 同步要求（可验证）：**label 与 title 必须出自同一条 `input` 指纹**。改一条分支的对话 →
+  input 变 → title 与 label 一起重生成；只改标题不改标签的旧状态视为无效。测试要钉这一条。
+- 下发：`/outlines` 的 `session.branchLabel` 带上（和现有 `branchSummary` 同一处）。
+- 兜底：没有标签（模型没给 / 没开命名模型 / 老 sidecar）时，才走下面的启发式选词；
+  手填 `labels[key]` 永远最优先。两条路的结果都必须能塞进同一个 `char2:` 形状。
+
+**为什么放在 T15 之后** 呈现层（`char2:` 两行形状、根部让位、按树去重）先落地，用户能立刻看到四字标签；
+模型给的标签随后覆盖启发式，两条路共用同一个 `char2:` 形状，呈现层不用改第二遍。
+
+**改哪些**
+- `src/host/branch-summary.js`：提示词两行化、解析容错、sidecar 记录加 `label`、`STATE_VERSION` 2 → 3。
+- `src/host/outline.js`：`session.branchLabel` 与现有 `branchSummary` 同处下发。
+- `tests/test-branch-summary.mjs`（或同名既有测试）：解析容错 6 例 + 同步规则。
+- `src/client/autolabel.js` / `rail.js`：优先读 `branchLabel`，没有才走启发式。
+- 文档：DESIGN 的「分支摘要」一节写明"标题与标签同源同指纹"。
+
+**不许碰** `src/host/rewind.js`、`src/host/http.js`、`src/host/shape.js`。
+
+**先写测试**
+- 解析：只给标题不给标签 → 空标签不抛错；`修复 会话` / `修复／会话` / `修复|会话` 三种分隔符都认；
+  给 5 个字 → 截成 2+2；给英文 → 取前 4 个 grapheme 或空。
+- 同步：同一 `input` 指纹下 title 与 label 一起命中缓存；改了对话 → input 变 → 两者一起重生成；
+  只有 title 没有 label 的旧记录视为无效（重生成，不是"沿用"）。
+**变异**：把 label 从 sidecar 里删掉但保留 cache 命中 → 同步用例必须红。
+
+**验收** 关掉命名模型（空 `branchSummaryModel` 且会话没有命名路由）时整条路不报错、退回启发式；
+开模型时新生成的分支带 `label`，`/outlines` 能读到，rail 上显示的就是这四个字。
+
+---
+
 ## 已完成
+
+### ✅ T15  根节点四字两行：动词+名词、按树去重、列距不含根节点      （2026-12-13）
+
+**做法** 选词层 `src/client/autolabel.js`（清洗 → 动词表最长匹配 → 动词后第一段实词取段首 2 字；
+拉丁串不当名词；客套前缀先剥；「动词前名词」兜底），呈现层 `char2:` 两行形状 + 按行截断。
+去重按显示顺序整批算：换下一段名词 → 换动词 → 降两字 → 降单字 → 空串，**不许移动窗口切半个词**。
+根节点不参与 `widestOf`（列距回到 17px）。
+**证据** 8 行真实标题表逐行对上（`修复|适配` / `修复|会话` / `修复|分支` / `迁|宿主` / `看看|路由` / `整理|待办` / `升级|知识` / `升级|路径`）；
+变异「段内右移」能让整张表变红。提交链 `f82e455` → `cea9299`。
+
+### ✅ T17  根节点两行字框：字号抬一档 + 底边对齐 + 不撑列距          （2026-12-13）
+
+**做法** 两行框单独字号（后由 T18 定为 `rootLabelSize` 默认 12，档位 10/12/14）；根节点从 `widestOf` 里剔除；
+`railTopOf(forestHeader, height, treeHeight, needed)` 成为容器顶边的**唯一来源**（`needed / slack / consumed / rowsDown`）。
+**证据** `lane` 35.7 → 17；三场面（居中 / 紧凑 / 超高）让位数与上沿逐像素钉死；消灭了「容器上提与内边距自相抵消」那版。
+
+### ✅ T18  根节点两行字框改成浮层徽章：整框可点、行距 1.15、字号 12   （2026-12-13）
+
+**做法** 不再当节点画：徽章是导轨容器里的绝对定位浮层，不参与 `spanFor` / `rowSlots` / `shrinkToLane` / `widestOf`，
+也不走 `glyphFit`（否则 17px 列宽会把 41px 的框截成「…」）；`rootLookGlyphOf` 让 `shapeAt` 与 `lookOf` 过同一道过滤；
+热区 = 整个字框（`rootBadgeHit`，外扩 2px）；位置 `rootBadgeTopOf = y − rowH/2 − height`（底边贴行上沿）。
+**证据** 三场面徽章上沿 121.5 / 35.0 / 35.0；两个变异（去掉 `lookOf` 过滤、位置改回居中）都能打红。
+教训：前两轮变异改的是渲染字面量而测试钉纯函数，所以"测试绿但真机坏" —— 把几何抽成渲染与测试共用的唯一来源后才钉住。
+
+### ✅ T19  根节点徽章去框去底色，只留文字                             （2026-12-13）
+
+**做法** `rootBadgeStyleOf(badge, hit)` 只留尺寸 / padding（热区）/ `line-height 1.15` / `font-size 12` / `color`；
+去掉 `border` 与 `background`，连带 `boxShadow` / `outline` / `borderRadius` 一律不加。
+字色改用宿主主文字色 `--dsw-alias-label-primary`（不再跟节点皮肤，避免`solid` 皮肤"深底深字"）。
+**证据** 断言「无 border / background / boxShadow / outline / borderRadius」+「文字仍在」+「热区仍 36.4×40」；
+真机截屏确认只剩两行字。
+
 
 ### ✅ T14  适配宿主 0.3.0-rc.1：路由准入改走 webServer 的 `auth`      （2026-12-13）
 
