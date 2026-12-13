@@ -10762,6 +10762,33 @@ window.__ModuleLoader__.load({
 		 * @param height - 徽章框高
 		 * @returns 徽章框的顶边（未含热区 pad）
 		 */
+		/**
+		 * 徽章的视觉样式（T19）：**只剩文字**。
+		 *
+		 * 用户 2026-12-13：「将外部的框与底色去掉吧，仅文字。等于变成一个常驻的说明。」
+		 * 所以这里刻意没有 `border` / `background` / `boxShadow` / `outline`：
+		 * 字框只是热区的范围（`rootBadgeHit` 的 2px 容差），不再是画出来的框。
+		 * `borderRadius` 一并去掉 —— 没有边框和底色时它什么也画不出来，留着只会让人以为还有框。
+		 *
+		 * 字色**不能**用 `skin.ink`：`solid` 皮肤去掉底色后会变成"深底深字"
+		 * （原来靠 `onAccent` 在实心底上换对比色，现在没有底）。改用只跟主题走的
+		 * 宿主主文字色，明暗主题各自可读。
+		 * @param badge - `rootBadgeOf` 的结果
+		 * @param hit - `rootBadgeHit` 的结果
+		 * @returns 视觉样式（不含定位）
+		 */
+		function rootBadgeStyleOf(badge, hit) {
+			return {
+				width: `${hit.width}px`,
+				height: `${hit.height}px`,
+				padding: `${hit.pad}px`,
+				boxSizing: 'border-box',
+				display: 'flex', alignItems: 'center', justifyContent: 'center',
+				whiteSpace: 'pre-line', lineHeight: ROOT_LINE_HEIGHT, fontSize: `${badge.font}px`,
+				color: C.text,
+			}
+		}
+
 		function rootBadgeTopOf(y, rowH, height) {
 			const row = Number.isFinite(rowH) ? rowH : 0
 			const box = Number.isFinite(height) ? height : 0
@@ -12455,21 +12482,13 @@ window.__ModuleLoader__.load({
 						onClick: go,
 						onDoubleClick: node.root === true ? rootDoubleNow : undefined,
 						onMouseEnter: () => { if (node.entry !== undefined) publishPanelFocus(node.key) },
-						style: {
+						style: Object.assign({
 							position: 'absolute',
 							left: `${x - badge.width / 2 - pad}px`,
-							// 徽章中心 = 行中心 − rowSpacing/2（T18：略高于行，不贴下沿也不居中）
+							// 底边 = 行上沿；pad 是热区容差
 							top: `${rootBadgeTopOf(y, rowH, badge.height) - pad}px`,
-							width: `${hit.width}px`,
-							height: `${hit.height}px`,
-							padding: `${pad}px`,
-							boxSizing: 'border-box',
-							display: 'flex', alignItems: 'center', justifyContent: 'center',
-							whiteSpace: 'pre-line', lineHeight: ROOT_LINE_HEIGHT, fontSize: `${badge.font}px`,
-							borderRadius: `${Math.round(badge.height * GLYPH_RADIUS)}px`,
-							border: `1px solid ${skin.ink}`, background: skin.fill, color: skin.solid === true ? onAccent(skin.ink) : skin.ink,
 							cursor: 'pointer', pointerEvents: 'auto', zIndex: 4, textAlign: 'center',
-						},
+						}, rootBadgeStyleOf(badge, hit)),
 					}, badgeText))
 				}
 				// 透明加宽命中区：点很小，直接点很难中
@@ -13107,7 +13126,7 @@ window.__ModuleLoader__.load({
 			Detail, NameField, FavIconRow, TreeIconField, HexField, MergeList, SettingsCard, LocalPanel, SidebarLocalView, Rail, branchTitleOf, foldItemText, foldItemIcon,
 			// 根节点图标：四字两行选词 / 按树去重 / 单树手填 / 全局图标的优先级；以及根部向上让位
 			TWO_LINE, GLYPH_BOX2, GLYPH_LINE_MAX, ROOT_FONT_SCALE, ROOT_LABEL_FONT, ROOT_LINE_HEIGHT, ROOT_PAD_Y, rootBadgeHit, rootBadgeOf, stackedFontOf,
-			firstGlyphOf, countsForLane, rootBadgeTopOf, rootLookGlyphOf, rootNodeGlyphOf, rootIconOf, rootLabelOf, rootLabelsOf, cleanTitleOf, graphemesOf, forestCellIcon,
+			firstGlyphOf, countsForLane, rootBadgeStyleOf, rootBadgeTopOf, rootLookGlyphOf, rootNodeGlyphOf, rootIconOf, rootLabelOf, rootLabelsOf, cleanTitleOf, graphemesOf, forestCellIcon,
 			ROOT_VERBS, NOUN_SKIP_WORDS, GLUE_WORDS, LABEL_BREAK, rootLetUpOf, railTopOf,
 			SUMMARY_SOURCE_DEFAULT, SUMMARY_SOURCE_HDL, turnSummaryOf,
 			CARD_TEXT_MAX, CARD_FONT_MAX, CARD_FONT_MIN, fitCardText, cardHeaderText, sortPanelCards,

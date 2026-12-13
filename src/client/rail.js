@@ -10,7 +10,7 @@ import { branchSpanOf, buildGraph, forestTrees, orderForestQuick } from './graph
 import { installDiagnostics } from './diagnose.js'
 import { anchorNode } from './elide.js'
 import { rowCapacity, windowView } from './window.js'
-import { CUSTOM, GLYPH_RADIUS, PICTURE, ROOT_FONT_SCALE, onAccent, rootBadgeHit, ROOT_LABEL_FONT, ROOT_LINE_HEIGHT, ROOT_PAD_Y, TWO_LINE, TREE_ROOT_FAVORITE, rootBadgeOf, compressionShapeOf, dotInside, dotSizeOf, dotStyle, drawnWidth, fade, favShape, glyphSpanFor, inkFor, lineOf, shapeHeight, specialShapeOf, starSkin, subagentShapeOf } from './shapes.js'
+import { CUSTOM, GLYPH_RADIUS, PICTURE, ROOT_FONT_SCALE, rootBadgeHit, ROOT_LABEL_FONT, ROOT_LINE_HEIGHT, ROOT_PAD_Y, TWO_LINE, TREE_ROOT_FAVORITE, rootBadgeOf, compressionShapeOf, dotInside, dotSizeOf, dotStyle, drawnWidth, fade, favShape, glyphSpanFor, inkFor, lineOf, shapeHeight, specialShapeOf, starSkin, subagentShapeOf } from './shapes.js'
 import { CARD_GAP, bandWidth, branchBus, branchTop, cardAnchor, edgeOrder, fitBand, foldAnchor, glyphShift, hoverNext, nodeAt, railLayout, railRight, reachFor, rowSlots, segments, shrinkToLane, trimRuns } from './geometry.js'
 import { measureJumpReserve, withBottomReserve } from './rail-bottom.js'
 import { indexView } from './window.js'
@@ -147,6 +147,33 @@ export function rootIconOf(title, options) {
  * @param height - 徽章框高
  * @returns 徽章框的顶边（未含热区 pad）
  */
+/**
+ * 徽章的视觉样式（T19）：**只剩文字**。
+ *
+ * 用户 2026-12-13：「将外部的框与底色去掉吧，仅文字。等于变成一个常驻的说明。」
+ * 所以这里刻意没有 `border` / `background` / `boxShadow` / `outline`：
+ * 字框只是热区的范围（`rootBadgeHit` 的 2px 容差），不再是画出来的框。
+ * `borderRadius` 一并去掉 —— 没有边框和底色时它什么也画不出来，留着只会让人以为还有框。
+ *
+ * 字色**不能**用 `skin.ink`：`solid` 皮肤去掉底色后会变成"深底深字"
+ * （原来靠 `onAccent` 在实心底上换对比色，现在没有底）。改用只跟主题走的
+ * 宿主主文字色，明暗主题各自可读。
+ * @param badge - `rootBadgeOf` 的结果
+ * @param hit - `rootBadgeHit` 的结果
+ * @returns 视觉样式（不含定位）
+ */
+export function rootBadgeStyleOf(badge, hit) {
+	return {
+		width: `${hit.width}px`,
+		height: `${hit.height}px`,
+		padding: `${hit.pad}px`,
+		boxSizing: 'border-box',
+		display: 'flex', alignItems: 'center', justifyContent: 'center',
+		whiteSpace: 'pre-line', lineHeight: ROOT_LINE_HEIGHT, fontSize: `${badge.font}px`,
+		color: C.text,
+	}
+}
+
 export function rootBadgeTopOf(y, rowH, height) {
 	const row = Number.isFinite(rowH) ? rowH : 0
 	const box = Number.isFinite(height) ? height : 0
@@ -1840,21 +1867,13 @@ export function Rail(props) {
 				onClick: go,
 				onDoubleClick: node.root === true ? rootDoubleNow : undefined,
 				onMouseEnter: () => { if (node.entry !== undefined) publishPanelFocus(node.key) },
-				style: {
+				style: Object.assign({
 					position: 'absolute',
 					left: `${x - badge.width / 2 - pad}px`,
-					// 徽章中心 = 行中心 − rowSpacing/2（T18：略高于行，不贴下沿也不居中）
+					// 底边 = 行上沿；pad 是热区容差
 					top: `${rootBadgeTopOf(y, rowH, badge.height) - pad}px`,
-					width: `${hit.width}px`,
-					height: `${hit.height}px`,
-					padding: `${pad}px`,
-					boxSizing: 'border-box',
-					display: 'flex', alignItems: 'center', justifyContent: 'center',
-					whiteSpace: 'pre-line', lineHeight: ROOT_LINE_HEIGHT, fontSize: `${badge.font}px`,
-					borderRadius: `${Math.round(badge.height * GLYPH_RADIUS)}px`,
-					border: `1px solid ${skin.ink}`, background: skin.fill, color: skin.solid === true ? onAccent(skin.ink) : skin.ink,
 					cursor: 'pointer', pointerEvents: 'auto', zIndex: 4, textAlign: 'center',
-				},
+				}, rootBadgeStyleOf(badge, hit)),
 			}, badgeText))
 		}
 		// 透明加宽命中区：点很小，直接点很难中

@@ -211,6 +211,27 @@ console.log('用例 8：子代理支线的头一个自有轮次画 Ⓢ，别的�
 	console.log('  只有 subagent + 头一个自有轮次 → Ⓢ；普通分支头 / 非头节点一律 undefined')
 }
 
+console.log('用例 M：徽章只剩文字（T19）—— 无边框、无底色、热区不变')
+{
+	const badge = pure.rootBadgeOf('char2:修复|会话', 12)
+	const hit = pure.rootBadgeHit(badge)
+	const style = pure.rootBadgeStyleOf(badge, hit)
+	check(style.border === undefined, '徽章不许有边框（T19 去掉外框）')
+	check(style.background === undefined, '徽章不许有底色（T19 去掉底色）')
+	check(style.boxShadow === undefined, '徽章不许有阴影')
+	check(style.outline === undefined, '徽章不许有描边')
+	check(style.borderRadius === undefined, '没有边框 / 底色时不该还留着圆角')
+	// 字色只跟主题走：不能用 skin，否则 solid 皮肤去底后"深底深字"
+	check(style.color === pure.C.text, `字色该取主题主文字色 ${pure.C.text}，实际 ${style.color}`)
+	check(style.color !== undefined && style.color !== 'undefined', '字色必须有值')
+	// 文字仍在
+	check(badge.lines.join('\n') === '修复\n会话', `文字该原样两行，实际 ${JSON.stringify(badge.lines)}`)
+	// 热区尺寸不变
+	check(style.width === `${hit.width}px` && style.height === `${hit.height}px`, `热区尺寸该不变（${hit.width}×${hit.height}），实际 ${style.width}×${style.height}`)
+	check(hit.width === 36.4 && hit.height === 40, `热区仍该是 36.4×40，实际 ${hit.width}×${hit.height}`)
+	console.log(`  无 border / background / boxShadow / outline / borderRadius；字色 ${style.color}；热区 ${hit.width}×${hit.height}`)
+}
+
 console.log('用例 N：根节点徽章的热区覆盖整个字框（T18）')
 {
 	const badge = pure.rootBadgeOf('char2:修复|会话', 12)
