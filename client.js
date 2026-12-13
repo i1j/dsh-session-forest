@@ -10752,6 +10752,22 @@ window.__ModuleLoader__.load({
 		 * @param size - 点径（像素）
 		 * @returns 让位量（像素）；没有图标 / 图标不比点高时为 0
 		 */
+		/**
+		 * 徽章元素顶边（相对导轨容器）：**底边落在行上沿**（`y − rowH/2`），整块在行上方。
+		 *
+		 * 0.1.11 的 `y − rowSpacing/2 − 高/2` 只上移半个行间距，再被 `railTopOf` 的 rowsDown 往下推，
+		 * 净效果是往下 6px —— 用户在真机上看到「错误的下移」。这一条只有一个来源，测试直接钉它。
+		 * @param y - 根节点行心（容器内坐标）
+		 * @param rowH - 行高
+		 * @param height - 徽章框高
+		 * @returns 徽章框的顶边（未含热区 pad）
+		 */
+		function rootBadgeTopOf(y, rowH, height) {
+			const row = Number.isFinite(rowH) ? rowH : 0
+			const box = Number.isFinite(height) ? height : 0
+			return y - row / 2 - box
+		}
+
 		function rootLetUpOf(icon, size, opts) {
 			const dot = Number.isFinite(size) && size > 0 ? size : 0
 			if (dot === 0 || typeof icon !== 'string' || icon === '') return 0
@@ -10759,7 +10775,8 @@ window.__ModuleLoader__.load({
 			if (badge !== undefined) {
 				// 徽章中心在行中心上方 rowSpacing/2；行高 = 点径 + rowSpacing，两项相消后
 				// 要腾出来的顶部余量正好是 (徽章高 − 点径)/2。
-				return badge.height > dot ? (badge.height - dot) / 2 : 0
+				// 底边 = 行上沿、整块在行上方：要让徽章上沿不越过 forestHeader，就得腾出整个高度
+				return badge.height
 			}
 			const shape = favShape(icon, undefined, opts)
 			const height = shapeHeight(shape, dot)
@@ -10829,6 +10846,22 @@ window.__ModuleLoader__.load({
 		 * @param icon - 根节点最终图标值
 		 * @returns 节点该画的字形（`''` = 不画字形）
 		 */
+		/**
+		 * `lookOf` 建节点形状时该用哪个字形（T18 返工一）。
+		 *
+		 * `shapeAt` 早就过滤了 `char2:`，但 `lookOf` 里另有一条直连分支（`treeIcon !== '' ? favShape(...)`），
+		 * 于是 0.1.11 装机后旧框和徽章叠在一起。这里把同一条过滤抽出来，两处共用；
+		 * **只对根节点生效**：普通节点身上挂的 `char:` 收藏图标不许被这条规则吃掉。
+		 * @param icon - 根节点图标值
+		 * @param isRoot - 是不是根节点
+		 * @returns 该建形状的字形（`''` = 不建字形，让 star / shapeAt 接管）
+		 */
+		function rootLookGlyphOf(icon, isRoot) {
+			const text = typeof icon === 'string' ? icon : ''
+			if (isRoot !== true) return text
+			return rootNodeGlyphOf(text)
+		}
+
 		function rootNodeGlyphOf(icon) {
 			const text = typeof icon === 'string' ? icon : ''
 			return text !== '' && !text.startsWith(TWO_LINE) ? text : ''
@@ -11758,12 +11791,14 @@ window.__ModuleLoader__.load({
 				const state = stateOf(node)
 				const compression = compressionStateOf(node)
 				const treeIcon = rootIconOfNode(node)
+				// ⚠️ 必须和 `shapeAt` 走同一道过滤：0.1.11 就是漏了这一道，旧框和徽章叠着画。
+				const lookGlyph = rootLookGlyphOf(treeIcon, node.root === true)
 				const star = favorites.has(node.key)
 					? Object.assign(starSkin(isFocused, favStyleOf(node.key), favColors[node.key] || (node.root === true ? TREE_ROOT_FAVORITE : undefined), theme, span), { keepShape: favoriteTintOnly })
 					: undefined
 				// 树图标压过收藏图标的外形，但收藏的金色 / 标记状态仍然保留。
-				const shape = treeIcon !== undefined && treeIcon !== null && treeIcon !== ''
-					? favShape(treeIcon, span)
+				const shape = lookGlyph !== ''
+					? favShape(lookGlyph, span)
 					: (star === undefined ? shapeAt(node, span) : star.shape)
 				const effectiveStar = star !== undefined && shape !== star.shape ? Object.assign({}, star, { shape }) : star
 				const iconState = star === undefined ? (node.root === true ? 'treeRoot' : compression) : 'favorite'
@@ -12424,7 +12459,7 @@ window.__ModuleLoader__.load({
 							position: 'absolute',
 							left: `${x - badge.width / 2 - pad}px`,
 							// 徽章中心 = 行中心 − rowSpacing/2（T18：略高于行，不贴下沿也不居中）
-							top: `${y - rowGap / 2 - badge.height / 2 - pad}px`,
+							top: `${rootBadgeTopOf(y, rowH, badge.height) - pad}px`,
 							width: `${hit.width}px`,
 							height: `${hit.height}px`,
 							padding: `${pad}px`,
@@ -13072,7 +13107,7 @@ window.__ModuleLoader__.load({
 			Detail, NameField, FavIconRow, TreeIconField, HexField, MergeList, SettingsCard, LocalPanel, SidebarLocalView, Rail, branchTitleOf, foldItemText, foldItemIcon,
 			// 根节点图标：四字两行选词 / 按树去重 / 单树手填 / 全局图标的优先级；以及根部向上让位
 			TWO_LINE, GLYPH_BOX2, GLYPH_LINE_MAX, ROOT_FONT_SCALE, ROOT_LABEL_FONT, ROOT_LINE_HEIGHT, ROOT_PAD_Y, rootBadgeHit, rootBadgeOf, stackedFontOf,
-			firstGlyphOf, countsForLane, rootNodeGlyphOf, rootIconOf, rootLabelOf, rootLabelsOf, cleanTitleOf, graphemesOf, forestCellIcon,
+			firstGlyphOf, countsForLane, rootBadgeTopOf, rootLookGlyphOf, rootNodeGlyphOf, rootIconOf, rootLabelOf, rootLabelsOf, cleanTitleOf, graphemesOf, forestCellIcon,
 			ROOT_VERBS, NOUN_SKIP_WORDS, GLUE_WORDS, LABEL_BREAK, rootLetUpOf, railTopOf,
 			SUMMARY_SOURCE_DEFAULT, SUMMARY_SOURCE_HDL, turnSummaryOf,
 			CARD_TEXT_MAX, CARD_FONT_MAX, CARD_FONT_MIN, fitCardText, cardHeaderText, sortPanelCards,
