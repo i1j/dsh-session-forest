@@ -114,6 +114,67 @@ export const GLYPH_BOX2 = GLYPH_LINE_MAX + 2 * GLYPH_PAD_Y
  */
 export const ROOT_FONT_SCALE = 1.25
 
+/** 两行徽章的行高倍数（T18）：1.15 —— 1 会把两行贴在一起。 */
+export const ROOT_LINE_HEIGHT = 1.15
+
+/** 两行徽章的上下内边距（em）：和单行字框同一个比例。 */
+export const ROOT_PAD_Y = 0.35
+
+/** 两行徽章默认字号（像素）：设置里 `rootLabelSize` 的默认值，档位 10 / 12 / 14。 */
+export const ROOT_LABEL_FONT = 12
+
+/** 两行徽章的换行分隔符（和 `char2:` 值里的一致）。 */
+export const ROOT_LINE_BREAK = '|'
+
+/**
+ * 根节点的两行徽章（T18）：**不再当节点画**，而是一块浮层。
+ *
+ * 与 `shapeSpec('char2:…')` 的区别只有一个，但要紧：**这里绝不截断**。
+ * 节点那条路会按列宽做 `glyphFit`，17px 的列宽装不下 41px 的框，于是变成「…」——
+ * 用户 2026-12-13 装机看到的就是这个。徽章自己不参与列预算，所以每行原样给，
+ * 太长就按每行 2 个字硬切（不加省略号，`任何位置出现「…」都算 bug`）。
+ * @param icon - 根节点图标值（只认 `char2:动词|名词`，其它给 undefined）
+ * @param font - 字号（像素），rail 传设置里的 `rootLabelSize`
+ * @returns `{lines, font, width, height, lineGap}`；不是两行图标给 undefined
+ */
+/**
+ * 两行徽章的**可点区域**（T18）：整个字框外扩 2px 容差。
+ *
+ * 热区必须覆盖 box 的完整宽高 —— 用户 2026-12-13 装机时"只有左下单字可点"，
+ * 就是因为热区还跟着节点的 `Z.hit`（直径两倍的小方块）走，而徽章是向上溢出的。
+ * @param badge - `rootBadgeOf` 的结果
+ * @returns `{pad, width, height, contains(x, y)}`；坐标原点 = 热区左上角
+ */
+export function rootBadgeHit(badge) {
+	const pad = 2
+	const width = (badge === undefined ? 0 : badge.width) + 2 * pad
+	const height = (badge === undefined ? 0 : badge.height) + 2 * pad
+	return {
+		pad,
+		width,
+		height,
+		contains(x, y) {
+			return Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0 && x <= width && y <= height
+		},
+	}
+}
+
+export function rootBadgeOf(icon, font) {
+	const text = typeof icon === 'string' && icon.startsWith(TWO_LINE) ? icon.slice(TWO_LINE.length).trim() : ''
+	if (text === '') return undefined
+	const px = Number.isFinite(font) && font > 0 ? font : ROOT_LABEL_FONT
+	const lines = text.split(ROOT_LINE_BREAK).map((one) => clustersOf(one).slice(0, GLYPH_LINE_MAX).join(''))
+	const em = Math.max(1, ...lines.map((one) => clustersOf(one).length))
+	return {
+		value: icon,
+		lines,
+		font: px,
+		width: em * px + 2 * ROOT_PAD_Y * px,
+		height: (2 * ROOT_LINE_HEIGHT + 2 * ROOT_PAD_Y) * px,
+		lineGap: ROOT_LINE_HEIGHT * px,
+	}
+}
+
 /**
  * 两行字框最终的**像素字号**：`round(尺寸 × scale)`。
  *
@@ -124,6 +185,9 @@ export const ROOT_FONT_SCALE = 1.25
  * @returns 字号（像素）
  */
 export function stackedFontOf(shape, size) {
+	// 显式字号（徽章那条路）优先；否则按 scale（节点预览那条路）
+	const explicit = Number.isFinite(shape === undefined || shape === null ? undefined : shape.font) ? shape.font : undefined
+	if (explicit !== undefined && explicit > 0) return Math.round(explicit)
 	const scale = Number.isFinite(shape === undefined || shape === null ? undefined : shape.scale) ? shape.scale : ROOT_FONT_SCALE
 	return Math.max(1, Math.round((Number.isFinite(size) ? size : 0) * scale))
 }
@@ -1544,7 +1608,9 @@ export function glyphBoxStyle(shape, size, skin, stroke, dashed) {
 		// ⚠️ 实心底上必须换对比色。不换的话字和底同色 —— 而**恰好是"正看着的这一轮"
 		//    最看不清**，因为它填得最实。这就是设计系统里的 on-color。
 		// 字号按这个 spec 自己的 `span` 算：缝窄时 spec 是按更小的 span 造的，字号要跟上
-		fontSize: `${shape.lines !== undefined ? stackedFontOf(shape, size) : glyphFont(shape.glyph, size, shape.span)}px`, lineHeight: 1,
+		fontSize: `${shape.lines !== undefined ? stackedFontOf(shape, size) : glyphFont(shape.glyph, size, shape.span)}px`,
+		// T18：两行字框的行高是 1.15（1 会把两行贴在一起）；单行字框仍是 1
+		lineHeight: 1,
 		color: skin.solid === true ? onAccent(skin.ink) : skin.ink,
 	}
 }

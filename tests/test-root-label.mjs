@@ -175,4 +175,18 @@ console.log('用例 12：真实样本回归（BACKLOG T15 那张表，逐行对�
 	console.log(`  ${rows.length} 行全部对上`)
 }
 
+console.log('用例 13：两行徽章绝不出现「…」（T18）—— 节点路径也不许吃 char2')
+{
+	// 徽章是浮层，不参与 spanFor / rowShrink，也不走 glyphFit：每行原样 2 字。
+	const badge = pure.rootBadgeOf('char2:修复|会话', 12)
+	check(badge.lines[0] === '修复' && badge.lines[1] === '会话', `两行该原样给，实际 ${JSON.stringify(badge.lines)}`)
+	check(!badge.lines.some((one) => one.includes('…')), '徽章行里不许出现省略号')
+	const long = pure.rootBadgeOf('char2:修复会话|森林深处', 12)
+	check(!long.lines.some((one) => one.includes('…')), `超长也按每行 2 字硬切、不许加省略号，实际 ${JSON.stringify(long.lines)}`)
+	// 节点路径必须拒收 char2：交给它就会按 17px 列宽 glyphFit 成「…」
+	check(pure.rootNodeGlyphOf('char2:修复|会话') === '', '根节点的节点形状不许吃 char2（否则会被 glyphFit 截成 …）')
+	check(pure.rootNodeGlyphOf('char:修') === 'char:修', '单行 char: 仍走节点形状')
+	check(pure.rootNodeGlyphOf('') === '', '没有图标时节点不画字形')
+}
+
 report()

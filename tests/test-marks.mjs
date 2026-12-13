@@ -211,4 +211,17 @@ console.log('用例 8：子代理支线的头一个自有轮次画 Ⓢ，别的�
 	console.log('  只有 subagent + 头一个自有轮次 → Ⓢ；普通分支头 / 非头节点一律 undefined')
 }
 
+console.log('用例 N：根节点徽章的热区覆盖整个字框（T18）')
+{
+	const badge = pure.rootBadgeOf('char2:修复|会话', 12)
+	const hit = pure.rootBadgeHit(badge)
+	check(hit.width === badge.width + 4 && hit.height === badge.height + 4, `热区该比字框四周各大 2px：${badge.width + 4}×${badge.height + 4}，实际 ${hit.width}×${hit.height}`)
+	// 四个角（含 2px 容差）都必须可点：模拟"点方块的左上 / 右上 / 左下 / 右下"
+	const corners = [[0, 0], [badge.width, 0], [0, badge.height], [badge.width, badge.height]]
+	for (const [bx, by] of corners) check(hit.contains(bx + hit.pad, by + hit.pad), `角 (${bx}, ${by}) 必须可点`)
+	check(hit.contains(hit.width + 0.5, 10) === false, '热区外 0.5px 不该可点')
+	check(hit.contains(-0.5, 10) === false, '热区左外 0.5px 不该可点')
+	console.log(`  热区 ${hit.width}×${hit.height}，四角可点`)
+}
+
 report()

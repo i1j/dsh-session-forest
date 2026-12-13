@@ -3530,6 +3530,67 @@ window.__ModuleLoader__.load({
 		 */
 		const ROOT_FONT_SCALE = 1.25
 
+		/** 两行徽章的行高倍数（T18）：1.15 —— 1 会把两行贴在一起。 */
+		const ROOT_LINE_HEIGHT = 1.15
+
+		/** 两行徽章的上下内边距（em）：和单行字框同一个比例。 */
+		const ROOT_PAD_Y = 0.35
+
+		/** 两行徽章默认字号（像素）：设置里 `rootLabelSize` 的默认值，档位 10 / 12 / 14。 */
+		const ROOT_LABEL_FONT = 12
+
+		/** 两行徽章的换行分隔符（和 `char2:` 值里的一致）。 */
+		const ROOT_LINE_BREAK = '|'
+
+		/**
+		 * 根节点的两行徽章（T18）：**不再当节点画**，而是一块浮层。
+		 *
+		 * 与 `shapeSpec('char2:…')` 的区别只有一个，但要紧：**这里绝不截断**。
+		 * 节点那条路会按列宽做 `glyphFit`，17px 的列宽装不下 41px 的框，于是变成「…」——
+		 * 用户 2026-12-13 装机看到的就是这个。徽章自己不参与列预算，所以每行原样给，
+		 * 太长就按每行 2 个字硬切（不加省略号，`任何位置出现「…」都算 bug`）。
+		 * @param icon - 根节点图标值（只认 `char2:动词|名词`，其它给 undefined）
+		 * @param font - 字号（像素），rail 传设置里的 `rootLabelSize`
+		 * @returns `{lines, font, width, height, lineGap}`；不是两行图标给 undefined
+		 */
+		/**
+		 * 两行徽章的**可点区域**（T18）：整个字框外扩 2px 容差。
+		 *
+		 * 热区必须覆盖 box 的完整宽高 —— 用户 2026-12-13 装机时"只有左下单字可点"，
+		 * 就是因为热区还跟着节点的 `Z.hit`（直径两倍的小方块）走，而徽章是向上溢出的。
+		 * @param badge - `rootBadgeOf` 的结果
+		 * @returns `{pad, width, height, contains(x, y)}`；坐标原点 = 热区左上角
+		 */
+		function rootBadgeHit(badge) {
+			const pad = 2
+			const width = (badge === undefined ? 0 : badge.width) + 2 * pad
+			const height = (badge === undefined ? 0 : badge.height) + 2 * pad
+			return {
+				pad,
+				width,
+				height,
+				contains(x, y) {
+					return Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0 && x <= width && y <= height
+				},
+			}
+		}
+
+		function rootBadgeOf(icon, font) {
+			const text = typeof icon === 'string' && icon.startsWith(TWO_LINE) ? icon.slice(TWO_LINE.length).trim() : ''
+			if (text === '') return undefined
+			const px = Number.isFinite(font) && font > 0 ? font : ROOT_LABEL_FONT
+			const lines = text.split(ROOT_LINE_BREAK).map((one) => clustersOf(one).slice(0, GLYPH_LINE_MAX).join(''))
+			const em = Math.max(1, ...lines.map((one) => clustersOf(one).length))
+			return {
+				value: icon,
+				lines,
+				font: px,
+				width: em * px + 2 * ROOT_PAD_Y * px,
+				height: (2 * ROOT_LINE_HEIGHT + 2 * ROOT_PAD_Y) * px,
+				lineGap: ROOT_LINE_HEIGHT * px,
+			}
+		}
+
 		/**
 		 * 两行字框最终的**像素字号**：`round(尺寸 × scale)`。
 		 *
@@ -3540,6 +3601,9 @@ window.__ModuleLoader__.load({
 		 * @returns 字号（像素）
 		 */
 		function stackedFontOf(shape, size) {
+			// 显式字号（徽章那条路）优先；否则按 scale（节点预览那条路）
+			const explicit = Number.isFinite(shape === undefined || shape === null ? undefined : shape.font) ? shape.font : undefined
+			if (explicit !== undefined && explicit > 0) return Math.round(explicit)
 			const scale = Number.isFinite(shape === undefined || shape === null ? undefined : shape.scale) ? shape.scale : ROOT_FONT_SCALE
 			return Math.max(1, Math.round((Number.isFinite(size) ? size : 0) * scale))
 		}
@@ -4960,7 +5024,9 @@ window.__ModuleLoader__.load({
 				// ⚠️ 实心底上必须换对比色。不换的话字和底同色 —— 而**恰好是"正看着的这一轮"
 				//    最看不清**，因为它填得最实。这就是设计系统里的 on-color。
 				// 字号按这个 spec 自己的 `span` 算：缝窄时 spec 是按更小的 span 造的，字号要跟上
-				fontSize: `${shape.lines !== undefined ? stackedFontOf(shape, size) : glyphFont(shape.glyph, size, shape.span)}px`, lineHeight: 1,
+				fontSize: `${shape.lines !== undefined ? stackedFontOf(shape, size) : glyphFont(shape.glyph, size, shape.span)}px`,
+				// T18：两行字框的行高是 1.15（1 会把两行贴在一起）；单行字框仍是 1
+				lineHeight: 1,
 				color: skin.solid === true ? onAccent(skin.ink) : skin.ink,
 			}
 		}
@@ -7592,10 +7658,10 @@ window.__ModuleLoader__.load({
 			{ field: 'autoRootIcon', kind: 'switch', label: '自动采用主对话首字', fallback: true, accept: (value) => typeof value === 'boolean',
 				hint: '没有单独设置图标的树，自动用主对话标题的第一个字当根节点图标；单树手填的图标、全局根节点的 Unicode / 图片优先。' },
 			// 自动标签几个字（T15）：2 = 两字关键词（默认），1 = 首字（0.1.6 的老观感）。
-			{ field: 'rootLabelSize', kind: 'range', label: '两行字框字号', fallback: 0, steps: [0, 12, 14, 16, 18, 20],
-				text: (step) => (step === 0 ? '自动' : step + 'px'),
-				accept: (value) => Number.isFinite(value) && value >= 0 && value <= 20,
-				hint: '只管根节点两行字框（动词 + 名词）的字号：0 = 自动（点径 × 1.25，点径 11 → 14px）。单字 / emoji 根图标的字号在「特殊形状 → 根节点」的图标尺寸里，两者互不顶替。' },
+			{ field: 'rootLabelSize', kind: 'range', label: '两行字框字号', fallback: 12, steps: [10, 12, 14],
+				text: (step) => step + 'px',
+				accept: (value) => value === 10 || value === 12 || value === 14,
+				hint: '只管根节点两行字框（动词 + 名词）的字号：默认 12px（T18 起不再按点径 × 1.25 自动算，14px 在真机上偏大）。单字 / emoji 根图标的字号在「特殊形状 → 根节点」的图标尺寸里，两者互不顶替。' },
 			{ field: 'autoRootIconChars', kind: 'range', label: '根节点自动图标字数', fallback: 4, steps: [1, 2, 4],
 				text: (step) => (step === 4 ? '4 个字（两行）' : step + ' 个字'),
 				accept: (value) => value === 1 || value === 2 || value === 4,
@@ -10689,6 +10755,12 @@ window.__ModuleLoader__.load({
 		function rootLetUpOf(icon, size, opts) {
 			const dot = Number.isFinite(size) && size > 0 ? size : 0
 			if (dot === 0 || typeof icon !== 'string' || icon === '') return 0
+			const badge = rootBadgeOf(icon, opts === undefined || opts === null ? undefined : opts.font)
+			if (badge !== undefined) {
+				// 徽章中心在行中心上方 rowSpacing/2；行高 = 点径 + rowSpacing，两项相消后
+				// 要腾出来的顶部余量正好是 (徽章高 − 点径)/2。
+				return badge.height > dot ? (badge.height - dot) / 2 : 0
+			}
 			const shape = favShape(icon, undefined, opts)
 			const height = shapeHeight(shape, dot)
 			if (!(height > dot)) return 0
@@ -10748,6 +10820,20 @@ window.__ModuleLoader__.load({
 		 * @param node - 图节点
 		 * @returns 要不要算进最宽形状
 		 */
+		/**
+		 * 根节点**节点本身**画什么字（T18）：两行徽章不是节点形状，所以 `char2:` 一律给空串。
+		 *
+		 * 空串 = 交给 `specialShapeOf('treeRoot')` 画那个点；两行字由容器里的浮层徽章负责。
+		 * 这一条断了就会出「…」：`char2` 一旦回到节点路径，`spanFor` 按 17px 列宽算，
+		 * `glyphFit` 当场把 41px 的框截成省略号 —— 用户 2026-12-13 装机看到的就是这个。
+		 * @param icon - 根节点最终图标值
+		 * @returns 节点该画的字形（`''` = 不画字形）
+		 */
+		function rootNodeGlyphOf(icon) {
+			const text = typeof icon === 'string' ? icon : ''
+			return text !== '' && !text.startsWith(TWO_LINE) ? text : ''
+		}
+
 		function countsForLane(node) {
 			if (node === undefined || node === null) return false
 			return !(node.root === true || isRootKey(node.key))
@@ -11488,15 +11574,13 @@ window.__ModuleLoader__.load({
 			const mainTitleOf = (tree) => sessionTitleOf(tree.rootSessionId) || sessionTitleOf(tree.defaultSessionId)
 			const autoRootOn = tuned.autoRootIcon === true
 			const autoRootChars = tuned.autoRootIconChars === 1 || tuned.autoRootIconChars === 2 ? tuned.autoRootIconChars : 4
-			// 两行字框的字号（T17）：设置里 rootLabelSize > 0 就用它，0 = 自动 = round(点径 × 1.25)。
-			// ⚠️ 单字 / emoji 根图标走的是 treeRootIconSize（iconSizeFor('treeRoot')），两套互不顶替。
-			// 这里算的是**倍数**（字号 / 点径），真正取整在 shapes.js 的 stackedFontOf 里。
-			const rootLabelScaleOf = () => {
+			// 两行徽章的字号（T18）：设置里 rootLabelSize 默认 12，档位 10 / 12 / 14。
+			// 不再是 round(点径 × 1.25)：14px 在真机上偏大，用户 2026-12-13 装机反馈过。
+			const rootLabelFontOf = () => {
 				const raw = Number.isFinite(tuned.rootLabelSize) ? tuned.rootLabelSize : 0
-				const base = Number.isFinite(dotSize) && dotSize > 0 ? dotSize : 0
-				if (base === 0) return ROOT_FONT_SCALE
-				return raw > 0 ? raw / base : ROOT_FONT_SCALE
+				return raw > 0 ? raw : ROOT_LABEL_FONT
 			}
+
 			// 脊柱分支（本树最后一次提问所在会话）的森林摘要。根节点没有自己的分支标识，
 			// 悬停它时把当前路径的名字当提示，别让主路径成为唯一没有名字入口的一条。
 			// 这里读 branchSummary，不读原生 session/title —— 后者是整棵子树的归纳名。
@@ -11639,7 +11723,10 @@ window.__ModuleLoader__.load({
 				// 单树手填 / 自动首字 / 全局 Unicode 图片都在 rootIconOfNode 里排好序了。
 				if (node.root === true) {
 					const treeIcon = rootIconOfNode(node)
-					if (treeIcon !== '') return favShape(treeIcon, span, { scale: rootLabelScaleOf() })
+					// 两行徽章（T18）不是节点形状：节点本身照旧画根节点那个点，徽章在容器里单独浮着。
+					// 这一行是「不出现 …」的关键 —— 一旦把 char2 交给节点，spanFor/glyphFit 就会把它截断。
+					const nodeGlyph = rootNodeGlyphOf(treeIcon)
+					if (nodeGlyph !== '') return favShape(nodeGlyph, span)
 					return specialShapeOf('treeRoot', theme, span)
 				}
 				if (favorites.has(node.key)) {
@@ -11676,7 +11763,7 @@ window.__ModuleLoader__.load({
 					: undefined
 				// 树图标压过收藏图标的外形，但收藏的金色 / 标记状态仍然保留。
 				const shape = treeIcon !== undefined && treeIcon !== null && treeIcon !== ''
-					? favShape(treeIcon, span, { scale: rootLabelScaleOf() })
+					? favShape(treeIcon, span)
 					: (star === undefined ? shapeAt(node, span) : star.shape)
 				const effectiveStar = star !== undefined && shape !== star.shape ? Object.assign({}, star, { shape }) : star
 				const iconState = star === undefined ? (node.root === true ? 'treeRoot' : compression) : 'favorite'
@@ -12278,9 +12365,6 @@ window.__ModuleLoader__.load({
 				const isHotspot = hotspot !== null && hotspot === node.key
 				// 列距压到比这个形状还窄时等比缩小（见上面 fitOf）；没压时 drawn === size
 				const drawn = size * fitOf(node, size)
-				// 两行方块底边贴所在行下沿、只向上长（T17）：把整块往上提 h−drawn 的一半，
-				// 底边就落在 wrapper 的下沿（= 这一行的下沿），下一行因此恒有整行行距。
-				const stackLift = node.root === true && drawnShape.lines !== undefined ? (shapeHeight(drawnShape, drawn) - drawn) / 2 : 0
 				// 卡片悬停时给对应节点画一个环 + 编号 tip，回答"这张卡是哪个符号"。
 				// 热座：导轨上同时只留一个提示，别的提示开着时不画这个编号。
 				if (panelHoverKey === node.key && hover === null && foldList === null) {
@@ -12301,7 +12385,7 @@ window.__ModuleLoader__.load({
 				parts.push(h('span', {
 					key: `d${node.key}`,
 					style: Object.assign(
-						{ position: 'absolute', left: `${x - drawn / 2}px`, top: `${y - drawn / 2 - stackLift}px`, cursor: 'pointer' },
+						{ position: 'absolute', left: `${x - drawn / 2}px`, top: `${y - drawn / 2}px`, cursor: 'pointer' },
 						TAPPABLE,
 						dotStyle(compression, node.active === true, isHover, drawn, isFocused, theme, alpha, star, drawnShape, line, star === undefined ? skin : undefined, isHotspot),
 						// ⚠️ 这个键**每一帧都要在**（哪怕是 'none'）。只在播动画那一帧才加的话，
@@ -12318,6 +12402,41 @@ window.__ModuleLoader__.load({
 					onMouseDown: (event) => { if (event.button === 1) event.preventDefault() },
 					onAuxClick: (event) => { if (event.button === 1) { event.preventDefault(); event.stopPropagation(); openLocal(node) } },
 				}, dotInside(shape, drawn, skin, (1.5 * drawn) / dotBase, line === 'dashed', undefined, iconSizeFor(iconState))))
+				// 根节点的两行徽章（T18）：容器里的绝对定位浮层。
+				// ⚠️ 它不参与 spanFor / rowSlots / shrinkToLane / widestOf，也不走 glyphFit ——
+				//    一旦交给节点那条路，17px 的列宽就会把 41px 的框截成「…」（用户装机看到的那个 bug）。
+				// 热区就是整个字框，外扩 2px 容差：四个角都能点开这棵树。
+				const badge = node.root === true ? rootBadgeOf(rootIconOfNode(node), rootLabelFontOf()) : undefined
+				if (badge !== undefined) {
+					const hit = rootBadgeHit(badge)
+					const pad = hit.pad
+					const rowGap = Math.max(0, rowH - dotSize)
+					const badgeText = badge.lines.join('\n')
+					parts.push(h('span', {
+						key: `badge${node.key}`,
+						'data-root-badge': '1',
+						'aria-label': badge.lines.join(' '),
+						title: badge.lines.join(' '),
+						onClick: go,
+						onDoubleClick: node.root === true ? rootDoubleNow : undefined,
+						onMouseEnter: () => { if (node.entry !== undefined) publishPanelFocus(node.key) },
+						style: {
+							position: 'absolute',
+							left: `${x - badge.width / 2 - pad}px`,
+							// 徽章中心 = 行中心 − rowSpacing/2（T18：略高于行，不贴下沿也不居中）
+							top: `${y - rowGap / 2 - badge.height / 2 - pad}px`,
+							width: `${hit.width}px`,
+							height: `${hit.height}px`,
+							padding: `${pad}px`,
+							boxSizing: 'border-box',
+							display: 'flex', alignItems: 'center', justifyContent: 'center',
+							whiteSpace: 'pre-line', lineHeight: ROOT_LINE_HEIGHT, fontSize: `${badge.font}px`,
+							borderRadius: `${Math.round(badge.height * GLYPH_RADIUS)}px`,
+							border: `1px solid ${skin.ink}`, background: skin.fill, color: skin.solid === true ? onAccent(skin.ink) : skin.ink,
+							cursor: 'pointer', pointerEvents: 'auto', zIndex: 4, textAlign: 'center',
+						},
+					}, badgeText))
+				}
 				// 透明加宽命中区：点很小，直接点很难中
 				parts.push(h('span', {
 					key: `hit${node.key}`,
@@ -12471,7 +12590,7 @@ window.__ModuleLoader__.load({
 			// 行中心 / 行高公式一个字都不动 —— 让位只加在顶部内边距上，方块自己向上溢出。
 			const rootNodeOfTree = graph.nodes.find((node) => node.root === true)
 			const rootIconOfTree = rootNodeOfTree === undefined ? '' : rootIconOfNode(rootNodeOfTree)
-			const rootLetUpNeeded = rootLetUpOf(rootIconOfTree, dotSize, { scale: rootLabelScaleOf() })
+			const rootLetUpNeeded = rootLetUpOf(rootIconOfTree, dotSize, { font: rootLabelFontOf() })
 			const treeTop = railTopOf(forestHeader, height, treeHeight, rootLetUpNeeded).top
 
 			// 森林图标固定在带子顶部；树本身从常驻图标区下面开始，不被压住。
@@ -12952,8 +13071,8 @@ window.__ModuleLoader__.load({
 			// 组件：离线测试用 react-lite 挂起来测交互（tests/test-card.mjs 是例子）
 			Detail, NameField, FavIconRow, TreeIconField, HexField, MergeList, SettingsCard, LocalPanel, SidebarLocalView, Rail, branchTitleOf, foldItemText, foldItemIcon,
 			// 根节点图标：四字两行选词 / 按树去重 / 单树手填 / 全局图标的优先级；以及根部向上让位
-			TWO_LINE, GLYPH_BOX2, GLYPH_LINE_MAX, ROOT_FONT_SCALE, stackedFontOf,
-			firstGlyphOf, countsForLane, rootIconOf, rootLabelOf, rootLabelsOf, cleanTitleOf, graphemesOf, forestCellIcon,
+			TWO_LINE, GLYPH_BOX2, GLYPH_LINE_MAX, ROOT_FONT_SCALE, ROOT_LABEL_FONT, ROOT_LINE_HEIGHT, ROOT_PAD_Y, rootBadgeHit, rootBadgeOf, stackedFontOf,
+			firstGlyphOf, countsForLane, rootNodeGlyphOf, rootIconOf, rootLabelOf, rootLabelsOf, cleanTitleOf, graphemesOf, forestCellIcon,
 			ROOT_VERBS, NOUN_SKIP_WORDS, GLUE_WORDS, LABEL_BREAK, rootLetUpOf, railTopOf,
 			SUMMARY_SOURCE_DEFAULT, SUMMARY_SOURCE_HDL, turnSummaryOf,
 			CARD_TEXT_MAX, CARD_FONT_MAX, CARD_FONT_MIN, fitCardText, cardHeaderText, sortPanelCards,
