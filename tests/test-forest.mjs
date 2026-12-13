@@ -87,18 +87,19 @@ console.log('用例 3：树图标独立于收藏，最近树按最近打开排�
 	check(pure.readRecentTrees()[0] === 'root:C', '写最近树后读回来新的在前')
 }
 
-console.log('用例 4：根节点自动首字 —— 取主对话标题的第一个字，且手填 / 全局图标优先')
+console.log('用例 4：根节点自动标签 —— 四字两行（T15），且手填 / 全局图标优先')
 {
 	check(pure.firstGlyphOf('  主对话标题') === '主', '该取标题第一个字，并忽略前导空白')
 	check(pure.firstGlyphOf('👨‍👩‍👧 一家人') === '👨‍👩‍👧', 'ZWJ 组合 emoji 该整个算一个字')
 	check(pure.firstGlyphOf('   ') === '', '全空白没有首字')
-	check(pure.rootIconOf('主对话', { auto: true }) === 'char:主', '自动开关打开时该写 char:<首字>')
+	// T15 起默认四字两行：三字标题降成 2+1
+	check(pure.rootIconOf('主对话', { auto: true }) === 'char2:主对|话', '自动开关打开时该写 char2:<动词>|<名词>（这里没有动词，取开头四字窗口的 2+1）')
 	check(pure.rootIconOf('主对话', { auto: false }) === '', '自动开关关掉时不该有自动图标')
 	check(pure.rootIconOf('', { auto: true }) === '', '没有标题时不该凭空造一个字')
 	check(pure.rootIconOf('主对话', { auto: true, own: 'char:手' }) === 'char:手', '单树手填图标必须压过自动首字')
 	check(pure.rootIconOf('主对话', { auto: true, globalIcon: 'char:◆' }) === '', '全局根节点 Unicode 是明确设置，不能被自动首字盖掉')
 	check(pure.rootIconOf('主对话', { auto: true, globalIcon: 'img:' + 'a'.repeat(32) }) === '', '全局根节点图片也要挡住自动首字')
-	check(pure.rootIconOf('主对话', { auto: true, globalIcon: 'hexagon' }) === 'char:主', '全局只是 CSS 形状时，自动首字该顶替它')
+	check(pure.rootIconOf('主对话', { auto: true, globalIcon: 'hexagon' }) === 'char2:主对|话', '全局只是 CSS 形状时，自动标签该顶替它')
 }
 
 console.log('用例 5：快捷树按首次出现槽位固定，活动不换位，满了才按最久没活动淘汰')

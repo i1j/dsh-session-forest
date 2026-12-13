@@ -64,6 +64,7 @@ const FIELDS = {
 	pinCurrentPath: Schema.boolean().default(true).description('始终把从根到本树最后一次提问的路径固定在最右列；关掉后按焦点链 / 同会话延续选主干'),
 	showTopicBoundary: Schema.boolean().default(true).description('显示话题边界：切换处的折痕与断边；关掉后按连续对话链画'),
 	autoRootIcon: Schema.boolean().default(true).description('自动采用主对话标题的首字作为根节点图标；单树手填图标和全局 Unicode / 图片优先'),
+	autoRootIconChars: Schema.union([1, 2, 4]).default(4).description('根节点自动图标的字数：4 = 四字两行（动词 + 名词，默认），1 / 2 = 单行老观感'),
 	summarySource: Schema.string().default('prompt').description('轮摘要来源：prompt = 用户提问首句（默认）；hdl = CA 轮要旨；其它值 = 摘要插件注册的 provider id'),
 	branchSummaryModel: Schema.string().default('').description('分支摘要模型：留空 = 沿用会话命名模型；也可填本地模型的 provider/model'),
 	// 形状一维：只表达压缩 / 摘要状态。

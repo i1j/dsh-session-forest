@@ -15,6 +15,17 @@ import { isBranchHead } from './tree.js'
 export const CUSTOM = 'char:'
 export const PICTURE = 'img:'
 
+/**
+ * 两行字框的值前缀：`char2:动词|名词`，`|` 分行，每行最多 `GLYPH_LINE_MAX` 个字。
+ *
+ * 只给**树根**用（T15）：普通节点仍是单行 `char:`，行为一个字都不改。
+ * 渲染上和 `char:` 平行：同一个圆角框，只是框里排两行字。
+ */
+export const TWO_LINE = 'char2:'
+
+/** 两行字框每行最多几个字。 */
+export const GLYPH_LINE_MAX = 2
+
 /** 上传的图落在 host 半，这是取它的路径（前缀另算，见 `iconUrl`）。 */
 export const ICON_URL = `${API}/icon`
 
@@ -88,6 +99,13 @@ export const GLYPH_PAD_Y = 0.35
 export const GLYPH_BOX = 1 + 2 * GLYPH_PAD_Y
 
 /**
+ * 两行字框的高（点径的倍数）＝ `GLYPH_LINE_MAX` 行字 + 上下各一圈 `GLYPH_PAD_Y`。
+ *
+ * 和单行 `GLYPH_BOX = 1 + 2·PAD_Y` 是同一个算法，只是字从 1 行变 2 行 —— 所以是 2.7em。
+ */
+export const GLYPH_BOX2 = GLYPH_LINE_MAX + 2 * GLYPH_PAD_Y
+
+/**
  * 框的圆角占框高的几分之几。
  *
  * ⚠️ 别跟着描边宽度走。那样算出来的圆角在默认尺寸下只有 3px，放在一个十几像素
@@ -130,9 +148,15 @@ export function emWidth(code) {
  *    这个函数存在的唯一理由当场作废。兜底只该兜**空串**。
  */
 export function glyphEm(glyph) {
-	let sum = 0
-	for (const ch of String(glyph)) sum += emWidth(ch.codePointAt(0))
-	return sum > 0 ? sum : 1
+	// 两行字框（`char2:`）的 `glyph` 是 '\n' 连起来的两行：横向只看**最宽那一行**，
+	// 竖直方向由 `shapeHeight` 按行数算 —— 混在一起算会得到一个谁都对不上的数。
+	let widest = 0
+	for (const line of String(glyph).split('\n')) {
+		let sum = 0
+		for (const ch of line) sum += emWidth(ch.codePointAt(0))
+		if (sum > widest) widest = sum
+	}
+	return widest > 0 ? widest : 1
 }
 
 /**
@@ -228,7 +252,20 @@ export function glyphSpanFor(lane, gap, size) {
  */
 export function glyphFit(glyph, fitEm) {
 	const limit = Number.isFinite(fitEm) && fitEm > 0 ? fitEm : GLYPH_FIT_EM
-	const chars = [...String(glyph === undefined || glyph === null ? '' : glyph)]
+	const text = String(glyph === undefined || glyph === null ? '' : glyph)
+	// 两行字框**按行**截断（T15 坑②）：一行截成「森…」不该牵连另一行
+	if (text.includes('\n')) return text.split('\n').map((line) => fitOneLine(line, limit)).join('\n')
+	return fitOneLine(text, limit)
+}
+
+/**
+ * 一行的截断逻辑（原来 `glyphFit` 的实现原样搬进来，单行行为不变）。
+ * @param text - 一行字
+ * @param limit - 最多装几个全角宽
+ * @returns 画出来的那几个字
+ */
+function fitOneLine(text, limit) {
+	const chars = [...text]
 	const wide = (ch) => emWidth(ch.codePointAt(0))
 	let sum = 0
 	for (let at = 0; at < chars.length; at += 1) {
@@ -446,14 +483,29 @@ export function drawnWidth(shape, size) {
 export function isIconGlyph(text) {
 	const raw = String(text === undefined || text === null ? '' : text)
 	if (raw === '') return false
+	return clustersOf(raw).length === 1
+}
+
+/**
+ * 切成"用户眼里的一个字"（grapheme cluster）。
+ *
+ * 两行字框要按行截断、按行算宽，都得先按 grapheme 切；ZWJ 组合 emoji 按码点切会剩半个。
+ * 老环境没有 `Intl.Segmenter` 就退回码点。
+ * @param text - 原文
+ * @returns grapheme 数组
+ */
+function clustersOf(text) {
+	const raw = String(text === undefined || text === null ? '' : text)
+	if (raw === '') return []
 	try {
 		if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
-			return [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(raw)].length === 1
+			// Segmenter 给的是 `{segment, index, input}`，只要字本身
+			return [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(raw)].map((one) => one.segment)
 		}
 	} catch {
 		/* 老环境 / 被裁掉的 Intl：下面按码点兜底 */
 	}
-	return [...raw].length === 1
+	return [...raw]
 }
 
 /**
@@ -471,6 +523,8 @@ export function shapeHeight(shape, size) {
 	if (shape.glyph !== undefined && shape.icon === true) return size
 	// 多字标签是横着摊开的：`grow` 说的是横向几倍宽，竖直方向永远只有一个字那么高，
 	// 再加上外面那圈框 —— 所以是 `GLYPH_PAD_X / GLYPH_PAD_Y` 算出的 `GLYPH_BOX`，不是 `grow`。
+	// 两行字框：高 = 两行字 + 上下 padding（≈2.7em），宽仍由 `grow` 决定
+	if (shape.lines !== undefined) return size * GLYPH_BOX2
 	if (shape.glyph !== undefined) return size * GLYPH_BOX
 	return shapeBox(shape, size)
 }
@@ -1141,6 +1195,23 @@ export function shapeSpec(want, span) {
 			return { value: text, radius: 'px', spin: false, glyph, icon, grow: icon ? 1 : glyphGrow(glyph, fit), span: fit }
 		}
 	}
+	if (text.startsWith(TWO_LINE)) {
+		const raw = text.slice(TWO_LINE.length).trim()
+		if (raw !== '' && [...raw].length <= GLYPH_STORE_MAX) {
+			// 每行最多 GLYPH_LINE_MAX 个字；多出来的行忽略（值只会由自动标签生成）
+			const lines = raw.split('|').map((one) => one.trim()).filter((one) => one !== '').slice(0, GLYPH_LINE_MAX)
+			if (lines.length >= 1) {
+				const fit = spanOf(span)
+				// 按行截断：每一行各自有自己的省略号
+				const drawn = lines.map((one) => glyphFit(clustersOf(one).slice(0, GLYPH_LINE_MAX).join(''), fit / GLYPH_MIN_SCALE))
+				const glyph = drawn.join('\n')
+				// 宽 = 最宽那行 + 左右 padding；高由 shapeHeight 按两行算
+				const em = glyphEm(glyph)
+				const grow = Math.max(glyphFont(glyph, 1, fit) * em + 2 * GLYPH_PAD_X, GLYPH_BOX)
+				return { value: text, radius: 'px', spin: false, glyph, icon: false, lines: drawn, grow, span: fit }
+			}
+		}
+	}
 	if (text.startsWith(PICTURE)) {
 		// id 是内容哈希，样子固定。不肯宽松认是因为它要拼进 URL —— 认宽了等于
 		// 把一个用户可控的字符串塞进 src，越界读文件就是这么来的
@@ -1440,7 +1511,8 @@ export function glyphBoxStyle(shape, size, skin, stroke, dashed) {
 		// 填充和别的形状同一条规则（`paint`）：平时是主色的 18%，压不住字；
 		// 实心时才填满，而那时字会换成 `onAccent` 的对比色，见下面那行。
 		background: skin.fill,
-		whiteSpace: 'nowrap', pointerEvents: 'none',
+		// 两行字框的 glyph 里是 '\n'：必须 pre-line，否则换行被吞成空格
+		whiteSpace: shape.lines !== undefined ? 'pre-line' : 'nowrap', pointerEvents: 'none',
 		// ⚠️ 实心底上必须换对比色。不换的话字和底同色 —— 而**恰好是"正看着的这一轮"
 		//    最看不清**，因为它填得最实。这就是设计系统里的 on-color。
 		// 字号按这个 spec 自己的 `span` 算：缝窄时 spec 是按更小的 span 造的，字号要跟上

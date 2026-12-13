@@ -415,6 +415,11 @@ export const FIELDS = [
 		hint: '画话题切换处的折痕和断边；关掉后整棵树按一条连续对话链画。' },
 	{ field: 'autoRootIcon', kind: 'switch', label: '自动采用主对话首字', fallback: true, accept: (value) => typeof value === 'boolean',
 		hint: '没有单独设置图标的树，自动用主对话标题的第一个字当根节点图标；单树手填的图标、全局根节点的 Unicode / 图片优先。' },
+	// 自动标签几个字（T15）：2 = 两字关键词（默认），1 = 首字（0.1.6 的老观感）。
+	{ field: 'autoRootIconChars', kind: 'range', label: '根节点自动图标字数', fallback: 4, steps: [1, 2, 4],
+		text: (step) => (step === 4 ? '4 个字（两行）' : step + ' 个字'),
+		accept: (value) => value === 1 || value === 2 || value === 4,
+		hint: '自动图标取主对话标题里的「动词 + 名词」：4 个字分两行（默认），1 / 2 个字退回单行老观感。' },
 	// 摘要文字的来源：默认 prompt（用户提问首句）；hdl 是 CA-slim 的 turn_hdl；
 	// 其它字符串是第三方插件用 sessionForestSummaries 注册的 provider id。
 	{ field: 'summarySource', kind: 'text', label: '轮摘要来源', fallback: SUMMARY_SOURCE_DEFAULT,
@@ -474,8 +479,8 @@ export const SETTING_SECTIONS = [
 	},
 	{
 		key: 'interaction', title: '提示与交互', min: 260,
-		hint: '悬停提示的节奏，以及侧栏折叠、右缘固定、话题边界、根节点首字这四个开关。',
-		fields: ['tipDelay', 'tipOpacity', 'tipFontSize', 'listFontSize', 'sidebarFold', 'pinCurrentPath', 'showTopicBoundary', 'autoRootIcon'],
+		hint: '悬停提示的节奏，以及侧栏折叠、右缘固定、话题边界、根节点自动图标这几个开关（图标取几个字也在这组）。',
+		fields: ['tipDelay', 'tipOpacity', 'tipFontSize', 'listFontSize', 'sidebarFold', 'pinCurrentPath', 'showTopicBoundary', 'autoRootIcon', 'autoRootIconChars'],
 	},
 	{
 		key: 'summary', title: '摘要与命名', min: 280,

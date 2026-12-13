@@ -1,0 +1,142 @@
+/**
+ * 根节点自动图标：四字两行（动词 + 名词）、按树去重（T15）。
+ *
+ * 【为什么单独一份】这张卡的规则全是**启发式**，没有一条能被"看界面"验出来：
+ * 四字还是两字、动词和名词是不是配上了、三棵同名前缀的树是不是真的不撞 —— 长得都差不多。
+ * 而它们的失败方式都是静默的：撞了就是两个根节点一模一样（用户当初提的那件事），
+ * 停用词表空了就退回「修复|一下」这种没信息的标签，去重那层注掉了也不报错。
+ * 所以每条规则一条断言，两个变异（注掉去重 / 清空停用词表）必须能把对应那条打红。
+ *
+ * 顺序：选词（`rootLabelOf`）→ 整批去重（`rootLabelsOf`）→ 优先级（手填压自动）
+ *      → 形状值（`char2:`）与小格子降级（`forestCellIcon`）。
+ *
+ * @module test-root-label
+ */
+
+import { check, loadClientPure, report } from './test-kit.mjs'
+
+const pure = await loadClientPure()
+
+console.log('用例 1：四字两行 —— 形状值是 char2:动词|名词')
+{
+	const value = pure.rootIconOf('修复会话森林', { auto: true })
+	check(value === 'char2:修复|会话', `自动图标该是 char2:修复|会话，实际「${value}」`)
+	const shape = pure.shapeSpec(value)
+	check(shape.value === value, '存的值必须原样回来（截断只发生在画出来的字上）')
+	check(Array.isArray(shape.lines) && shape.lines.length === 2, `该解析成两行，实际 ${JSON.stringify(shape.lines)}`)
+	check(shape.lines[0] === '修复' && shape.lines[1] === '会话', `两行该是「修复」「会话」，实际 ${JSON.stringify(shape.lines)}`)
+	// 两行框 ≈2.7em：高 = 2 行 + 上下 padding，宽 = 最宽那行 + 左右 padding
+	const dot = 10
+	check(Math.abs(pure.shapeHeight(shape, dot) - dot * pure.GLYPH_BOX2) < 1e-9, `两行框高该是 ${dot * pure.GLYPH_BOX2}，实际 ${pure.shapeHeight(shape, dot)}`)
+	check(Math.abs(pure.GLYPH_BOX2 - 2.7) < 1e-9, `两行框高度常量该是 2.7em，实际 ${pure.GLYPH_BOX2}`)
+	check(pure.drawnWidth(shape, dot) > dot * 2 && pure.drawnWidth(shape, dot) <= dot * 3 + 1e-9, '两字宽的框该在 2~3 个点径之间（2 字 + 两侧 padding）')
+	// 单行 char: 的高一点都没变（坑：两行框不许改单行）
+	check(Math.abs(pure.shapeHeight(pure.shapeSpec('char:修复'), dot) - dot * pure.GLYPH_BOX) < 1e-9, '单行 char: 的高必须还是 GLYPH_BOX')
+}
+
+console.log('用例 2：一个动词 + 一个名词（卡里的两个例子）')
+{
+	check(pure.rootLabelOf('修复会话森林，适配最新 DSH 版本') === '修复|会话', `实际「${pure.rootLabelOf('修复会话森林，适配最新 DSH 版本')}」`)
+	// 动词后面只有「到 0.3.0」：名词退到动词前面那段实词（「把」是胶水字）
+	check(pure.rootLabelOf('把宿主围栏迁到 0.3.0') === '迁|宿主', `实际「${pure.rootLabelOf('把宿主围栏迁到 0.3.0')}」`)
+	// 跳停用词：动词和名词之间的「一下」要跳过
+	check(pure.rootLabelOf('修复一下会话森林') === '修复|会话', `实际「${pure.rootLabelOf('修复一下会话森林')}」`)
+	// 清洗：markdown / 代码块 / URL / 路径 / @提及 / 括号补充 / 标点 / 行首编号
+	check(pure.rootLabelOf('1. **修复** `C:\\x\\y` 会话森林 (次要) @某人') === '修复|会话', `清洗不对：${pure.rootLabelOf('1. **修复** `C:\\\\x\\\\y` 会话森林 (次要) @某人')}`)
+}
+
+console.log('用例 3：三棵同名前缀的树必须拿到三个不同的标签')
+{
+	const titles = ['修复会话森林，适配最新 DSH 版本', '修复会话森林，适配最新 DSH 版本', '修复会话森林，适配最新 DSH 版本']
+	const map = pure.rootLabelsOf(['a', 'b', 'c'], (key) => titles['abc'.indexOf(key)])
+	const labels = ['a', 'b', 'c'].map((key) => map.get(key))
+	check(labels[0] === '修复|会话', `第一棵先到先得该是「修复|会话」，实际「${labels[0]}」`)
+	check(new Set(labels).size === 3, `三棵树该有三个不同的标签，实际 ${JSON.stringify(labels)}`)
+	check(labels.every((one) => one.includes('|')), `撑得住的时候都该是两行，实际 ${JSON.stringify(labels)}`)
+}
+
+console.log('用例 4：冲突先换名词，再换动词')
+{
+	// 同标题四棵：第 2、3 棵在同一段名词里右移窗口，第 4 棵换下一个动词（适配）
+	const map = pure.rootLabelsOf(['a', 'b', 'c', 'd'], () => '修复会话森林，适配最新 DSH 版本')
+	const labels = ['a', 'b', 'c', 'd'].map((key) => map.get(key))
+	check(labels[0] === '修复|会话', `实际 ${JSON.stringify(labels)}`)
+	check(labels[1] === '修复|话森', `第二棵该换名词窗口「修复|话森」，实际「${labels[1]}」`)
+	check(labels[2] === '修复|森林', `第三棵再右移「修复|森林」，实际「${labels[2]}」`)
+	check(labels[3] === '适配|最新', `第四棵该换动词「适配|最新」，实际「${labels[3]}」`)
+	check(new Set(labels).size === 4, `四棵仍要互不相同：${JSON.stringify(labels)}`)
+}
+
+console.log('用例 5：降级链 4 → 3(2+1) → 2(单行) → 1')
+{
+	check(pure.rootLabelOf('会话森') === '会话|森', `三字该降成 2+1「会话|森」，实际「${pure.rootLabelOf('会话森')}」`)
+	check(pure.rootLabelOf('修复') === '修复', `两字该降成单行「修复」，实际「${pure.rootLabelOf('修复')}」`)
+	check(pure.rootLabelOf('修') === '修', `一字就给一个字，实际「${pure.rootLabelOf('修')}」`)
+	check(pure.rootIconOf('修复', { auto: true }) === 'char:修复', '两字必须走单行 char:（不许硬塞进两行框）')
+	check(pure.rootIconOf('修', { auto: true }) === 'char:修', '一字走单字 char:')
+	// 没有动词时取开头 4 字窗口（2+2）
+	check(pure.rootLabelOf('会话森林') === '会话|森林', `无动词时取开头四字，实际「${pure.rootLabelOf('会话森林')}」`)
+}
+
+console.log('用例 6：空标题给空串，不造字')
+{
+	check(pure.rootLabelOf('') === '' && pure.rootLabelOf(undefined) === '' && pure.rootLabelOf(null) === '', '空标题必须是空串')
+	check(pure.rootLabelOf(' \n\t ') === '', '全空白也是空串')
+	check(pure.rootLabelsOf(['a'], () => '').get('a') === '', '整批里空标题同样给空串')
+}
+
+console.log('用例 7：手填压过自动，手填的字也算占用名额')
+{
+	check(pure.rootIconOf('修复会话森林', { auto: true, own: 'char:手' }) === 'char:手', '单树手填必须压过自动标签')
+	check(pure.rootIconOf('修复会话森林', { auto: false }) === '', '自动开关关掉时不该有标签')
+	check(pure.rootIconOf('修复会话森林', { auto: true, globalIcon: 'char:◆' }) === '', '全局 Unicode 仍是明确设置，挡住自动标签')
+	check(pure.rootIconOf('修复会话森林', { auto: true, globalIcon: 'img:' + 'a'.repeat(32) }) === '', '全局图片也要挡住自动标签')
+	// 手填「修复|会话」占住这四个字，自动出来的树不许再撞上去
+	const map = pure.rootLabelsOf(['a', 'b'], () => '修复会话森林', { taken: ['修复|会话'] })
+	check(map.get('a') !== '修复|会话' && map.get('b') !== '修复|会话', `手填的标签被抢走了：${JSON.stringify([map.get('a'), map.get('b')])}`)
+	check(map.get('a') !== map.get('b'), '两棵自动树之间仍不许重名')
+}
+
+console.log('用例 8：autoRootIconChars = 1 / 2 回退单行（老观感）')
+{
+	check(pure.rootLabelOf('修复会话森林', { chars: 1 }) === '修', `单字模式实际「${pure.rootLabelOf('修复会话森林', { chars: 1 })}」`)
+	check(pure.rootLabelOf('修复会话森林', { chars: 2 }) === '修复', `两字模式实际「${pure.rootLabelOf('修复会话森林', { chars: 2 })}」`)
+	check(pure.rootIconOf('主对话', { auto: true, chars: 1 }) === 'char:主', '单字模式的形状值要和 0.1.6 一样')
+	check(pure.rootIconOf('主对话', { auto: true, chars: 2 }) === 'char:主对', '两字模式走单行 char:')
+	// 单字模式也去重，只是只能在别的字上找位置
+	const map = pure.rootLabelsOf(['a', 'b'], () => '修复分列', { chars: 1 })
+	check(map.get('a') === '修', `实际「${map.get('a')}」`)
+	check(map.get('b') !== '修' && map.get('b') !== '', `第二棵要换一个字，实际「${map.get('b')}」`)
+}
+
+console.log('用例 9：设置默认值是 4，host 那一半由 test-contract 逐项核')
+{
+	const field = pure.FIELDS.find((one) => one.field === 'autoRootIconChars')
+	check(field !== undefined, 'settings-model 的 FIELDS 里没有 autoRootIconChars')
+	check(field !== undefined && field.fallback === 4, `默认值该是 4，实际 ${field === undefined ? '缺字段' : field.fallback}`)
+	check(field !== undefined && field.steps.join(',') === '1,2,4', `档位该是 1,2,4，实际 ${field && field.steps}`)
+}
+
+console.log('用例 10：森林条小格子只画一个字 —— 那里放不下两行')
+{
+	check(pure.forestCellIcon('char2:修复|会话') === 'char:修', `小格子该退回首字，实际「${pure.forestCellIcon('char2:修复|会话')}」`)
+	check(pure.forestCellIcon('char:修复') === 'char:修', `单行两字在小格子里也只画一个字，实际「${pure.forestCellIcon('char:修复')}」`)
+	check(pure.forestCellIcon('char:👨‍👩‍👧家') === 'char:👨‍👩‍👧', 'emoji 按 grapheme 取，不许切半个')
+	check(pure.forestCellIcon('char:修') === 'char:修', '本来就是一个字的不动')
+	check(pure.forestCellIcon('img:' + 'a'.repeat(32)) === 'img:' + 'a'.repeat(32), '图片图标原样')
+	check(pure.forestCellIcon('hexagon') === 'hexagon' && pure.forestCellIcon('') === '', 'CSS 形状 / 空值原样')
+}
+
+console.log('用例 11：两行框按行截断（坑②：不是整体一个省略号）')
+{
+	// 缝窄到一行只放得下 1 个字、且放不下「字 + 省略号」时：长的那行给「…」，短的那行照样画出来。
+	// 整块拟合的话两行会一起被吞掉 —— 那就分不出"按行"和"整体"了。
+	// span 1.14 → fit 1.9 em：一个全角字装得下，「字 + 省略号」装不下。
+	const tight = pure.shapeSpec('char2:会话|宿', 1.14)
+	check(Array.isArray(tight.lines) && tight.lines.length === 2, `仍是两行，实际 ${JSON.stringify(tight.lines)}`)
+	check(tight.lines[0] === '…', `长的那行该截成「…」，实际 ${JSON.stringify(tight.lines[0])}`)
+	check(tight.lines[1] === '宿', `短的那行不该被牵连，实际 ${JSON.stringify(tight.lines[1])}`)
+	check(tight.glyph === '…\n宿', `画出来的字该是两行拼起来的，实际 ${JSON.stringify(tight.glyph)}`)
+}
+
+report()

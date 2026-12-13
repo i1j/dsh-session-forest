@@ -10,7 +10,7 @@ import { branchSpanOf, buildGraph, forestTrees, orderForestQuick } from './graph
 import { installDiagnostics } from './diagnose.js'
 import { anchorNode } from './elide.js'
 import { rowCapacity, windowView } from './window.js'
-import { CUSTOM, GLYPH_RADIUS, PICTURE, TREE_ROOT_FAVORITE, compressionShapeOf, dotInside, dotSizeOf, dotStyle, drawnWidth, fade, favShape, glyphSpanFor, inkFor, lineOf, shapeHeight, specialShapeOf, starSkin, subagentShapeOf } from './shapes.js'
+import { CUSTOM, GLYPH_RADIUS, PICTURE, TWO_LINE, TREE_ROOT_FAVORITE, compressionShapeOf, dotInside, dotSizeOf, dotStyle, drawnWidth, fade, favShape, glyphSpanFor, inkFor, lineOf, shapeHeight, specialShapeOf, starSkin, subagentShapeOf } from './shapes.js'
 import { CARD_GAP, bandWidth, branchBus, branchTop, cardAnchor, edgeOrder, fitBand, foldAnchor, glyphShift, hoverNext, nodeAt, railLayout, railRight, reachFor, rowSlots, segments, shrinkToLane, trimRuns } from './geometry.js'
 import { measureJumpReserve, withBottomReserve } from './rail-bottom.js'
 import { indexView } from './window.js'
@@ -19,6 +19,7 @@ import { useColorScheme } from './theme.js'
 import { foldReport, useSidebarFold } from './sidebar.js'
 import { TAPPABLE, overRail, tapNext, useHover } from './pointer.js'
 import { branchMarkText, dotPxOf, iconSizeOf, laneSpacingOf, listFontOf, rowPitchOf, rowSpacingOf, summaryFontOf, themeFrom, tipBackgroundOf, tipDelayOf, tipFontOf, topicBoundaryOn, visibleRows } from './settings-model.js'
+import { graphemesOf, rootLabelOf, rootLabelsOf } from './autolabel.js'
 
 /**
  * 量宿主对话正文字号（像素）：提示 / 列表的「自动」就是它减一档。
@@ -102,11 +103,15 @@ export function firstGlyphOf(text) {
 /**
  * 根节点图标最终用哪个形状值。
  *
- * 优先级：**单树手填 > 全局根节点的 Unicode / 图片 > 自动首字 > 全局根节点形状**。
- * 全局那个 Unicode / 图片是用户明确设过的根节点外观，不能被自动首字悄悄盖掉；
- * 反过来，全局只设了 CSS 形状时，自动首字就应该顶替它。
+ * 优先级：**单树手填 > 全局根节点的 Unicode / 图片 > 自动标签 > 全局根节点形状**。
+ * 全局那个 Unicode / 图片是用户明确设过的根节点外观，不能被自动标签悄悄盖掉；
+ * 反过来，全局只设了 CSS 形状时，自动标签就应该顶替它。
+ *
+ * 自动标签是**两个字**（`autoRootIconChars: 1` 时退回一个字），由 `autolabel.js` 选词，
+ * 并由 Rail 按整屏森林一次算完、去重（`rootLabelsOf`）。`options.label` 就是那份结果：
+ * 传进来就原样用，没传就按标题单独算一个（离线测试、以及不在森林里的兜底路径）。
  * @param title - 主对话标题
- * @param options - `{own, auto, globalIcon}`：单树值 / 开关 / 全局根节点生效形状
+ * @param options - `{own, auto, globalIcon, label, chars}`：单树值 / 开关 / 全局根节点生效形状 / 已去重的标签 / 几个字
  * @returns 形状值；空串 = 没有自动图标，继续走全局形状
  */
 export function rootIconOf(title, options) {
@@ -116,8 +121,65 @@ export function rootIconOf(title, options) {
 	const globalIcon = typeof opt.globalIcon === 'string' ? opt.globalIcon.trim() : ''
 	if (globalIcon.startsWith(CUSTOM) || globalIcon.startsWith(PICTURE)) return ''
 	if (opt.auto !== true) return ''
-	const glyph = firstGlyphOf(title)
-	return glyph === '' ? '' : CUSTOM + glyph
+	const label = typeof opt.label === 'string' ? opt.label : rootLabelOf(title, { chars: opt.chars })
+	if (label === '') return ''
+	// 四字（和 3 字 2+1）是两行：`char2:动词|名词`；1 / 2 字仍走单行 `char:`（老观感）
+	return label.includes('|') ? TWO_LINE + label : CUSTOM + label
+}
+
+/**
+ * 根部方块向上溢出的量（像素）。
+ *
+ * 两行字框高 ≈2.7em，比一个点高得多；它是**以节点圆心为中心**画的，所以上面那半截会
+ * 探出首行。T15 的做法是：方块自己溢出，不挤动各行中心；导轨顶部把这段量让出来
+ * （见 `railTreeTop`）。单行 `char:`（1.7em）也有一点溢出，一视同仁地让。
+ * @param icon - 根节点最终图标值（`''` = 没有自动图标）
+ * @param size - 点径（像素）
+ * @returns 让位量（像素）；没有图标 / 图标不比点高时为 0
+ */
+export function rootLetUpOf(icon, size) {
+	const dot = Number.isFinite(size) && size > 0 ? size : 0
+	if (dot === 0 || typeof icon !== 'string' || icon === '') return 0
+	const height = shapeHeight(favShape(icon), dot)
+	return height > dot ? (height - dot) / 2 : 0
+}
+
+/**
+ * 树容器（第一行的容器）的顶边该落在哪。
+ *
+ * 原来就一行 `forestHeader + max(0, (height - forestHeader - treeHeight) / 2)`；
+ * 现在把根部让位量 `letUp` **加进顶部内边距**：树整体下移 `letUp`，方块溢出的那半截
+ * 正好落在这段内边距里 —— 行中心、行高公式一个字都不动（T15 坑④）。
+ * @param forestHeader - 顶部常驻图标区占掉的高度
+ * @param height - 导轨可用高度
+ * @param treeHeight - 树本身的高度（行数 × 行高）
+ * @param letUp - 根部让位量
+ * @returns 容器顶边（相对导轨框）
+ */
+export function railTreeTop(forestHeader, height, treeHeight, letUp) {
+	const lift = Number.isFinite(letUp) && letUp > 0 ? letUp : 0
+	return forestHeader + lift + Math.max(0, (height - forestHeader - lift - treeHeight) / 2)
+}
+
+/**
+ * 森林条 / 森林面板那种小格子里画哪个图标。
+ *
+ * 格子里只有十几像素，而带框的多字标签会被 `glyphFit` 截成「…」—— 一排省略号比首字还糟。
+ * 所以 `char:` 的多字标签在格子里退回首字（完整标签仍在 `title` / `aria-label` 上）；
+ * 图片 / CSS 形状 / 单字一律原样。
+ * @param icon - 树卡片的图标值（`char:…` / `img:…` / 形状 id / 空串）
+ * @returns 小格子里真正要画的值
+ */
+export function forestCellIcon(icon) {
+	const text = typeof icon === 'string' ? icon : ''
+	// 两行字框在小格子里只保留第一行的第一个字：20px 放不下两行更放不下两字
+	if (text.startsWith(TWO_LINE)) {
+		const glyph = firstGlyphOf(text.slice(TWO_LINE.length).split('|')[0])
+		return glyph === '' ? text : CUSTOM + glyph
+	}
+	if (!text.startsWith(CUSTOM)) return text
+	const label = text.slice(CUSTOM.length).trim()
+	return label === '' ? text : CUSTOM + firstGlyphOf(label)
 }
 
 /**
@@ -842,12 +904,7 @@ export function Rail(props) {
 	// 主对话 = 这棵树的归属会话（剪开的树就是剪点那条），不是最近活跃的分支。
 	const mainTitleOf = (tree) => sessionTitleOf(tree.rootSessionId) || sessionTitleOf(tree.defaultSessionId)
 	const autoRootOn = tuned.autoRootIcon === true
-	// 自动首字只补“没手填过图标”的树；全局 Unicode / 图片也会在 rootIconOf 里挡住它。
-	const autoIconOf = (tree) => rootIconOf(mainTitleOf(tree), {
-		own: treeIcons[tree.key],
-		auto: autoRootOn,
-		globalIcon: theme.treeRootShape,
-	})
+	const autoRootChars = tuned.autoRootIconChars === 1 || tuned.autoRootIconChars === 2 ? tuned.autoRootIconChars : 4
 	// 脊柱分支（本树最后一次提问所在会话）的森林摘要。根节点没有自己的分支标识，
 	// 悬停它时把当前路径的名字当提示，别让主路径成为唯一没有名字入口的一条。
 	// 这里读 branchSummary，不读原生 session/title —— 后者是整棵子树的归纳名。
@@ -871,6 +928,37 @@ export function Rail(props) {
 	const currentTreeMap = new Map((graph.allTrees || []).map((tree) => [tree.key, tree]))
 	const forestSource = forestTrees(allSessions, shape.groupOf).map((tree) => currentTreeMap.get(tree.key) || tree)
 	for (const tree of graph.allTrees || []) if (!forestSource.some((one) => one.key === tree.key)) forestSource.push(tree)
+	// 根节点的自动标签：**按显示顺序整批算一次**，先到先得（autolabel.js 的 rootLabelsOf）。
+	// 一棵一棵算的话，后算的那棵不知道自己该让开谁 —— 顺序一换标签就会跳。
+	// 顺序和森林条 / 森林面板完全一致：都是 treeCards 的那个顺序。
+	const forestIconTrees = forestSource.filter((tree) => tree.navigable !== false || tree.key === graph.treeKey)
+	// 当前树不在森林里（首帧 / 极端兜底）时补在最后，和下面 treeCards.push 的那张卡对齐。
+	if (!forestIconTrees.some((tree) => tree.key === graph.treeKey)) {
+		forestIconTrees.push({ key: graph.treeKey, rootSessionId: current, defaultSessionId: current })
+	}
+	const rootTitleByKey = new Map(forestIconTrees.map((tree) => [tree.key, mainTitleOf(tree)]))
+	// 手填的图标本身若是 1–3 个字的文字，也把这几个字占住：看起来一样就是一样糟。
+	// 全局 `char:` / `img:` 不参与抢占 —— 那是用户显式设的根节点外观，不该被自动逻辑改动。
+	const manualRootLabels = []
+	for (const tree of forestIconTrees) {
+		const own = treeIcons[tree.key]
+		if (typeof own !== 'string' || !own.startsWith(CUSTOM)) continue
+		const text = own.slice(CUSTOM.length).trim()
+		const count = graphemesOf(text).length
+		if (count >= 1 && count <= 3) manualRootLabels.push(text)
+	}
+	const rootLabels = rootLabelsOf(
+		forestIconTrees.map((tree) => tree.key),
+		(key) => rootTitleByKey.get(key) || '',
+		{ chars: autoRootChars, taken: manualRootLabels },
+	)
+	// 自动标签只补“没手填过图标”的树；全局 Unicode / 图片也会在 rootIconOf 里挡住它。
+	const autoIconOf = (tree) => rootIconOf(mainTitleOf(tree), {
+		own: treeIcons[tree.key],
+		auto: autoRootOn,
+		globalIcon: theme.treeRootShape,
+		label: rootLabels.get(tree.key),
+	})
 	const treeCards = forestSource.filter((tree) => tree.navigable !== false || tree.key === graph.treeKey).map((tree) => {
 		const status = treeStatusOf(tree)
 		const preferred = treeSessions[tree.key]
@@ -905,7 +993,8 @@ export function Rail(props) {
 		})
 	}
 	const treeMetaByKey = new Map(treeCards.map((tree) => [tree.key, tree]))
-	// 根节点画什么图标：单树手填、自动首字、全局图标三层在这里汇合。
+	// 根节点画什么图标：单树手填、自动标签、全局图标三层在这里汇合。
+	// 自动标签来自上面那张按 treeCards 顺序去重过的 Map（不在森林里的节点用标题单独算）。
 	// 只认 `node.root`，普通空节点不走这条路。
 	const rootIconOfNode = (node) => {
 		if (node === undefined || node === null || node.root !== true) return ''
@@ -913,7 +1002,10 @@ export function Rail(props) {
 		const title = tree === undefined
 			? (node.session !== undefined && node.session !== null && typeof node.session.title === 'string' ? node.session.title : '')
 			: mainTitleOf(tree)
-		return rootIconOf(title, { own: treeIcons[node.key], auto: autoRootOn, globalIcon: theme.treeRootShape })
+		const label = rootLabels.has(node.key)
+			? rootLabels.get(node.key)
+			: rootLabelOf(title, { chars: autoRootChars })
+		return rootIconOf(title, { own: treeIcons[node.key], auto: autoRootOn, globalIcon: theme.treeRootShape, label })
 	}
 	// 快捷区只决定“哪几棵常驻”，不决定顺序：顺序由 orderForestQuick 的首次出现槽位固定。
 	// 当前树只保证在列表里；收藏 / 最近打开是成员来源，都不把图标往前挪。
@@ -1001,7 +1093,8 @@ export function Rail(props) {
 	}
 	/** 森林条 / 森林列表里的树根图标：和 rail 根节点同一套形状与配色。 */
 	const forestDotOf = (tree, size = 18) => {
-		const explicit = typeof tree.icon === 'string' && tree.icon !== '' ? tree.icon : undefined
+		// 格子里只有十几像素：多字标签退回首字（见 forestCellIcon），否则会被截成「…」。
+		const explicit = typeof tree.icon === 'string' && tree.icon !== '' ? forestCellIcon(tree.icon) : undefined
 		const shape = explicit === undefined ? specialShapeOf('treeRoot', theme, 1) : favShape(explicit, 1)
 		const state = tree.currentTree ? 'current' : tree.pinned ? 'favorite' : tree.unread ? 'unread' : 'normal'
 		const starBase = tree.pinned
@@ -1776,7 +1869,12 @@ export function Rail(props) {
 	const right = railRight(box, railWidth, window.innerWidth)
 	const height = available
 	const forestHeader = FOREST_ICON + 8 + Math.ceil(quickTrees.length / TREE_RAIL_COLUMNS) * (TREE_RAIL_SIZE + TREE_RAIL_GAP)
-	const treeTop = forestHeader + Math.max(0, (height - forestHeader - treeHeight) / 2)
+	// 根部方块比一个点高（四字两行 ≈2.7em）：它向上溢出的那半截要先在顶部让出来（T15）。
+	// 行中心 / 行高公式一个字都不动 —— 让位只加在顶部内边距上，方块自己向上溢出。
+	const rootNodeOfTree = graph.nodes.find((node) => node.root === true)
+	const rootIconOfTree = rootNodeOfTree === undefined ? '' : rootIconOfNode(rootNodeOfTree)
+	const rootLetUp = rootLetUpOf(rootIconOfTree, dotSize)
+	const treeTop = railTreeTop(forestHeader, height, treeHeight, rootLetUp)
 
 	// 森林图标固定在带子顶部；树本身从常驻图标区下面开始，不被压住。
 	// 图标是 docs/icon.png（绿底版）缩到 64px 的内联副本：浏览器半必须是一个文件，
@@ -2036,7 +2134,7 @@ export function Rail(props) {
 				// ⚠️ `overflow` 只在**被裁短**时开。常开会把"最左那列的字框往空当里借一点"（clipLeft < 0
 				// 那条，见 rowSlots 的 lo）一起切掉；被裁短时 clipLeft 恒为 0，那会儿本来就不借，
 				// 裁掉的正好是落在负坐标的列 —— 保证多出来的树不会画到聊天正文上。
-				style: { position: 'absolute', right: 0, top: `${treeTop}px`, width: `${railWidth}px`, height: `${treeHeight}px`, pointerEvents: 'auto', overflow: capped ? 'hidden' : 'visible' },
+				style: { position: 'absolute', right: 0, top: `${treeTop - rootLetUp}px`, width: `${railWidth}px`, height: `${treeHeight + rootLetUp}px`, pointerEvents: 'auto', overflow: capped ? 'hidden' : 'visible' },
 				// hover intent：整条导轨只有这一个 mousemove 在做命中。
 				//   · 还没开卡片 → 碰到点就立刻开（要跟手）
 				//   · 已经开着  → 每次移动都把计时器清掉；只有**停住** restMs 才换目标

@@ -69,7 +69,7 @@ console.log('用例 1：不可写时说明原因，控件全禁用')
 	const card = open(store)
 	const note = card.find((el) => el.props.role === 'status')
 	check(note !== undefined && note.textContent.includes('暂时不可写') && note.textContent.includes('loading'), `不可写时该有一行说明带状态，实际 ${note && note.textContent}`)
-	check(numbers(card).length === 12 && numbers(card).every((el) => el.props.disabled === true), '不可写时每个数值框都该禁用')
+	check(numbers(card).length === 13 && numbers(card).every((el) => el.props.disabled === true), '不可写时每个数值框都该禁用')
 	card.unmount()
 }
 
@@ -88,7 +88,7 @@ console.log('用例 2：可写时每一项都在；分类用分割线隔开，�
 	check(card.findAll((el) => el.tag === 'hr').length === SETTING_SECTIONS.length - 1, '每个分类之后（首个除外）都该有一条分割线')
 	check(sectionGrid('scale') !== undefined && sectionGrid('scale').children.length === 4, '尺度与间距该把 4 项排进同一张网格')
 	check(sectionGrid('window') !== undefined && sectionGrid('window').children.length === 4, '窗口与滚动该把 4 项排进同一张网格')
-	check(sectionGrid('interaction') !== undefined && sectionGrid('interaction').children.length === 8, '提示与交互该把 4 个数值 + 4 个开关排进同一张网格')
+	check(sectionGrid('interaction') !== undefined && sectionGrid('interaction').children.length === 9, '提示与交互该把 5 个数值 + 4 个开关排进同一张网格')
 	check(String(sectionGrid('scale').style.gridTemplateColumns).includes('260px'), '标量网格该按 260px 起排，宽屏一行两项')
 	check(sectionGrid('shape') !== undefined && sectionGrid('shape').children.length === SHAPE_ROWS.length && String(sectionGrid('shape').style.gridTemplateColumns).includes('300px'), '压缩与摘要形状该用 300px 起排的两列网格')
 	check(sectionGrid('ink') !== undefined && sectionGrid('ink').children.length === INK_ROWS.length && String(sectionGrid('ink').style.gridTemplateColumns).includes('280px'), '颜色与线型该用 280px 起排的两列网格')
@@ -101,9 +101,9 @@ console.log('用例 2：可写时每一项都在；分类用分割线隔开，�
 	const covers = card.findAll((el) => el.tag === 'div' && el.style.gap === '8px 14px')
 	check(covers.length === SHAPE_ROWS.length + SPECIAL_SHAPE_ROWS.length, `每个形状行的字符 / 图片该合并到同一覆盖行，实际 ${covers.length} 行`)
 	check(covers.every((el) => el.children.length === 2), '覆盖行里该同时有字符和图片两个入口')
-	// 十二个数值框：行间距、列间距、节点直径、图标字号、显示行数、最多分支、滚轮步长、占位、提示延时、提示字号、列表字号、提示不透明度
+	// 十三个数值框：行间距、列间距、节点直径、图标字号、显示行数、最多分支、滚轮步长、占位、提示延时、提示字号、列表字号、提示不透明度、根节点自动图标字数（T15）
 	const boxes = numbers(card)
-	check(boxes.length === 12, `该有 12 个数值框，实际 ${boxes.length}`)
+	check(boxes.length === 13, `该有 13 个数值框，实际 ${boxes.length}`)
 	const input = (label) => card.find((el) => el.tag === 'input' && el.props['aria-label'] === label)
 	check(input('行间距').props.value === String(ROW.fallback) && input('显示行数').props.value === String(ROWS.fallback), '行高 / 显示行数默认值不对')
 	check(input('最多展开列数').props.value === String(BRANCH.colsFallback) && input('滚轮步长').props.value === String(WHEEL.fallback), '最多分支 / 滚轮步长默认值不对')

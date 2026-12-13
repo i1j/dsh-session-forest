@@ -62,6 +62,7 @@ const PARTS = [
 	'panel-bridge.js',
 	'local-panel.js',
 	'ui-settings.js',
+	'autolabel.js',
 	'rail.js',
 	'pure.js',
 	'apply.js',

@@ -115,6 +115,7 @@ handler 拿到的第三个参数是准入后的 Peer（现在用不到，只接�
 | `panel-bridge.js` | Rail → 右侧栏局部页的当前树快照、节点焦点与悬停 label 通道（只传引用 / key / 标签，不读盘） |
 | `local-panel.js` | 局部细节视图：按 `node.no` 升序的卡片流；rail 焦点滚动到第四张并展开，选中卡带蓝框；卡片编号用节点编号，提问保持原文，回答顶格 |
 | `ui-settings.js` | 设置卡片 |
+| `autolabel.js` | 根节点自动图标的选词与去重（T15）：清洗标题 → 动词表最长匹配 → 动词后第一段实词的前 2 字 → `动词|名词` 四字两行；`rootLabelsOf` 按显示顺序整批去重（换名词窗口 → 换动词 → 降两字 → 降单字）。纯函数，不 import react |
 | `rail.js` | 树本体；连线颜色 `lineInk`、省略段 `n` / 分支 N 标识和省略点都从这里画；展开分支从连接线顶端拐出（`branchTop`），折叠 N 的横线同高而 N 留在半行；省略段和分支 N 共用 `summaryMarker`：悬停开列表、单击固定；分支列表显示会话名（`branchTitleOf`），省略段仍显示 `#编号 + 摘要`；两个列表都支持双击展开 rail 上全部节点（`expandAllNodes`）；根节点点击还会请 host 重生成有变动分支的会话名；折叠列表用 `foldAnchor` 贴标记打开，并与节点详情卡共用热座；列表每行前面的节点图标和导轨共用 `lookOf` / `dotStyle` / `dotInside`（`foldItemIcon`，外接宽按 `drawnWidth` 防止菱形 / 星星被裁），文字仍单行省略；折回热区在父行被窗口裁掉时改挂到分支头节点上；`markVisited` 统一记录点击足迹 |
 | `pure.js` | 离线测试出口 `__pure` |
 | `apply.js` | 宿主 API 转调层 + 挂 slot；两代宿主的浏览器半分岔也在这里（`uiWorkspace.openSession` / `uiSession.sessionStatus`，用 `ctx.inject` 可选接，接不上走 0.1.5 的老路）|
