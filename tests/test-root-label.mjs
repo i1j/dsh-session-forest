@@ -45,7 +45,7 @@ console.log('用例 2：一个动词 + 一个名词（卡里的两个例子）')
 	check(pure.rootLabelOf('1. **修复** `C:\\x\\y` 会话森林 (次要) @某人') === '修复|会话', `清洗不对：${pure.rootLabelOf('1. **修复** `C:\\\\x\\\\y` 会话森林 (次要) @某人')}`)
 }
 
-console.log('用例 3：三棵同名前缀的树必须拿到三个不同的标签')
+console.log('用例 3：三棵同名标题必须拿到三个不同的标签（换"下一段名词"，不移动窗口）')
 {
 	const titles = ['修复会话森林，适配最新 DSH 版本', '修复会话森林，适配最新 DSH 版本', '修复会话森林，适配最新 DSH 版本']
 	const map = pure.rootLabelsOf(['a', 'b', 'c'], (key) => titles['abc'.indexOf(key)])
@@ -55,16 +55,18 @@ console.log('用例 3：三棵同名前缀的树必须拿到三个不同的标�
 	check(labels.every((one) => one.includes('|')), `撑得住的时候都该是两行，实际 ${JSON.stringify(labels)}`)
 }
 
-console.log('用例 4：冲突先换名词，再换动词')
+console.log('用例 4：冲突换「下一段名词」，再换动词 —— 段内绝不右移')
 {
-	// 同标题四棵：第 2、3 棵在同一段名词里右移窗口，第 4 棵换下一个动词（适配）
+	// 同标题四棵：第 2、3 棵换后面两段名词（适配 / 版本），第 4 棵换下一个动词（适配）
 	const map = pure.rootLabelsOf(['a', 'b', 'c', 'd'], () => '修复会话森林，适配最新 DSH 版本')
 	const labels = ['a', 'b', 'c', 'd'].map((key) => map.get(key))
 	check(labels[0] === '修复|会话', `实际 ${JSON.stringify(labels)}`)
-	check(labels[1] === '修复|话森', `第二棵该换名词窗口「修复|话森」，实际「${labels[1]}」`)
-	check(labels[2] === '修复|森林', `第三棵再右移「修复|森林」，实际「${labels[2]}」`)
+	check(labels[1] === '修复|适配', `第二棵该换下一段名词「修复|适配」，实际「${labels[1]}」`)
+	check(labels[2] === '修复|版本', `第三棵再换一段「修复|版本」，实际「${labels[2]}」`)
 	check(labels[3] === '适配|最新', `第四棵该换动词「适配|最新」，实际「${labels[3]}」`)
 	check(new Set(labels).size === 4, `四棵仍要互不相同：${JSON.stringify(labels)}`)
+	// ⚠️ 这是卡里明令禁止的那个毛病：「话森」是段内右移一个字切出来的半个词
+	check(labels.every((one) => !one.includes('话森')), `不许出现段内右移切出来的「话森」：${JSON.stringify(labels)}`)
 }
 
 console.log('用例 5：降级链 4 → 3(2+1) → 2(单行) → 1')
@@ -137,6 +139,28 @@ console.log('用例 11：两行框按行截断（坑②：不是整体一个省�
 	check(tight.lines[0] === '…', `长的那行该截成「…」，实际 ${JSON.stringify(tight.lines[0])}`)
 	check(tight.lines[1] === '宿', `短的那行不该被牵连，实际 ${JSON.stringify(tight.lines[1])}`)
 	check(tight.glyph === '…\n宿', `画出来的字该是两行拼起来的，实际 ${JSON.stringify(tight.glyph)}`)
+}
+
+console.log('用例 12：真实样本回归（BACKLOG T15 那张表，逐行对上；主管实测过的真标题）')
+{
+	// ⚠️ 这张表是**回归基线**，不是示例：改选词层时逐行跑，任何一行变了都要先问清楚再改。
+	//    这里出现的每个毛病都真发生过：拉丁词当名词（wi / BA / sq）、段内右移（话森）、
+	//    客套前缀当动词（帮我）、"的"后面的头没接住（分支）。
+	const rows = [
+		['修复 wide-dock 适配最新版本', '修复|适配'],
+		['修复会话森林，适配最新DSH版本', '修复|会话'],
+		['修复会话森林的分支摘要', '修复|分支'],
+		['把宿主围栏迁到 0.3.0 的 auth 声明', '迁|宿主'],
+		['帮我看看 llama.cpp 路由', '看看|路由'],
+		['整理 BACKLOG 里的待办', '整理|待办'],
+		['升级 sql-vet 知识库索引', '升级|知识'],
+		['调研 dsh 插件升级路径', '升级|路径'],
+	]
+	for (const [title, want] of rows) {
+		const got = pure.rootLabelOf(title)
+		check(got === want, `「${title}」该是「${want}」，实际「${got}」`)
+	}
+	console.log(`  ${rows.length} 行全部对上`)
 }
 
 report()

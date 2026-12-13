@@ -4,58 +4,74 @@
  * 【为什么单独一份】这段规则和画界面无关，只跟"标题里哪四个字值得当图标"有关；
  * 而它最容易被改坏的地方恰恰是**看不见**的：三棵同名前缀的树撞成一个标签时，
  * 界面上只是两个根节点长得一样，没人会报错。所以规则全在这里，测试
- * `tests/test-root-label.mjs` 一条一条钉着。
+ * `tests/test-root-label.mjs` 一条一条钉着（外加 BACKLOG T15 那张「真实样本回归」表）。
  *
- * 【规则是 T15 卡里定死的，别自由发挥】
+ * 【规则是 T15 卡定死的，别自由发挥】
  *   1. 清洗：去 markdown 标记 / 代码块 / URL / 路径 / @提及 / 括号补充 / 标点 / 行首编号；
  *   2. 动词：`ROOT_VERBS` 小词表，最长匹配优先，命中位置越前越好；
- *   3. 名词：动词之后第一段实词（跳 `NOUN_SKIP_WORDS` 里的虚词与标点），取前 2 个 grapheme；
- *      动词**后面**没有实词时（「迁到 0.3.0」这种），退到动词前面那段实词的开头 2 字；
- *   4. 四字 = 动词一行 + 名词一行（`char2:` 的 `动词|名词`）；不足四字按降级链走；
- *   5. **不做词频打分**：宿主机没有分词器，2-gram 打分在中文上会切出「话森」这种半个词，
- *      宁可"动词表 + 第一个实词"这种可预测的规则。
+ *   3. 名词：动词之后**第一段中文实词**（连续 CJK，跳过虚词 / 胶水字 / 拉丁数字串），
+ *      取这一段**段首**的前 2 个 grapheme。**段内不许左右移窗口** —— 「话森」就是右移一个字
+ *      切出来的半个词，卡里明令禁止。段里有「的」时取「的」后面那一段（「会话森林的分支摘要」→ 分支）；
+ *      动词后面没有实词时（「迁到 0.3.0」这种），退到动词前面那段实词的开头 2 字；
+ *   4. 拉丁 / 数字串（`wide-dock` / `BACKLOG` / `sql-vet` / `0.3.0`）**不当名词**；
+ *      整句一个中文段都没有时才退回拉丁段的前 2 个 grapheme；
+ *   5. 客套前缀（`帮我` / `请你` / `麻烦你` / `我想` / `我要`）先剥掉；`看看` 是动词，不是名词；
+ *   6. 四字 = 动词一行 + 名词一行（`char2:` 的 `动词|名词`）；不足四字按降级链走。
+ *
+ * 【为什么不做词频打分】宿主机没有分词器，2-gram 打分在中文里会切出「话森」这种半个词
+ * —— 这张卡修的正是这个毛病。宁可"动词表 + 第一段实词"这种可预测的规则，也不要看不见的启发式。
  *
  * 【去重】范围是同一屏森林里的树根，按显示顺序先到先得；冲突依次尝试
- * `换名词窗口（右移 1 字，最多 3 次）→ 换动词（下一个命中的词）→ 降成两字（动词那行）→ 降成单字`。
- * **不许加数字后缀**（和分支标识 `N` 撞意思）。手填的图标若是 1–4 个字的文字，也由调用方
- * 放进 `taken` 占位（看起来一样就是一样糟）；全局 `char:` / `img:` 不参与抢占。
- * 全都占满时宁可**不给标签**（空串 → 退回全局根节点形状），也不硬塞一个重名的。
+ * `换下一段名词（最多 3 段）→ 换动词（下一个命中的词）→ 降成两字（动词那行）→ 降成单字`；
+ * 全都占满时给空串（退回全局根节点形状）。**绝不用"移动窗口"制造新标签**，也不加数字后缀。
+ * 手填的图标若是 1–4 个字的文字，也由调用方放进 `taken` 占位（看起来一样就是一样糟）；
+ * 全局 `char:` / `img:` 不参与抢占。
  *
  * @module autolabel
  */
 
 /**
- * 动词表（T15 卡原文）。匹配时**最长优先**，位置越前越好。
+ * 动词表（T15 卡原文 + 两个真实样本逼出来的补充）。
  *
  * 故意收窄到"改代码 / 改东西"这一族：它是这个插件用户真正会写的东西。
  * 表里没有的词就当名词的一部分 —— 宁可给出一个可预测的偏题标签，也不要靠 2-gram 乱切。
+ *
+ * 补充的两处都有实测依据（BACKLOG T15「真实样本回归」）：
+ *   · `迁`：「把宿主围栏迁到 0.3.0」只有单字「迁」，表里只有「迁移」就认不出；
+ *   · `看看`：「帮我看看 llama.cpp 路由」里它是动词，不当动词就会变成名词「看看」。
  */
 export const ROOT_VERBS = [
 	'修复', '适配', '迁移', '升级', '合并', '拆分', '重构', '优化', '追加', '新增',
 	'删除', '移除', '回退', '排查', '验证', '测试', '清理', '对齐', '导出', '导入',
 	'安装', '调整', '修改', '整理', '补齐', '实现', '支持', '复现', '定位', '记录',
-	'归档', '打开', '关闭', '搜索', '显示', '记住', '恢复', '改成', '换成',
-	// 「迁」单独列出来：卡里的例子「把宿主围栏迁到 0.3.0」只有「迁」，表里只有「迁移」就认不出
+	'归档', '打开', '关闭', '搜索', '显示', '记住', '恢复', '改成', '换成', '看看', '看下',
 	'迁',
 	'改', '加', '删', '写', '读', '装', '换', '补', '查', '修', '拆', '合',
 ]
 
 /**
- * 取名词时要跳过的虚词与语气词（T15 卡原文）。
+ * 找名词时要跳过的虚词与语气词（T15 卡原文）。
  *
- * 只在**找名词**这一步用：动词之后、名词之前的那串虚词要跳过（「修复**了**会话森林」），
- * 动词表本身的匹配不受它影响。
+ * ⚠️ `的` 故意**不在这里**：它有专门的处理（「A 的 B」取 B，见 `nounSegments`），
+ *    当普通虚词跳掉的话「修复会话森林的分支摘要」会取到「会话」。
  */
-export const NOUN_SKIP_WORDS = ['了', '的', '一下', '吧', '呢', '啊', '然后', '再', '就', '都', '也', '又', '里', '上', '下']
+export const NOUN_SKIP_WORDS = ['了', '一下', '吧', '呢', '啊', '然后', '再', '就', '都', '也', '又', '里', '上', '下']
 
 /**
  * 汉语里的"胶水字"：它们本身不构成名词，只表示对象 / 方向 / 处置。
  *
  * T15 卡里给的例子「把宿主围栏迁到 0.3.0」→ `迁|宿主` 逼出来的：动词后面只有
  * 「到 0.3.0」（没有实词），真正的名词在动词前面，而它前面还挂着一个「把」。
- * 所以这两处都要能剥掉胶水字 —— 这张表就是为此存在，不是新的分词器。
  */
 export const GLUE_WORDS = ['把', '到', '在', '给', '让', '使', '对', '向', '从', '于', '用', '为', '与', '和', '并', '及', '或', '将', '被', '由', '往', '朝']
+
+/**
+ * 客套前缀：用户打字时的开场白，不是内容。
+ *
+ * 只在**标题开头**剥（「帮我看看…」→「看看…」）；出现在句子中间的「帮我」不算前缀，
+ * 那里按普通字处理。按卡里的说法，这几个和 `NOUN_SKIP_WORDS` 是一族。
+ */
+export const COURTESY_PREFIXES = ['麻烦你', '请你', '帮我', '帮忙', '麻烦', '我想', '我要', '请']
 
 /** 默认一个标签最多几个字。设置里的 `autoRootIconChars` 只能是 1 / 2 / 4。 */
 export const ROOT_LABEL_CHARS = 4
@@ -66,14 +82,18 @@ export const LABEL_LINE_CHARS = 2
 /** 两行标签的分隔符（和 `char2:` 形状值里的一致）。 */
 export const LABEL_BREAK = '|'
 
-/** 一个标签最多试几个动词（去重时"换动词"的深度）。 */
+/** 去重时最多试几段名词 / 几个动词。 */
+const SEGMENT_TRY_MAX = 3
 const VERB_TRY_MAX = 3
+
+/** 常用汉字的码位范围（够用了：生僻字落到"非 CJK"就按拉丁处理，不会崩）。 */
+const CJK_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/
 
 /**
  * 把一段文字切成用户眼里的"一个字"。
  *
  * 用 `Intl.Segmenter` 而不是 `[...text]`：ZWJ 组合 emoji、带变体选择符的符号按码点切会剩半个。
- * 老环境没有 Segmenter 就退回码点（`firstGlyphOf` 同款兜底）。
+ * 老环境没有 Segmenter 就退回码点。
  * @param text - 原文
  * @returns grapheme 数组；空串 / undefined 给空数组
  */
@@ -82,9 +102,7 @@ export function graphemesOf(text) {
 	if (raw === '') return []
 	try {
 		if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
-			const out = []
-			for (const one of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(raw)) out.push(one.segment)
-			return out
+			return [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(raw)].map((one) => one.segment)
 		}
 	} catch {
 		/* 老环境 / 被裁掉的 Intl：下面按码点兜底 */
@@ -94,9 +112,6 @@ export function graphemesOf(text) {
 
 /**
  * 能当标签用的 grapheme：空白不算字。
- *
- * 「👨‍👩‍👧 一家人」这种标题里，emoji 和后面的字之间那个空格不是内容；算进去的话
- * 标签尾巴上会挂一个看不见的空格。
  * @param text - 原文
  * @returns 去掉空白后的 grapheme 数组
  */
@@ -140,6 +155,39 @@ export function cleanTitleOf(title) {
 }
 
 /**
+ * 是不是汉字（含扩展 A 区）。
+ * @param glyph - 一个 grapheme
+ * @returns 是不是
+ */
+function isCjk(glyph) {
+	return typeof glyph === 'string' && glyph !== '' && CJK_RE.test(glyph)
+}
+
+/**
+ * 是不是空格（grapheme 级）。
+ * @param glyph - 一个 grapheme
+ * @returns 是不是
+ */
+function isSpace(glyph) {
+	return typeof glyph === 'string' && glyph.trim() === ''
+}
+
+/**
+ * 剥掉标题开头的客套前缀（「帮我看看…」→「看看…」）。
+ * @param parts - 标题的 grapheme 数组
+ * @returns 剥完之后的数组（同一个引用或新的切片）
+ */
+function stripCourtesy(parts) {
+	let at = 0
+	for (let guard = 0; guard < COURTESY_PREFIXES.length + 1; guard += 1) {
+		const len = wordAt(parts, at, COURTESY_PREFIXES)
+		if (len === 0) break
+		at += len
+	}
+	return at === 0 ? parts : parts.slice(at)
+}
+
+/**
  * 一张词表从某个位置起最长能命中几个 grapheme。
  * @param parts - 已经切好的 grapheme 数组
  * @param at - 起点下标
@@ -180,99 +228,155 @@ function verbHitsOf(parts) {
 }
 
 /**
- * 这个 grapheme 能不能当名词的第一个字：字母 / 汉字 / emoji 都算，数字和符号不算。
- * @param glyph - 一个 grapheme
- * @returns 能不能
+ * 当前位置是不是虚词 / 胶水字，是的话返回要跳过的长度。
+ * @param parts - grapheme 数组
+ * @param at - 起点
+ * @returns 要跳过的长度；不是虚词为 0
  */
-function nounLike(glyph) {
-	return typeof glyph === 'string' && /[\p{L}\p{S}]/u.test(glyph)
+function fillerLenOf(parts, at) {
+	return Math.max(wordAt(parts, at, NOUN_SKIP_WORDS), wordAt(parts, at, GLUE_WORDS))
 }
 
 /**
- * 跳过开头的虚词 / 胶水字 / 标点（这里已经只剩 grapheme）。
+ * 从 `at` 起跳过空白。
  * @param parts - grapheme 数组
  * @param at - 起点
- * @returns 跳完之后的下标
+ * @returns 第一个非空白下标
  */
-function skipFiller(parts, at) {
+function skipSpaces(parts, at) {
 	let cursor = at
-	for (let guard = 0; guard < parts.length; guard += 1) {
-		if (cursor >= parts.length) break
-		const len = Math.max(wordAt(parts, cursor, NOUN_SKIP_WORDS), wordAt(parts, cursor, GLUE_WORDS))
-		if (len === 0) break
-		cursor += len
-	}
+	while (cursor < parts.length && isSpace(parts[cursor])) cursor += 1
 	return cursor
 }
 
 /**
- * 动词之后第一段实词的前两个 grapheme。
- *
- * 紧跟其后的另一个动词（「修复迁移会话森林」）不是名词：跳过它再找。
- * @param parts - 清洗后的 grapheme 数组
- * @param hit - 动词命中
- * @returns `{glyphs, at}`；后面没有实词则 `undefined`
+ * 从 `at` 起连续非空白的长度。
+ * @param parts - grapheme 数组
+ * @param at - 起点
+ * @returns 结束下标（不含）
  */
-function nounAfter(parts, hit) {
-	let cursor = skipFiller(parts, hit.at + hit.len)
-	for (let guard = 0; guard < VERB_TRY_MAX; guard += 1) {
-		const len = wordAt(parts, cursor, ROOT_VERBS)
-		if (len === 0) break
-		cursor = skipFiller(parts, cursor + len)
-	}
-	const first = parts[cursor]
-	if (!nounLike(first)) return undefined
-	const glyphs = [first]
-	const second = parts[cursor + 1]
-	if (second !== undefined && nounLike(second)) glyphs.push(second)
-	return { glyphs, at: cursor }
+function runEndOf(parts, at) {
+	let end = at
+	while (end < parts.length && !isSpace(parts[end])) end += 1
+	return end
 }
 
 /**
- * 动词前面那段实词的开头两个 grapheme。
+ * 动词之后的**名词候选段**，按优先顺序排好（最多 `SEGMENT_TRY_MAX` 段）。
  *
- * 只在"动词后面没有实词"时才用（「把宿主围栏迁到 0.3.0」→ 宿主）。
- * @param parts - 清洗后的 grapheme 数组
- * @param hit - 动词命中
- * @returns `{glyphs, at}`；前面也没有则 `undefined`
+ * 规则（T15 卡「三条修正」）：
+ *   · 只认**中文实词段**（连续 CJK），取段首前 2 字，**段内绝不右移**；
+ *   · 拉丁 / 数字串不产生候选，直接跳过（它们是修饰语：`wide-dock`、`BACKLOG`）；
+ *   · 段里出现「的」就取「的」后面那一段当第一候选（「会话森林的分支摘要」→ 分支摘要），
+ *     前面那段只作为去重时的备选；
+ *   · 「的」后面紧跟拉丁串（「0.3.0 的 auth 声明」）说明这个头断了：后面那段不算名词，
+ *     交给"动词前面"的兜底。
+ * @param parts - 清洗后的 grapheme 数组（含空格，空格是段边界）
+ * @param from - 动词结束位置
+ * @returns 候选段字符串数组（原样段，取字在 `leadOf` 里做）
  */
-function nounBefore(parts, hit) {
-	// 动词就在开头：它前面没有名词，别把动词自己当名词（「修复」→「修复|修复」就是这条）
-	if (hit.at <= 0) return undefined
-	// 先往回找到这段实词的起点：一路退，遇到虚词 / 胶水字就停
+function nounSegments(parts, from) {
+	const out = []
+	let at = skipSpaces(parts, from)
+	let guard = 0
+	while (at < parts.length && guard < 64) {
+		guard += 1
+		const filler = fillerLenOf(parts, at)
+		if (filler > 0) {
+			at = skipSpaces(parts, at + filler)
+			continue
+		}
+		const glyph = parts[at]
+		if (!isCjk(glyph)) {
+			// 拉丁 / 数字串：跳过整段（不当名词），后面的中文段还有机会
+			at = skipSpaces(parts, runEndOf(parts, at))
+			continue
+		}
+		const end = runEndOf(parts, at)
+		const text = parts.slice(at, end).join('')
+		at = skipSpaces(parts, end)
+		// 段内的「的」：头在后面（「会话森林的分支摘要」→ 分支摘要）
+		const cut = text.lastIndexOf('的')
+		if (cut >= 0) {
+			const head = text.slice(cut + 1)
+			const before = text.slice(0, cut)
+			if (head !== '') out.push(head)
+			for (const one of before.split('的')) if (one !== '') out.push(one)
+			return out.slice(0, SEGMENT_TRY_MAX)
+		}
+		out.push(text)
+		// 段首后面直接跟着「的」+ 一段中文：段本身是修饰语，头在后面那段
+		if (parts[at] === '的') {
+			const next = skipSpaces(parts, at + 1)
+			if (next >= parts.length || !isCjk(parts[next])) return []
+			const headEnd = runEndOf(parts, next)
+			const head = parts.slice(next, headEnd).join('')
+			return [head, ...out].slice(0, SEGMENT_TRY_MAX)
+		}
+		if (out.length >= SEGMENT_TRY_MAX) break
+	}
+	return out.slice(0, SEGMENT_TRY_MAX)
+}
+
+/**
+ * 动词**前面**那段实词（「把宿主围栏迁到 0.3.0」→ 宿主围栏）。
+ *
+ * 只在"动词后面没有实词"时才用。剥掉段首的胶水字（把 / 到…）再取段首。
+ * @param parts - 清洗后的 grapheme 数组
+ * @param at - 动词起点
+ * @returns 那一段（字符串）；前面什么都没有则 `undefined`
+ */
+function nounSegmentBefore(parts, at) {
+	if (at <= 0) return undefined
+	// 往回找到这段实词的起点：一路退，遇到虚词 / 胶水字就停
 	let start = 0
-	for (let at = 0; at < hit.at; at += 1) {
-		const len = Math.max(wordAt(parts, at, NOUN_SKIP_WORDS), wordAt(parts, at, GLUE_WORDS))
-		if (len > 0) start = at + len
+	for (let cursor = 0; cursor < at; cursor += 1) {
+		const len = fillerLenOf(parts, cursor)
+		if (len > 0) start = cursor + len
 	}
-	start = skipFiller(parts, start)
-	const first = parts[start]
-	if (first === undefined || !nounLike(first)) return undefined
-	const glyphs = [first]
-	const second = parts[start + 1]
-	if (second !== undefined && nounLike(second) && wordAt(parts, start + 1, GLUE_WORDS) === 0) glyphs.push(second)
-	return { glyphs, at: start }
+	// 段首可能还挂着胶水 / 客套字，再跳一次
+	let cursor = skipSpaces(parts, start)
+	for (let guard = 0; guard < parts.length; guard += 1) {
+		const len = Math.max(fillerLenOf(parts, cursor), wordAt(parts, cursor, COURTESY_PREFIXES))
+		if (len === 0) break
+		cursor = skipSpaces(parts, cursor + len)
+	}
+	if (cursor >= at) return undefined
+	const end = Math.min(runEndOf(parts, cursor), at)
+	const text = parts.slice(cursor, end).join('').trim()
+	return text === '' ? undefined : text
 }
 
 /**
- * 从 `from` 起连续几个 grapheme 的窗口（跳开头的虚词 / 胶水字）。
+ * 整句一个中文段都没有时的兜底：第一个拉丁 / 数字串。
  * @param parts - 清洗后的 grapheme 数组
- * @param from - 起点
- * @param want - 要几个
- * @returns grapheme 数组（可能比 want 短）
+ * @returns 那一段；没有则 `undefined`
  */
-function windowOf(parts, from, want) {
-	const start = skipFiller(parts, from)
-	return parts.slice(start, start + want).filter((one) => nounLike(one) || /\p{N}/u.test(one))
+function latinRunOf(parts) {
+	for (let at = 0; at < parts.length; at += 1) {
+		if (isSpace(parts[at]) || isCjk(parts[at])) continue
+		return parts.slice(at, runEndOf(parts, at)).join('')
+	}
+	return undefined
+}
+
+/**
+ * 一段文字的前 `want` 个 grapheme。
+ * @param text - 一段文字
+ * @param want - 要几个
+ * @returns 前 want 个字
+ */
+function leadOf(text, want) {
+	return graphemesOf(text).slice(0, want).join('')
 }
 
 /**
  * 一个标签所有能试的写法，按卡里的顺序排好。
  *
- * 四字：`动词|名词（名词窗口右移 0..2）→ 下一个动词的同一条链 → 动词后的 4 字窗口（2+2）
- *        → 动词单行 → 单字`；
- * 两字：`前两字 → 窗口右移 → 单字`；一字：每个字各试一次。
- * 同一串只留第一次出现的位置（去重、保序）。
+ * 四字：`动词|第一段名词 → 动词|第二段 → 动词|第三段 → 下一个动词的同一条链
+ *        → 动词后面的 4 字窗口 → 动词单行 → 单字`；
+ * 两字：`前两字 → 单字`；一字：每个字各试一次。
+ * 每一条都会去重（同一串只留第一次出现的位置）。
  * @param parts - 清洗后的 grapheme 数组
  * @param chars - 1 / 2 / 4
  * @returns 候选标签（保序、已去重）
@@ -286,55 +390,58 @@ function candidatesOf(parts, chars) {
 		out.push(text)
 	}
 	const line = (slice) => slice.join('')
-	const pair = (left, right) => push(left + LABEL_BREAK + right)
-	if (parts.length === 0) return out
+	const pair = (left, right) => (right === '' ? push(left) : push(left + LABEL_BREAK + right))
+	const body = stripCourtesy(parts)
+	if (body.length === 0) return out
 	if (chars === 1) {
-		for (const one of parts) push(one)
+		for (const one of body) if (!isSpace(one)) push(one)
 		return out
 	}
 	if (chars === 2) {
-		if (parts.length >= 2) push(line(parts.slice(0, 2)))
-		for (let at = 1; at + 2 <= parts.length; at += 1) push(line(parts.slice(at, at + 2)))
-		push(parts[0])
+		const flat = body.filter((one) => !isSpace(one))
+		if (flat.length >= 2) push(line(flat.slice(0, 2)))
+		push(flat[0])
 		return out
 	}
-	const hits = verbHitsOf(parts)
+	const hits = verbHitsOf(body)
 	if (hits.length > 0) {
-		// ① 动词 + 名词：名词窗口右移 0..2 个字（同位置先到先得，重名的靠右移让开）
+		// ① 动词 + 名词段：**段首前 2 字**，段内不右移；冲突换下一段
 		for (const hit of hits) {
-			const found = nounAfter(parts, hit) || nounBefore(parts, hit)
-			if (found === undefined) continue
-			const head = graphemesOf(hit.verb)
-			if (found.glyphs.length === 2) {
-				pair(line(head), line(found.glyphs))
-				for (let off = 1; off <= 2; off += 1) {
-					const win = windowOf(parts, found.at + off, 2)
-					if (win.length === 2) pair(line(head), line(win))
-				}
-			} else {
-				pair(line(head), found.glyphs[0])
+			const segments = nounSegments(body, hit.at + hit.len)
+			if (segments.length === 0) {
+				// 动词后面没有实词：退到动词前面那段（「把宿主围栏迁到 0.3.0」→ 宿主围栏）
+				const before = nounSegmentBefore(body, hit.at)
+				if (before !== undefined) pair(hit.verb, leadOf(before, LABEL_LINE_CHARS))
+				continue
 			}
+			for (const segment of segments) pair(hit.verb, leadOf(segment, LABEL_LINE_CHARS))
 		}
 		// ② 名词缺 / 太短：动词后面的连续 4 字窗口（2+2）
 		for (const hit of hits) {
-			const win = windowOf(parts, hit.at + hit.len, 4)
+			const win = usableOf(body.slice(hit.at + hit.len).join(''))
 			if (win.length === 4) pair(line(win.slice(0, 2)), line(win.slice(2)))
 			else if (win.length === 3) pair(line(win.slice(0, 2)), win[2])
-			else if (win.length >= 2) push(line(win.slice(0, 2)))
 		}
 		// ③ 降成两字（动词那行），再降成单字
 		for (const hit of hits) push(hit.verb)
 		for (const hit of hits) push(graphemesOf(hit.verb)[0])
-	} else {
-		// 动词缺：开头 4 字窗口（2+2）→ 3 字 2+1 → 2 字单行
-		const win = windowOf(parts, 0, 4)
-		if (win.length === 4) pair(line(win.slice(0, 2)), line(win.slice(2)))
-		else if (win.length === 3) pair(line(win.slice(0, 2)), win[2])
-		else if (win.length >= 2) push(line(win.slice(0, 2)))
+		return out
 	}
-	// 降级链的最后两级：单行两字 → 单字（顺序不能反，否则「会话森林」的第二棵会只拿到「会」）
-	if (parts.length >= 2) push(line(parts.slice(0, 2)))
-	push(parts[0])
+	// 没有动词：整句没有中文段时用拉丁段，否则取开头中文段
+	const cjk = body.filter((one) => !isSpace(one)).join('')
+	const firstCjk = cjk !== '' && isCjk(cjk[0]) ? cjk : ''
+	if (firstCjk !== '') {
+		const win = graphemesOf(firstCjk)
+		if (win.length >= 4) pair(line(win.slice(0, 2)), line(win.slice(2, 4)))
+		else if (win.length === 3) pair(line(win.slice(0, 2)), win[2])
+		else if (win.length === 2) push(line(win.slice(0, 2)))
+		// 降级链：单行两字 → 单字（不许跳过两字就直接给一个字）
+		if (win.length >= 2) push(line(win.slice(0, 2)))
+	} else {
+		const latin = latinRunOf(body)
+		if (latin !== undefined) push(leadOf(latin, LABEL_LINE_CHARS))
+	}
+	push(body.filter((one) => !isSpace(one))[0])
 	return out
 }
 
@@ -352,7 +459,7 @@ export function rootLabelOf(title, opts) {
 	const cleaned = cleanTitleOf(title)
 	if (cleaned === '') return ''
 	const taken = opt.taken instanceof Set ? opt.taken : new Set(Array.isArray(opt.taken) ? opt.taken : [])
-	for (const candidate of candidatesOf(usableOf(cleaned), chars)) if (!taken.has(candidate)) return candidate
+	for (const candidate of candidatesOf(graphemesOf(cleaned), chars)) if (!taken.has(candidate)) return candidate
 	return ''
 }
 
