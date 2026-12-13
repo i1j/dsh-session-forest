@@ -254,12 +254,13 @@ window.__ModuleLoader__.load({
 		/**
 		 * 走不走 `remote-web-ui` 的 `/remote` 通道。
 		 *
-		 * 【为什么需要这个】host 半的七条路由现在问宿主的 `connection` 要判决，
-		 * 那道闸是 **loopback-only** 的：Host 不是 127.0.0.1 / localhost 就直接 403。
-		 * 手机在局域网里开的页面，Host 是局域网 IP —— 直连必然被拒。
+		 * 【为什么需要这个】host 半的七条路由都在 spec 上声明了 `auth: 'required'`，
+		 * 准入是宿主 webserver 做的（Host 围栏 + 来源检查 + token cookie），其中 Host 这道是
+		 * **loopback-only** 的：Host 不是 127.0.0.1 / localhost 就拒绝。手机在局域网里开的页面，
+		 * Host 是局域网 IP —— 直连必然被拒（403）。
 		 *
 		 * 宿主给这种情况留的路是 `remote-web-ui` 的 `/remote` 前缀：它做完配对校验，
-		 * 再以 127.0.0.1 把请求重发进来，于是围栏自然过。那是个**通用前缀转发**
+		 * 再以 127.0.0.1 把请求重发进来，于是准入自然过。那是个**通用前缀转发**
 		 * （`/remote/<任意路径>`），不限于它自己那几条路由，我们直接借用即可 ——
 		 * 不碰它任何内部 API。
 		 *
@@ -303,8 +304,15 @@ window.__ModuleLoader__.load({
 		/**
 		 * 发一次请求；直连被围栏拒掉就改走 `/remote` 再试一次。
 		 *
-		 * 只对 401 / 403 重试 —— 那两个码才是"围栏说不行"。404 / 500 是别的毛病，
-		 * 换条路也一样。重试只发生一次，成了就把 `viaRemote` 钉住，之后不再多跑一个来回。
+		 * 只对 401 / 403 重试 —— 这两个码才是"宿主的准入说不行"：
+		 *   · **401** = 没有 token cookie，或 cookie 过期（签名对不上）。桌面窗口进来时宿主会
+		 *     用 `authenticatedUrl` 换一张，浏览器刷新后也可能过期 —— 换个入口重新签一次就好。
+		 *   · **403** = 来源检查不过（跨站 / Origin 不同源），或 Host 不在 `trustedHosts` 里。
+		 *     局域网页面直连撞到的就是这条：Host 是 192.168.x.x，不是 loopback。
+		 * 404 / 500 是别的毛病，换条路一样错。**503 也不算**：那是宿主 `required` 路由没人给判决
+		 * （准入服务自己坏了），/remote 过来的请求照样撞同一堵墙 —— 把它算进来只是多跑一个来回、
+		 * 还把真正的错误换成 /remote 那份。这是放宽条件，别做。
+		 * 重试只发生一次，成了就把 `viaRemote` 钉住，之后不再多跑一个来回。
 		 * @param path - `API` 之后那一段
 		 * @param init - fetch 的第二个参数
 		 * @returns fetch 的答复
@@ -332,6 +340,8 @@ window.__ModuleLoader__.load({
 			try {
 				if (viaRemote) return await go(REMOTE_PREFIX)
 				const direct = await go('')
+				// 只有宿主的准入会回 401 / 403。别的码（404 路由没挂、500 我写错了、
+				// 503 宿主没人给判决）换条路也是同一堵墙，别把它们也算进来 —— 那叫放宽条件。
 				if (direct.status !== 401 && direct.status !== 403) return direct
 				const relayed = await go(REMOTE_PREFIX)
 				if (relayed.ok) viaRemote = true

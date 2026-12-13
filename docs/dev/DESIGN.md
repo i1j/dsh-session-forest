@@ -296,11 +296,11 @@ DNS rebinding（Host 只认 IP 字面量，因为 rebinding 必须靠域名才�
 问题出在那条判据本身："它不可能是 rebinding" 只是**必要条件**，不是充分条件。
 真正缺的那一半是鉴权，而鉴权不是路由层能自己糊出来的。
 
-#### 现在的做法：把判决交给宿主
+#### 0.2 时代的做法：把判决交给宿主的 connection（历史）
 
-`route()` 里第一件事是问 `connection.requestRejection(req)` —— 那是 `/api/*` 走的
-同一道闸，第一方插件 `@deepseek-ai/dsh-host-open-in-app` 的几条路由用的也是它。
-返回 `undefined` 放行，否则就是该回的状态码。它做三件我们不该自己做的事：
+0.2.x 起 `route()` 第一件事是问 `connection.requestRejection(req)`（返回 `undefined` 放行，
+否则就是该回的状态码）—— 那是 `/api/*` 走的同一道闸，第一方插件
+`@deepseek-ai/dsh-host-open-in-app` 的几条路由用的也是它。它做三件我们不该自己做的事：
 
 | 它挡的 | 怎么挡 |
 |---|---|
@@ -308,13 +308,44 @@ DNS rebinding（Host 只认 IP 字面量，因为 rebinding 必须靠域名才�
 | **CSRF** | `sec-fetch-site: cross-site` 一律拒；带了 Origin 就必须同源（顺带把 `Origin: null` 按不同源处理 —— 手写那版是放行的） |
 | **没登录的人** | 签名 cookie 对不上回 401。这是手写版**完全没有**的一层 |
 
-我们自己只剩两条不属于鉴权的：POST 只收 `application/json`，以及 body **边收边数**
+> ⚠️ 那时**拿不到判决就回 503，不许 fail-open** —— fail-open 等于整道围栏白写；
+> `connection` 也因此写进**顶层 `inject`**：没有它，这几条路由宁可不开。
+> 这个判断在当时是对的。代价后来才看清：闸门挂在调用方身上，宿主一旦删掉那个方法，
+> 这道“保护”就变成**七条路由全线 503** —— 0.3.0 升级当天树整个空白，
+> 用户看到的就是本插件那句「请求被宿主的信任围栏拒绝（503）……」。
+
+留给我们自己的从来只有两条不属于鉴权的：POST 只收 `application/json`，以及 body **边收边数**
 （上限 64 KiB）。以前是 `for await` 一路 push 到底再 parse，等于对面发多少就吃多少；
 收完再判没有意义，内存那时已经吃进去了。
 
-> ⚠️ **拿不到 `connection` 就回 503，不许 fail-open**。fail-open 等于整道围栏白写。
-> `connection` 因此写进**顶层 `inject`**：没有它，这五条路由宁可不开。
-> test-http 用例 7 钉着这条。
+#### 宿主 0.3.0：准入交给 webserver 的 auth
+
+迁移事实（依据：宿主 asar 里的 `dsh/node_modules/@deepseek-ai/dsh/docs/upgrade-guide/v0.2.2-rc.2/connection-page-peer/guide.zh.md`，
+以及 0.3.0-rc.1 的 `dsh-host-webserver/lib/index.js` 与 `dsh-client-connection/lib/index.js`）：
+
+| 0.2.2-rc.2 | 0.3.0-rc.1 |
+|---|---|
+| `requestRejection` / `ConnectionRequestRejection` / `admitConnection` 一族 | 全部移除。`requestRejection` 在 0.3.0-rc.1 的代码里一处不剩，只在两份指南文档里出现 |
+| 准入由调用方触发，拿不到判决只能 fail-closed | `webServer.register` 的 spec 带 `auth: 'required' \| 'anonymous' \| 'deny'`（也收同步选择器），宿主在交给 handler **之前**判 |
+| — | 判决来自 `webserver/authorize` 事件（`dsh-client-connection` 在那儿做 Host / 来源 / cookie 三道检查）；无人决策时 `required` 回 503、`anonymous` 放行 |
+| handler 签名 `(req, res)` | `(req, res, peer?)` —— 第三个参数是准入后的 Peer，不是判决 |
+
+所以 `route()` 现在只在 spec 上写一行 **`auth: 'required'`**，handler 里不再求判决。
+
+**为什么不再自建闸**（这是结论，不是口味）：
+
+- **判据没变。** 还是 Host 围栏 + 来源检查 + token cookie，只是从“调用方来问”改成
+  “宿主先判”。声明 `required` 就是申请这三道检查，和多年前调 `requestRejection`
+  拿到的是同一套判决 —— 换的是挂法，不是标准。
+- **自建必然漏。** 手写那版的判据“它不可能是 DNS rebinding”等于放行所有 IP 字面量；
+  鉴权（cookie）那一层路由层根本糊不出来。同网段一条 curl 读走全部提问预览，就是这么漏的。
+- **声明式不容易坏。** 0.2 那种写法里，宿主删一个方法就变成全站 503；现在宿主自己判，
+  `auth` 掉了会被 `test-http` 用例 1 当场抓住，而不是等手机上发现树是空的。
+- **也没有可问的对象了。** 宿主的 connection 服务里那个方法已经不存在；handler 拿到的
+  `peer` 是“已经放行”的结果，不是判决，拿它做二次判断只会把放行改回拒绝。
+
+`/outlines` 会把每个工作目录下每条分支的提问预览全吐出来，所以 `auth` 只许是 `required`：
+声明成 `anonymous`、或者哪天有人绕开 `route()` 自己 `webServer.register`，等于把这些预览公开。
 
 #### 手机怎么办 —— 这道闸是 loopback-only 的
 
@@ -326,7 +357,10 @@ DNS rebinding（Host 只认 IP 字面量，因为 rebinding 必须靠域名才�
 浏览器半（`src/client/net.js` 的 `send`）因此是这么写的：
 
 1. 先直连。桌面端（127.0.0.1）就到此为止，**不会**白跑 `/remote`（那台机器上很可能压根没装）。
-2. 只在 **401 / 403** 时改走 `/remote` 重试一次。404 / 500 是别的毛病，换条路一样错。
+2. 只在 **401 / 403** 时改走 `/remote` 重试一次。401 = 没有 token cookie 或它过期了，
+   403 = 来源检查不过、或 Host 不在 `trustedHosts` 里（局域网 IP 直连就是这条）。
+   404 / 500 是别的毛病，换条路一样错；**503 也不算**（宿主 `required` 路由没人给判决，
+   `/remote` 过来的请求撞同一堵墙）—— 把它算进来是放宽条件。
 3. 换成了就把 `viaRemote` 钉住，此后不再多跑一个来回。
 4. 换路也不通时，还回去的是**直连那份错**。`/remote` 的 404 只会让人以为路由写错了，
    而直连那份 401 说的才是真正的原因。
@@ -1856,7 +1890,7 @@ antd 的 rc-input、Slate、CodeMirror 的 React 封装用的都是同一套）�
   里面有逐轮 `[轮摘要 turn N]` 段时按逐轮取，取不到再退回整段。
 - 回答优先用 `entry.answer`；只有摘要时用 `entry.summary`；两者都没有就显示「没有回答预览」，不伪造回答。
 - Claude 这类外部引擎的 `assistant/message` 正文为空：显示提问、状态和「正文由外部引擎托管」。
-- 路由走 `connection.requestRejection` 的鉴权围栏，失败 fail-closed；会话在跑时仍不许读旁车。
+- 路由一律声明 `auth: 'required'`，准入由宿主 webserver 做（见「路由自己要设防」）；会话在跑时仍不许读旁车。
 
 #### 同步与状态
 

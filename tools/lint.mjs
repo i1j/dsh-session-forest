@@ -147,7 +147,7 @@ const RULES = [
 	},
 	{
 		id: 'routes-via-http',
-		why: 'HTTP 路由只准用 src/host/http.js 的 route()。直接 webServer.register 等于绕过 connection.requestRejection 那道鉴权围栏（AGENTS.md §4 第 2 条）。',
+		why: 'HTTP 路由只准用 src/host/http.js 的 route()。直接 webServer.register 等于漏掉 spec 上的 auth: required —— 宿主 webserver 不认我们的围栏，那就是把全部会话的提问预览公开（AGENTS.md §4 第 2 条）。',
 		run(report) {
 			for (const file of [...hostFiles, join(root, 'index.js')]) {
 				if (rel(file).endsWith('http.js')) continue

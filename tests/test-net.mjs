@@ -1,9 +1,15 @@
 /**
  * 浏览器半和 host 半之间那条线（src/client/net.js）的用例。
  *
- * 【为什么要测这个】host 半的五条路由现在问宿主的 `connection` 要判决，那道闸是
- * **loopback-only** 的。手机在局域网里开的页面，Host 是局域网 IP，直连必然被拒 ——
+ * 【为什么要测这个】host 半的七条路由都在 spec 上声明了 `auth: 'required'`，准入是宿主
+ * webserver 做的（Host 围栏 + 来源检查 + token cookie），其中 Host 那道是
+ * **loopback-only** 的。手机在局域网里开的页面，Host 是局域网 IP，直连必然被拒（403）——
  * 于是 `net.js` 要在被拒时改走 `remote-web-ui` 的 `/remote` 通道。
+ *
+ * 新语义下"被拒"只有两个码，用例按它们分开钉：
+ *   · 401 = 没有 token cookie，或 cookie 过期（重新签一张就好）
+ *   · 403 = 来源检查不过，或 Host 不在 `trustedHosts` 里（局域网 IP 就是这条）
+ * 503 是"宿主没人给判决"，换条路也撞同一堵墙 —— **不许**把回退条件放宽到它。
  *
  * 这条换路逻辑的失败方式全是静默的：
  *   · 不换路 → 手机上整棵树空白，控制台只有一行 401，没人知道该怎么办
@@ -77,7 +83,24 @@ console.log('用例 2：404 / 500 不触发换路 —— 只有围栏那两个�
 	console.log('  404 和 500 都只发一次，前缀不变')
 }
 
-console.log('用例 3：换路也不通时，还回去的是【直连】那份错')
+console.log('用例 3：503 不算围栏 —— 宿主没人给判决时不许换路')
+{
+	// 0.3.0 起 `auth: 'required'` 的路由在**没人给判决**时由宿主回 503（准入服务自己坏了，
+	// 比如 dsh-client-connection 没挂）。这时 /remote 过来的请求撞的是同一堵墙 ——
+	// 换路只会多跑一个注定失败的来回，还把 503 换成 /remote 的 404。
+	// ⚠️ 这条钉着"别把回退条件放宽成 >=500 / 非 2xx"。
+	reset([503])
+	const error = await getJson('/shape').then(
+		() => undefined,
+		(e) => e,
+	)
+	check(calls.length === 1, `503 不该重试，实际发了 ${calls.length} 次`)
+	check(String(error && error.message).includes('503'), `该把 503 摆出来，实际：${error && error.message}`)
+	check(apiPrefix() === '', '503 之后不该换成 /remote')
+	console.log('  503 只发一次；错误原样带回；前缀不变')
+}
+
+console.log('用例 4：换路也不通时，还回去的是【直连】那份错')
 {
 	// 直连 401（"没有登录凭据"）→ 试 /remote → 404（这台机器没装 remote-web-ui）。
 	// 要是把 404 还回去，用户看到的是"路由不存在"，跟真正的原因差着十万八千里。
@@ -92,7 +115,7 @@ console.log('用例 3：换路也不通时，还回去的是【直连】那份�
 	console.log('  试了两次；报的是 401 不是 404；没有误记')
 }
 
-console.log('用例 4：被围栏拒了就改走 /remote，成了就记住')
+console.log('用例 5：被围栏拒了就改走 /remote，成了就记住')
 {
 	reset([403, 200])
 	await getJson('/outlines', { cwd: 'D:/x' })
@@ -114,7 +137,7 @@ console.log('用例 4：被围栏拒了就改走 /remote，成了就记住')
 	console.log('  403 → 换路 → 带设备头 → 记住；此后只发一次')
 }
 
-console.log('用例 5：请求可以带超时，挂住的 fetch 不会让界面一直等')
+console.log('用例 6：请求可以带超时，挂住的 fetch 不会让界面一直等')
 {
 	const before = globalThis.fetch
 	globalThis.fetch = (url, init) => new Promise((resolve, reject) => {

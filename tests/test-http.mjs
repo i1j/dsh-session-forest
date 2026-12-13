@@ -1,41 +1,44 @@
 /**
  * 路由外壳（src/host/http.js）的用例。
  *
- * 为什么单独测它：五条路由现在共用这一层壳，它错一次就是五个接口一起错。
+ * 为什么单独测它：七条路由现在共用这一层壳，它错一次就是七个接口一起错。
  * 而它又是**最不容易在界面上看出来**的那种错 —— 比如 405 回成 200、
  * 出错体不是 `{error}`（浏览器半的 `net.js` 就指望这个字段说人话）、
  * 图片走了 JSON 编码（那是一屏乱码，不是一张图）。
  *
+ * 【0.3.0-rc.1 起围栏换了主人】宿主的 `webServer.register` 自己按 spec 里的 `auth`
+ * 做准入：`webserver/authorize` 事件由 `dsh-client-connection` 判 Host 围栏 + 来源检查 +
+ * token cookie，没人判时 `required` 回 503、`anonymous` 放行。旧接口
+ * `connection.requestRejection` 已经从宿主代码里删掉了 —— 本插件只声明 `auth: 'required'`，
+ * 不再二次求判决。所以下面的假 ctx **故意没有 connection 服务**：用例跑得通，
+ * 就说明路由真的不依赖那个旧接口。
+ *
  * 不起真的 HTTP 服务：`route()` 要的只是 `ctx.webServer.register`，
- * 给个假的就能把 handler 抠出来，再喂一个假的 req/res。
+ * 给个假的就能把 spec 和 handler 抠出来，再喂一个假的 req/res。
  *
  * @module test-http
  */
 
 import { check, report } from './test-kit.mjs'
 import { inject } from '../index.js'
-import { HttpError, MAX_BODY_BYTES, raw, rejectionOf, route } from '../src/host/http.js'
+import { HttpError, MAX_BODY_BYTES, raw, route } from '../src/host/http.js'
 
 /**
- * 假 ctx：把注册进来的 handler 按路径收起来。
- * @returns `{ctx, handlers}`
+ * 假 ctx：把注册进来的 spec 按路径收起来（auth 也在 spec 上，见用例 1）。
+ * @returns `{ctx, specs}`
  */
 function fakeCtx() {
-	const handlers = new Map()
-	// 宿主 connection 的替身。`fence.verdict` 就是 requestRejection 的返回值：
-	// undefined = 放行，数字 = 该回的状态码。用例随时改它。
-	const fence = { verdict: undefined }
+	const specs = new Map()
 	const ctx = {
 		effect: (run) => run(),
-		connection: { requestRejection: () => fence.verdict },
 		webServer: {
 			register: (spec) => {
-				handlers.set(spec.path, spec.handler)
+				specs.set(spec.path, spec)
 				return () => {}
 			},
 		},
 	}
-	return { ctx, handlers, fence }
+	return { ctx, specs }
 }
 
 /**
@@ -45,15 +48,15 @@ function fakeCtx() {
  * @param url - 请求行里的 url
  * @param body - 请求体原文
  * @param headers - 请求头覆盖项（键名小写，Node 就是这么给的）
+ * @param peer - 宿主准入后传进来的第三个参数（0.3.0 起 handler 是 `(req, res, peer)`）
  * @returns `{status, headers, text, json}`
  */
-async function call(handler, method, url, body, headers) {
+async function call(handler, method, url, body, headers, peer) {
 	const chunks = body === undefined ? [] : [Buffer.from(body)]
 	const req = {
 		method,
 		url,
-		// 默认补一个本机 Host 和 JSON content-type：信任围栏要求它们在场，
-		// 而用例 1-5 测的是别的事。专门测围栏的用例自己传 headers 覆盖。
+		// 真请求都带 Host，这里照抄一份。准入归宿主管，路由自己不再看它。
 		headers: {
 			host: '127.0.0.1:3080',
 			...(method === 'POST' ? { 'content-type': 'application/json' } : {}),
@@ -73,7 +76,7 @@ async function call(handler, method, url, body, headers) {
 			out.text = Buffer.isBuffer(payload) ? payload.toString('binary') : String(payload === undefined ? '' : payload)
 		},
 	}
-	await handler(req, res)
+	await handler(req, res, peer)
 	try {
 		out.json = JSON.parse(out.text)
 	} catch {
@@ -82,7 +85,7 @@ async function call(handler, method, url, body, headers) {
 	return out
 }
 
-const { ctx, handlers, fence } = fakeCtx()
+const { ctx, specs } = fakeCtx()
 const seen = []
 route(ctx, '/demo', {
 	GET: ({ query }) => ({ cwd: query.get('cwd'), who: 'get' }),
@@ -101,17 +104,29 @@ route(ctx, '/boom', {
 })
 route(ctx, '/bytes', { GET: () => raw({ 'content-type': 'image/png' }, Buffer.from([0x89, 0x50])) })
 
-const demo = handlers.get('/plugins/dsh-session-forest/demo')
-const boom = handlers.get('/plugins/dsh-session-forest/boom')
-const bytes = handlers.get('/plugins/dsh-session-forest/bytes')
+const demo = specs.get('/plugins/dsh-session-forest/demo').handler
+const boom = specs.get('/plugins/dsh-session-forest/boom').handler
+const bytes = specs.get('/plugins/dsh-session-forest/bytes').handler
 
-console.log('用例 1：路径前缀、查询串、返回值直接当 JSON 发')
+console.log('用例 1：注册的 spec 带 auth: required —— 围栏的唯一开关')
 {
-	check(handlers.size === 3, `注册了 ${handlers.size} 个路由，应该是 3 个`)
+	check(specs.size === 3, `注册了 ${specs.size} 个路由，应该是 3 个`)
 	check(
-		[...handlers.keys()].every((path) => path.startsWith('/plugins/dsh-session-forest/')),
-		`路径前缀不对：${[...handlers.keys()].join(' ')}`,
+		[...specs.keys()].every((path) => path.startsWith('/plugins/dsh-session-forest/')),
+		`路径前缀不对：${[...specs.keys()].join(' ')}`,
 	)
+	// ⚠️ 这一条一条都别删：`auth` 是准入的唯一开关。/outlines 会把每个工作目录下
+	//    每条分支的提问预览全吐出来，声明成 anonymous 或漏掉声明（宿主内部默认值
+	//    恰好也是 required，但那是它们的实现细节，不是我们声明过的契约）等于谁都能读。
+	for (const [path, spec] of specs) {
+		check(spec.auth === 'required', `${path} 的 spec 没写 auth: 'required'，实际「${String(spec.auth)}」`)
+	}
+	check([...specs.values()].every((spec) => spec.kind === 'exact'), '七条路由都是精确路径，别写成 prefix')
+	console.log('  三个 spec 都带 auth: required、kind: exact、前缀正确')
+}
+
+console.log('用例 2：路径前缀、查询串、返回值直接当 JSON 发')
+{
 	const answer = await call(demo, 'GET', '/plugins/dsh-session-forest/demo?cwd=D%3A%2Fx')
 	check(answer.status === 200, `状态码 ${answer.status}`)
 	check(answer.json.cwd === 'D:/x', `查询串没解出来：${JSON.stringify(answer.json)}`)
@@ -120,7 +135,7 @@ console.log('用例 1：路径前缀、查询串、返回值直接当 JSON 发')
 	console.log(`  前缀自动加好；?cwd 解成 ${answer.json.cwd}；带 no-store`)
 }
 
-console.log('用例 2：POST 的 body 自动解析，空 body 当 {}')
+console.log('用例 3：POST 的 body 自动解析，空 body 当 {}')
 {
 	const answer = await call(demo, 'POST', '/plugins/dsh-session-forest/demo', '{"session":"s1","group":"t1"}')
 	check(answer.json.ok === true, 'POST 没走到 handler')
@@ -133,7 +148,7 @@ console.log('用例 2：POST 的 body 自动解析，空 body 当 {}')
 	console.log(`  正常 body 解到 handler；空 body → {}；坏 body → 400「${broken.json.error}」`)
 }
 
-console.log('用例 3：没登记的方法一律 405，而不是当成 GET')
+console.log('用例 4：没登记的方法一律 405，而不是当成 GET')
 {
 	const answer = await call(demo, 'DELETE', '/plugins/dsh-session-forest/demo')
 	check(answer.status === 405, `DELETE 应该 405，实际 ${answer.status}`)
@@ -142,7 +157,7 @@ console.log('用例 3：没登记的方法一律 405，而不是当成 GET')
 	console.log(`  DELETE → 405；往只读路由 POST → 405`)
 }
 
-console.log('用例 4：说好的失败用它自己的状态码，没说好的一律 500')
+console.log('用例 5：说好的失败用它自己的状态码，没说好的一律 500')
 {
 	const known = await call(boom, 'GET', '/plugins/dsh-session-forest/boom')
 	check(known.status === 404, `HttpError(404) 应该出 404，实际 ${known.status}`)
@@ -154,7 +169,7 @@ console.log('用例 4：说好的失败用它自己的状态码，没说好的�
 	console.log(`  HttpError → 404「${known.json.error}」；TypeError → 500`)
 }
 
-console.log('用例 5：图片走原样字节，不许被 JSON 编码')
+console.log('用例 6：图片走原样字节，不许被 JSON 编码')
 {
 	const answer = await call(bytes, 'GET', '/plugins/dsh-session-forest/bytes')
 	check(answer.status === 200, `状态码 ${answer.status}`)
@@ -163,48 +178,34 @@ console.log('用例 5：图片走原样字节，不许被 JSON 编码')
 	console.log('  PNG 头两个字节原样出去，content-type 是 image/png')
 }
 
-console.log('用例 6：鉴权交给宿主的 connection，判决原样照办')
+console.log('用例 7：ctx 上没有 connection 服务，业务照常跑')
 {
-	// 【为什么不自己判】这里一度手写过 Host/Origin 两道闸，判据是"它不可能是
-	// DNS rebinding"，于是放行**所有 IP 字面量**。那挡住了浏览器替人发起的攻击，
-	// 却挡不住同网段的人直接 curl ——	lanBind 开着时，会话预览就是这么漏出去的。
-	// 现在这一层只做一件事：把 connection 的判决原样执行。
-	fence.verdict = undefined
-	const open = await call(demo, 'GET', '/plugins/dsh-session-forest/demo')
-	check(open.status === 200, `放行时应该 200，实际 ${open.status}`)
-
-	fence.verdict = 403
-	const fenced = await call(demo, 'GET', '/plugins/dsh-session-forest/demo')
-	check(fenced.status === 403, `围栏说 403 就得是 403，实际 ${fenced.status}`)
-	check(fenced.json.error.includes('trustedHosts'), '报错里要写清楚怎么放行，否则走隧道的人只会看到"导轨没了"')
-
-	fence.verdict = 401
-	const anon = await call(demo, 'GET', '/plugins/dsh-session-forest/demo')
-	check(anon.status === 401, `围栏说 401 就得是 401，实际 ${anon.status}`)
-	// ⚠️ 401 的提示要指向 /remote：局域网页面撞上的就是这个码，
-	//    浏览器半靠它改走通道（src/client/net.js 的 send）。
-	check(anon.json.error.includes('/remote'), '401 的提示必须指向 /remote 通道')
-
-	// GET 也要过闸 —— /outlines 是读接口，泄露的就是它
-	fence.verdict = 403
-	check((await call(demo, 'GET', '/plugins/dsh-session-forest/demo')).status === 403, 'GET 必须同样受围栏管')
-	fence.verdict = undefined
-	console.log('  放行/403/401 原样照办；GET 同样受管；报错分别指向 trustedHosts 和 /remote')
+	// 宿主 0.3.0-rc.1 里 `connection.requestRejection` 已经删了，准入在 webserver 那边。
+	// 以前这一条是反的（没有 connection 就 503），那是迁到 0.2 时 fail-closed 的写法；
+	// 现在再 fail-closed 一次，就是七条路由全线 503、树一片空白 —— 用户看到的那次故障。
+	const answer = await call(demo, 'GET', '/plugins/dsh-session-forest/demo?cwd=D%3A%2Fy')
+	check(answer.status === 200, `没有 connection 时该照常 200，实际 ${answer.status}「${answer.text}」`)
+	check(answer.json.cwd === 'D:/y', `业务没跑到底：${answer.text}`)
+	// handler 的第三个参数是宿主准入后的 peer（0.3.0 起）。我们现在用不到它，
+	// 但签名得接得住 —— 接不住的写法（比如把 peer 当成 res）会当场 500。
+	const withPeer = await call(demo, 'GET', '/plugins/dsh-session-forest/demo', undefined, undefined, {
+		principal: { kind: 'owner' },
+	})
+	check(withPeer.status === 200, `带 peer 的请求应该 200，实际 ${withPeer.status}「${withPeer.text}」`)
+	console.log('  没有 connection 也 200；带 peer 参数的调用也 200')
 }
 
-console.log('用例 7：拿不到 connection 就一律拒绝，绝不裸奔')
+console.log('用例 8：顶层 inject 不许再声明 connection')
 {
-	// fail-open 等于整道围栏白写。宁可树画不出来，也不能把会话预览挂出去。
-	check(rejectionOf({}, {}) === 503, '没有 connection 服务时必须拒绝')
-	check(rejectionOf({ connection: {} }, {}) === 503, 'connection 在但没有 requestRejection 也必须拒绝')
-	check(rejectionOf({ connection: { requestRejection: () => undefined } }, {}) === undefined, '正常的 connection 该放行')
-	// ⚠️ 这条钉着"别把 connection 从顶层 inject 里拿掉"。拿掉之后 cordis 给的 ctx 上
-	//    没有这个服务，上面那条 503 就会变成线上行为：树整个空白，而日志里什么都不会说。
-	check(inject.includes('connection'), 'connection 必须在顶层 inject 里，否则线上拿不到判决，五条路由会全部 503')
-	console.log('  没有 connection / 接口对不上 → 503；正常的照常放行；connection 在顶层 inject 里')
+	// `connection` 曾经是围栏，现在本包没有任何代码用它（grep 得到）。顶层 inject 声明的
+	// 是"离不开的服务"：留着它等于跟宿主说"没有这个服务就别加载我" —— 真碰到那种组合时
+	// fiber 永远 pending，插件静默不加载，日志里只有一句没人看的警告。
+	check(inject.includes('webServer'), 'webServer 必须还在顶层 inject 里，否则七条路由注册不了')
+	check(!inject.includes('connection'), `connection 已经没人用了，不该留在顶层 inject 里：${inject.join(' ')}`)
+	console.log(`  inject = ${inject.join(' / ')}`)
 }
 
-console.log('用例 8：只收 JSON，且 body 有上限')
+console.log('用例 9：只收 JSON，且 body 有上限')
 {
 	const form = await call(demo, 'POST', '/plugins/dsh-session-forest/demo', '{"a":1}', {
 		'content-type': 'application/x-www-form-urlencoded',

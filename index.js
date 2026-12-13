@@ -43,11 +43,12 @@ export const name = 'tree'
 /**
  * 必须的宿主服务；少一个都会让 fiber 永远 pending，所以只收真的离不开的。
  *
- * `connection` 是七条路由的信任围栏（Host/Origin + 登录 cookie，见 src/host/http.js）。
- * 写进**顶层** inject 而不是 `ctx.inject` 是有意的：没有它就没有鉴权，
- * 那这七条路由宁可不开 —— 少个树，总好过把全部会话的提问预览挂在局域网上。
+ * 七条路由的信任围栏不再是一个服务：每条路由在自己的 spec 上声明 `auth: 'required'`，
+ * 由宿主 webserver 在交给 handler 之前做完准入（见 src/host/http.js 顶部）。
+ * 所以这里**没有 `connection`** —— 本包已经没有任何代码用它，顶层 inject 里留着它，
+ * 等于跟宿主说"没有这个服务就别加载我"。
  */
-export const inject = ['webServer', 'sessionPersistence', 'agents', 'connection']
+export const inject = ['webServer', 'sessionPersistence', 'agents']
 
 /**
  * 插件配置的 schema —— cordis 的约定出口名。
@@ -78,7 +79,7 @@ export const __test = {
 
 /**
  * 装上监听、设置和七条路由。
- * @param ctx - 携带 webServer / sessionPersistence / agents / connection 的 context
+ * @param ctx - 携带 webServer / sessionPersistence / agents 的 context
  */
 export function apply(ctx) {
 	// 给本地摘要 / 记忆插件留的只读接口。第三方只能补每一轮的 `summaries[id]`，

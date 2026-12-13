@@ -49,6 +49,12 @@ host 半（`index.js`）注册、浏览器半（`net.js` 的 `getJson` / `postJs
 `/outlines` 对**同一个 `cwd` 的在途请求做合并**（`index.js` 的 `inflight`）：正在算的那份直接给后来者
 共用，不会排队重算 —— 浏览器半在一轮开始 / 结束 / 补拉上会连着催几次。
 
+七条都由 `route()` 注册，每条 spec 上带 **`auth: 'required'`**：准入（Host 围栏 + 来源检查 +
+token cookie）由宿主 webserver 在交给 handler **之前**做完，判决来自 `webserver/authorize` 事件；
+handler 拿到的第三个参数是准入后的 Peer（现在用不到，只接住）。宿主 0.3.0 起就是这么声明，
+旧接口 `connection.requestRejection` 已从宿主删掉 —— 本插件不再问任何服务要判决。
+`/outlines` 会把每个工作目录下每条分支的提问预览全吐出来，声明成 `anonymous` 就是公开它。
+
 > 加路由时两边都要动：host 用 `route(ctx, '/xxx', …)`，浏览器在 `net.js` 里加一处调用。
 > 路由清单本身没有"注册表"，两边各写各的，靠 `test-contract.mjs` 和上面这张表对齐。
 
@@ -77,7 +83,7 @@ host 半（`index.js`）注册、浏览器半（`net.js` 的 `getJson` / `postJs
 | `adopt.js` | 新分支一出生就接管 | 全同步，不许有时间窗；宿主 0.2.2 的无父 fork 只在这里排队，等 `collect()` 认父后由 `scheduleGraftRetry` 补接 |
 | `collect.js` | 组装 `/outlines` 的响应体 | 末尾按继承前缀认父（`inferParents`），认出来的 `parentId` 带 `parentInferred: true` |
 | `detail.js` | 从大纲切出 `/detail` 的焦点前后几轮（纯函数） | 局部卡的字段规则在这里，别塞回 `/outlines` |
-| `http.js` | 路由外壳 + 信任围栏 | 加路由走 `route()`，别自己 `webServer.register`（那样就绕过了鉴权）|
+| `http.js` | 路由外壳；每条路由的 spec 上声明 `auth: 'required'`（准入由宿主 webserver 做） | 加路由走 `route()`，别自己 `webServer.register`（那样就漏了 `auth`，等于把全部会话的提问预览公开）|
 
 ### 浏览器半（`src/client/`）
 
@@ -187,6 +193,9 @@ CA-slim 的 L2 / L1 只是 `source.fold` 的一种，任何 provider 在 `surfac
 7. **`src/host/rewind.js` 顶上那段警告照做**：会话在跑就一个字节都不读。
    违反它的代价是**用户正在跑的那一轮当场失败**，而且 dsh-claude 故意不重发。
 8. 换行统一 LF（`.gitattributes` 钉死）。
+9. **每条路由的 spec 必须带 `auth: 'required'`**（`route()` 已经统一写好，别绕开它）。
+   宿主 webserver 不带鉴权，准入全靠这一行；`/outlines` 出去的是全部会话的提问预览。
+   0.3.0 之前是靠 `connection.requestRejection` 求判决、拿不到就 503，那段历史见 DESIGN.md。
 
 ---
 

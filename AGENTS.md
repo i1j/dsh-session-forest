@@ -139,9 +139,13 @@ node tests/test-branch-summary.mjs # 分支摘要：指纹、命名模型 / 本�
 1. **会话有轮次在跑，就一个字节都不许读它的旁车**（`src/host/rewind.js` 开头）。
    Windows 上开着读句柄，对面的原子 `rename` 就 EPERM，**整轮对话当场判失败且不重发**。
    别改成"只读文件尾"或"缩短读的时间"——窗口小了不等于没有。
-2. **七条路由的鉴权必须问宿主的 `connection.requestRejection`**（`src/host/http.js`）。
-   宿主的 webserver 不带任何鉴权，谁注册谁负责。拿不到判决要 fail-**closed**（503）。
-   别改回手写 Host/Origin 判断 —— 那挡不住同网段直接 curl。
+2. **七条路由的 spec 必须声明 `auth: 'required'`**（`src/host/http.js` 的 `route()`）。
+   宿主的 webserver 不带任何鉴权，谁注册谁负责。宿主 0.3.0 起准入就是 `webServer.register`
+   spec 上的这一行：`webserver/authorize` 事件判 Host 围栏 + 来源检查 + token cookie，
+   没人判时 `required` 回 503。**我们只声明，不在 handler 里二次求判决**（旧接口
+   `connection.requestRejection` 已从宿主删掉）。别改成 `anonymous`，也别改回手写
+   Host/Origin 判断 —— 那挡不住同网段直接 curl。0.2 时代正是为此向宿主的 connection
+   要判决、拿不到就 fail-closed 503，那个理由至今没变，只是闸门换了个挂法。
 3. **浏览器半的 fetch 被拒时要能走 `/remote`**（`src/client/net.js`）。上面那道闸是
    loopback-only 的，手机靠这条路进来。改了 host 半的围栏记得同步改这里。
 4. **`statusProbe` 是三态，别压成布尔**。读旁车时 `unknown` 当成在跑（fail-closed），

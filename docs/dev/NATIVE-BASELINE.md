@@ -462,3 +462,22 @@ index 注入和 `plugins/??dsh-session-forest/client.js&rev=…` 200 / 设置导
 且整张卡可读写（写行间距后 profile 的 `cordis.patch.yml` 真的多出 `rowSpacing: 14`）/
 真实 323 轮会话上导轨出现，`__dshTree()` 报 `可写=true 状态=ready`、`行间距=13 行数=14`。
 宿主日志没有本插件的警告或报错。
+
+### 0.3.0-rc.1 复查（2026-12-13）
+
+桌面版升到 **0.3.0-rc.1**。这次不是"源码不用动"：宿主的准入换了挂法，本插件跟着改过一次（v0.1.6）。
+依据是 asar 里的迁移指南
+`dsh/node_modules/@deepseek-ai/dsh/docs/upgrade-guide/v0.2.2-rc.2/connection-page-peer/guide.zh.md`
+与两处源码（`dsh-client-connection/lib/index.js`、`dsh-host-webserver/lib/index.js`）。
+
+| 插件用到的 | 0.3.0-rc.1 状态 |
+|---|---|
+| `connection.requestRejection(req)` / `ConnectionRequestRejection` / `admitConnection` | **移除**。`requestRejection` 在代码里一处不剩，只出现在两份指南文档中；判决改由 `bail('webserver/authorize')` 产出。本插件删掉 `rejectionOf()` —— 它当年拿不到方法就 503，升级当天七条路由因此全线 503 |
+| `webServer.register({kind, path, handler})` | 签名未变；spec 多了 `auth: 'required' \| 'anonymous' \| 'deny'`（也收同步选择器）。不写时宿主内部按 `required` 处理，但本插件**显式声明**：它是唯一的围栏开关，`test-http` 用例 1 钉着 |
+| 路由 handler 的入参 | `(req, res)` → **`(req, res, peer?)`**，第三个是准入后的 Peer。本插件接住不用 |
+| 准入判决从哪来 | `webserver/authorize` 事件：`dsh-client-connection` 判 Host 围栏（loopback / `trustedHosts`）+ 来源检查（`sec-fetch-site` / Origin）+ token cookie；无人决策时 `required` 回 503、`anonymous` 放行。没 cookie 仍是 401、来源或 Host 不对仍是 403 —— 浏览器半 `/remote` 的回退条件不用放宽 |
+| 顶层 `inject` 的 `connection` | 本包已无人使用，去掉（留着等于跟宿主声明一个用不上的硬依赖） |
+
+宿主升级当天的现象（主管侧实测）：不带 cookie 的 curl 打路由得到宿主回的 `401 unauthorized`——
+准入已经在宿主那边生效；带 cookie 的请求是进了 handler 之后才被本插件自己的 503 挡住的，
+那段代码这一版已删。
