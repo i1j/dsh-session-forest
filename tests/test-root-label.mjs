@@ -121,6 +121,15 @@ console.log('用例 8：autoRootIconChars = 1 / 2 回退单行（老观感）')
 	check(map.get('b') !== '修' && map.get('b') !== '', `第二棵要换一个字，实际「${map.get('b')}」`)
 }
 
+{
+	// T20：两行字框字号默认 10、档位 8 / 10 / 12（12 在真机上仍偏大）
+	const size = pure.FIELDS.find((one) => one.field === 'rootLabelSize')
+	check(size !== undefined, 'FIELDS 里必须有 rootLabelSize')
+	check(size.fallback === 10, `默认字号该是 10，实际 ${size.fallback}`)
+	check(size.steps.join(',') === '8,10,12', `档位该是 8,10,12，实际 ${size.steps.join(',')}`)
+	check(size.accept(8) === true && size.accept(10) === true && size.accept(12) === true, '8 / 10 / 12 都该收')
+	check(size.accept(14) === false && size.accept(6) === false, '档位外（14 / 6）不该收')
+}
 console.log('用例 9：设置默认值是 4，host 那一半由 test-contract 逐项核')
 {
 	const field = pure.FIELDS.find((one) => one.field === 'autoRootIconChars')

@@ -3537,7 +3537,7 @@ window.__ModuleLoader__.load({
 		const ROOT_PAD_Y = 0.35
 
 		/** 两行徽章默认字号（像素）：设置里 `rootLabelSize` 的默认值，档位 10 / 12 / 14。 */
-		const ROOT_LABEL_FONT = 12
+		const ROOT_LABEL_FONT = 10
 
 		/** 两行徽章的换行分隔符（和 `char2:` 值里的一致）。 */
 		const ROOT_LINE_BREAK = '|'
@@ -7658,10 +7658,10 @@ window.__ModuleLoader__.load({
 			{ field: 'autoRootIcon', kind: 'switch', label: '自动采用主对话首字', fallback: true, accept: (value) => typeof value === 'boolean',
 				hint: '没有单独设置图标的树，自动用主对话标题的第一个字当根节点图标；单树手填的图标、全局根节点的 Unicode / 图片优先。' },
 			// 自动标签几个字（T15）：2 = 两字关键词（默认），1 = 首字（0.1.6 的老观感）。
-			{ field: 'rootLabelSize', kind: 'range', label: '两行字框字号', fallback: 12, steps: [10, 12, 14],
+			{ field: 'rootLabelSize', kind: 'range', label: '两行字框字号', fallback: 10, steps: [8, 10, 12],
 				text: (step) => step + 'px',
-				accept: (value) => value === 10 || value === 12 || value === 14,
-				hint: '只管根节点两行字框（动词 + 名词）的字号：默认 12px（T18 起不再按点径 × 1.25 自动算，14px 在真机上偏大）。单字 / emoji 根图标的字号在「特殊形状 → 根节点」的图标尺寸里，两者互不顶替。' },
+				accept: (value) => value === 8 || value === 10 || value === 12,
+				hint: '只管根节点两行字框（动词 + 名词）的字号：默认 10px（T20 起再降一档；12px 仍偏大）。单字 / emoji 根图标的字号在「特殊形状 → 根节点」的图标尺寸里，两者互不顶替。' },
 			{ field: 'autoRootIconChars', kind: 'range', label: '根节点自动图标字数', fallback: 4, steps: [1, 2, 4],
 				text: (step) => (step === 4 ? '4 个字（两行）' : step + ' 个字'),
 				accept: (value) => value === 1 || value === 2 || value === 4,
@@ -10770,14 +10770,14 @@ window.__ModuleLoader__.load({
 		 * 字框只是热区的范围（`rootBadgeHit` 的 2px 容差），不再是画出来的框。
 		 * `borderRadius` 一并去掉 —— 没有边框和底色时它什么也画不出来，留着只会让人以为还有框。
 		 *
-		 * 字色**不能**用 `skin.ink`：`solid` 皮肤去掉底色后会变成"深底深字"
-		 * （原来靠 `onAccent` 在实心底上换对比色，现在没有底）。改用只跟主题走的
-		 * 宿主主文字色，明暗主题各自可读。
+		 * 字色取**主题里的蓝**（`theme.currentColor`，根节点 / 当前路径那一档）：
+		 * 徽章是这棵树的标记，蓝色是它的身份（用户 2026-12-13：「颜色保持蓝色啊」）。
+		 * 不跟节点皮肤（`solid` 去底后会"深底深字"），也不用宿主主文字色（T19 那版是我理解错了）。
 		 * @param badge - `rootBadgeOf` 的结果
 		 * @param hit - `rootBadgeHit` 的结果
 		 * @returns 视觉样式（不含定位）
 		 */
-		function rootBadgeStyleOf(badge, hit) {
+		function rootBadgeStyleOf(badge, hit, theme) {
 			return {
 				width: `${hit.width}px`,
 				height: `${hit.height}px`,
@@ -10785,7 +10785,7 @@ window.__ModuleLoader__.load({
 				boxSizing: 'border-box',
 				display: 'flex', alignItems: 'center', justifyContent: 'center',
 				whiteSpace: 'pre-line', lineHeight: ROOT_LINE_HEIGHT, fontSize: `${badge.font}px`,
-				color: C.text,
+				color: theme !== undefined && theme !== null && typeof theme.currentColor === 'string' ? theme.currentColor : C.accent,
 			}
 		}
 
@@ -12488,7 +12488,7 @@ window.__ModuleLoader__.load({
 							// 底边 = 行上沿；pad 是热区容差
 							top: `${rootBadgeTopOf(y, rowH, badge.height) - pad}px`,
 							cursor: 'pointer', pointerEvents: 'auto', zIndex: 4, textAlign: 'center',
-						}, rootBadgeStyleOf(badge, hit)),
+						}, rootBadgeStyleOf(badge, hit, theme)),
 					}, badgeText))
 				}
 				// 透明加宽命中区：点很小，直接点很难中

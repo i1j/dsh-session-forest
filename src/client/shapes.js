@@ -121,7 +121,7 @@ export const ROOT_LINE_HEIGHT = 1.15
 export const ROOT_PAD_Y = 0.35
 
 /** 两行徽章默认字号（像素）：设置里 `rootLabelSize` 的默认值，档位 10 / 12 / 14。 */
-export const ROOT_LABEL_FONT = 12
+export const ROOT_LABEL_FONT = 10
 
 /** 两行徽章的换行分隔符（和 `char2:` 值里的一致）。 */
 export const ROOT_LINE_BREAK = '|'

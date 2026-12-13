@@ -651,7 +651,7 @@ console.log('用例 展开分支：从竖连接线顶端拐出，左侧 ┤ / �
 	console.log(`  父行 ${yFrom}，子行 ${yTo}：拐点 ${top.branchY}；顶端竖茎 ${top.stem.height}px；左支 ${top.hz.left}..${top.hz.left + top.hz.width}`)
 }
 
-console.log('用例 10：根节点两行徽章（T18 返工）—— 底边贴行上沿、整块在行上方')
+console.log('用例 10：根节点两行徽章（T20）—— 字号 10、底边贴行上沿、整块在行上方')
 {
 	const { rootBadgeOf, rootBadgeHit, rootLetUpOf, railTopOf, rootLookGlyphOf, rowPitchOf } = pure
 	const L = railLayout(BOX, 100, 12, 2, undefined, undefined, rowPitchOf({}))
@@ -659,22 +659,26 @@ console.log('用例 10：根节点两行徽章（T18 返工）—— 底边贴�
 	const forestHeader = 27 + 8
 	const height = L.available
 	const rowH = L.rowH
-	const badge = rootBadgeOf('char2:修复|会话', 12)
+	const badge = rootBadgeOf('char2:修复|会话', 10)
 	const hit = rootBadgeHit(badge)
 	const rowTop = L.yOf(0) - rowH / 2
 	const badgeTop = pure.rootBadgeTopOf(L.yOf(0), rowH, badge.height)
 
-	// ① lookOf 的过滤（返工一）：char2 根节点不许产出字形，普通节点的 char: 收藏图标不受影响
+	// ① lookOf 的过滤（T18 返工一）
 	check(rootLookGlyphOf('char2:修复|会话', true) === '', 'char2 根节点在 lookOf 里必须被过滤成空字形')
 	const emptyShape = pure.favShape(rootLookGlyphOf('char2:修复|会话', true))
-	check(emptyShape.glyph === undefined && emptyShape.lines === undefined, `过滤后建出来的形状不许带 glyph / lines，实际 glyph=${emptyShape.glyph} lines=${JSON.stringify(emptyShape.lines)}`)
+	check(emptyShape.glyph === undefined && emptyShape.lines === undefined, '过滤后建出来的形状不许带 glyph / lines')
 	check(rootLookGlyphOf('char:★', false) === 'char:★', '普通节点的 char: 收藏图标不许被这条过滤吃掉')
 
-	// ② 底边 == 行上沿（像素相等）：badge.top + height === y − rowH/2
+	// ② 字号 10：徽章 27×30、热区 31×34、行距 11.5
+	check(badge.font === 10, `字号该是 10，实际 ${badge.font}`)
+	check(badge.width === 27 && badge.height === 30, `徽章该是 27×30，实际 ${badge.width}×${badge.height}`)
+	check(hit.width === 31 && hit.height === 34, `热区该是 31×34，实际 ${hit.width}×${hit.height}`)
+	check(Math.abs(badge.lineGap - 1.15 * 10) < 1e-9, `行距该是 11.5，实际 ${badge.lineGap}`)
 	check(Math.abs(badgeTop + badge.height - rowTop) < 1e-9, `徽章底边该是行上沿 ${rowTop.toFixed(2)}，实际 ${(badgeTop + badge.height).toFixed(2)}`)
 
-	// ③ 三场面下徽章上沿都不越过森林图标区（让位量 = 徽章高）
-	const needed = rootLetUpOf('char2:修复|会话', dot, { font: 12 })
+	// ③ 三场面：徽章上沿 ≥ 35；居中行不动
+	const needed = rootLetUpOf('char2:修复|会话', dot, { font: 10 })
 	check(Math.abs(needed - badge.height) < 1e-9, `needed 该是整个徽章高 ${badge.height}，实际 ${needed}`)
 	for (const [name, treeHeight] of [['居中', 12 * rowH], ['紧凑', height - forestHeader], ['超高', height - forestHeader + 120]]) {
 		const top = railTopOf(forestHeader, height, treeHeight, needed).top
@@ -682,15 +686,14 @@ console.log('用例 10：根节点两行徽章（T18 返工）—— 底边贴�
 		check(boxTop >= forestHeader - 1e-9, `${name}场面：徽章上沿 ${boxTop.toFixed(2)} 压到森林图标区（${forestHeader}）`)
 		console.log(`  ${name}：容器顶边 ${top.toFixed(2)}，徽章上沿 ${boxTop.toFixed(2)}（≥ ${forestHeader}）`)
 	}
-	// 居中场景行不动
 	const centered = railTopOf(forestHeader, height, 12 * rowH, needed)
 	check(centered.rowsDown === 0, `居中时不该下移行，实际 ${centered.rowsDown}`)
 
-	// 热区仍覆盖整个字框
+	// 热区覆盖整个字框
 	for (const [label, bx, by] of [['左上', 0, 0], ['右上', badge.width, 0], ['左下', 0, badge.height], ['右下', badge.width, badge.height]]) {
 		check(hit.contains(bx + hit.pad, by + hit.pad), `${label}角必须可点`)
 	}
-	console.log(`  徽章 ${badge.width.toFixed(1)}×${badge.height.toFixed(1)} / 底边 ${(badgeTop + badge.height).toFixed(2)} vs 行上沿 ${rowTop.toFixed(2)}（差 ${(badgeTop + badge.height - rowTop).toFixed(3)}） / 徽章上沿 ${badgeTop.toFixed(2)} / 热区 ${hit.width.toFixed(1)}×${hit.height.toFixed(1)} / needed ${needed.toFixed(2)}`)
+	console.log(`  徽章 ${badge.width}×${badge.height} / 热区 ${hit.width}×${hit.height} / 行距 ${badge.lineGap.toFixed(1)} / 底边 vs 行上沿差 ${(badgeTop + badge.height - rowTop).toFixed(3)} / needed ${needed}`)
 }
 
 report()

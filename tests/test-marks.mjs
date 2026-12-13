@@ -211,30 +211,34 @@ console.log('用例 8：子代理支线的头一个自有轮次画 Ⓢ，别的�
 	console.log('  只有 subagent + 头一个自有轮次 → Ⓢ；普通分支头 / 非头节点一律 undefined')
 }
 
-console.log('用例 M：徽章只剩文字（T19）—— 无边框、无底色、热区不变')
+console.log('用例 M：徽章只剩文字 + 主题蓝（T19 / T20）—— 无边框、无底色、热区随字号缩')
 {
-	const badge = pure.rootBadgeOf('char2:修复|会话', 12)
+	// 字号降一档后（默认 10），徽章 27×30、热区 31×34
+	const badge = pure.rootBadgeOf('char2:修复|会话', 10)
 	const hit = pure.rootBadgeHit(badge)
-	const style = pure.rootBadgeStyleOf(badge, hit)
+	check(badge.font === 10, `默认字号该是 10，实际 ${badge.font}`)
+	check(badge.width === 27 && badge.height === 30, `徽章该是 27×30，实际 ${badge.width}×${badge.height}`)
+	check(hit.width === 31 && hit.height === 34, `热区该是 31×34，实际 ${hit.width}×${hit.height}`)
+	// 字色 = 主题里的蓝（根节点 / 当前路径那一档），不跟皮肤、不用宿主主文字色
+	const style = pure.rootBadgeStyleOf(badge, hit, { currentColor: '#58a6ff' })
+	check(style.color === '#58a6ff', `字色该取 theme.currentColor，实际 ${style.color}`)
+	check(style.color !== pure.C.text, '字色不许再用宿主主文字色（T19 那版理解错了）')
 	check(style.border === undefined, '徽章不许有边框（T19 去掉外框）')
 	check(style.background === undefined, '徽章不许有底色（T19 去掉底色）')
 	check(style.boxShadow === undefined, '徽章不许有阴影')
 	check(style.outline === undefined, '徽章不许有描边')
 	check(style.borderRadius === undefined, '没有边框 / 底色时不该还留着圆角')
-	// 字色只跟主题走：不能用 skin，否则 solid 皮肤去底后"深底深字"
-	check(style.color === pure.C.text, `字色该取主题主文字色 ${pure.C.text}，实际 ${style.color}`)
-	check(style.color !== undefined && style.color !== 'undefined', '字色必须有值')
+	check(style.fontSize === '10px', `fontSize 该是 10px，实际 ${style.fontSize}`)
 	// 文字仍在
 	check(badge.lines.join('\n') === '修复\n会话', `文字该原样两行，实际 ${JSON.stringify(badge.lines)}`)
-	// 热区尺寸不变
+	// 热区尺寸与 style 一致
 	check(style.width === `${hit.width}px` && style.height === `${hit.height}px`, `热区尺寸该不变（${hit.width}×${hit.height}），实际 ${style.width}×${style.height}`)
-	check(hit.width === 36.4 && hit.height === 40, `热区仍该是 36.4×40，实际 ${hit.width}×${hit.height}`)
-	console.log(`  无 border / background / boxShadow / outline / borderRadius；字色 ${style.color}；热区 ${hit.width}×${hit.height}`)
+	console.log(`  无 border / background / boxShadow / outline / borderRadius；字色 ${style.color}；字号 ${style.fontSize}；徽章 ${badge.width}×${badge.height}；热区 ${hit.width}×${hit.height}`)
 }
 
 console.log('用例 N：根节点徽章的热区覆盖整个字框（T18）')
 {
-	const badge = pure.rootBadgeOf('char2:修复|会话', 12)
+	const badge = pure.rootBadgeOf('char2:修复|会话', 10)
 	const hit = pure.rootBadgeHit(badge)
 	check(hit.width === badge.width + 4 && hit.height === badge.height + 4, `热区该比字框四周各大 2px：${badge.width + 4}×${badge.height + 4}，实际 ${hit.width}×${hit.height}`)
 	// 四个角（含 2px 容差）都必须可点：模拟"点方块的左上 / 右上 / 左下 / 右下"

@@ -1721,7 +1721,7 @@ conversation.beforeSubmit(sessionId, (submission) => { ... })
 
 **两行字框的尺寸契约**（`shapes.js`）：`char2:` 与单行 `char:` 平行 —— 宽 = 最宽那行 + 左右 padding，高 = 2 行 + 上下 padding（`GLYPH_BOX2` ≈ 2.7em），`glyphFit` **按行**截断（一行截成「森…」不牵连另一行）；单行 `char:` 的高仍是 `GLYPH_BOX`（1.7em），行为一个字都不改。森林条那排 `TREE_RAIL_SIZE = 20px` 的小格子画不下两行，`forestCellIcon` 在那里只画第一行的第一个字（完整标签在 `title` / `aria-label` 上）。
 
-**两行字框的字号（T17）**：`rootLabelSize`（像素，0 = 自动 = `round(点径 × 1.25)`；点径 11 → 14px），框高 = 2.7 × 字号 ≈ 37.8px。它**只管两行字框**；单字 / emoji 根图标的字号仍由 `treeRootIconSize`（`iconSizeFor('treeRoot')`）管，两套互不顶替、互不回退。单行 `char:` 的字号算法一个字都没改（一直是点径那么大）。
+**两行字框的字号（T17 → T20）**：`rootLabelSize`（像素，档位 **8 / 10 / 12**，默认 **10**），框高 = 3 × 字号（行高 1.15 + 上下 padding 各 0.35 em）；字号 10 → 框 27×30、热区 31×34。字色取**主题里的蓝**（`theme.currentColor`，根节点 / 当前路径那一档）—— 徽章是这棵树的标记，蓝色是它的身份（T20）；不跟节点皮肤，也不用宿主主文字色。没有边框、没有底色、没有阴影、没有描边（T19 起是"常驻说明"，只剩文字）。它**只管两行字框**；单字 / emoji 根图标的字号仍由 `treeRootIconSize`（`iconSizeFor('treeRoot')`）管，两套互不顶替、互不回退。单行 `char:` 的字号算法一个字都没改（一直是点径那么大）。
 
 **底边对齐与让位（T17）**：两行方块**底边贴着所在行下沿、只向上长**，不再以行心居中 —— 于是它与下一行之间恒有一整行行距。方块高 37.8px、点径 11px 时，它向上探出 `needed = 方块高 − 点径 = 26.8px`（单行 `char:` / 图片 / CSS 形状仍以行心居中，探出只有一半）。
 

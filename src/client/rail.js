@@ -155,14 +155,14 @@ export function rootIconOf(title, options) {
  * 字框只是热区的范围（`rootBadgeHit` 的 2px 容差），不再是画出来的框。
  * `borderRadius` 一并去掉 —— 没有边框和底色时它什么也画不出来，留着只会让人以为还有框。
  *
- * 字色**不能**用 `skin.ink`：`solid` 皮肤去掉底色后会变成"深底深字"
- * （原来靠 `onAccent` 在实心底上换对比色，现在没有底）。改用只跟主题走的
- * 宿主主文字色，明暗主题各自可读。
+ * 字色取**主题里的蓝**（`theme.currentColor`，根节点 / 当前路径那一档）：
+ * 徽章是这棵树的标记，蓝色是它的身份（用户 2026-12-13：「颜色保持蓝色啊」）。
+ * 不跟节点皮肤（`solid` 去底后会"深底深字"），也不用宿主主文字色（T19 那版是我理解错了）。
  * @param badge - `rootBadgeOf` 的结果
  * @param hit - `rootBadgeHit` 的结果
  * @returns 视觉样式（不含定位）
  */
-export function rootBadgeStyleOf(badge, hit) {
+export function rootBadgeStyleOf(badge, hit, theme) {
 	return {
 		width: `${hit.width}px`,
 		height: `${hit.height}px`,
@@ -170,7 +170,7 @@ export function rootBadgeStyleOf(badge, hit) {
 		boxSizing: 'border-box',
 		display: 'flex', alignItems: 'center', justifyContent: 'center',
 		whiteSpace: 'pre-line', lineHeight: ROOT_LINE_HEIGHT, fontSize: `${badge.font}px`,
-		color: C.text,
+		color: theme !== undefined && theme !== null && typeof theme.currentColor === 'string' ? theme.currentColor : C.accent,
 	}
 }
 
@@ -1873,7 +1873,7 @@ export function Rail(props) {
 					// 底边 = 行上沿；pad 是热区容差
 					top: `${rootBadgeTopOf(y, rowH, badge.height) - pad}px`,
 					cursor: 'pointer', pointerEvents: 'auto', zIndex: 4, textAlign: 'center',
-				}, rootBadgeStyleOf(badge, hit)),
+				}, rootBadgeStyleOf(badge, hit, theme)),
 			}, badgeText))
 		}
 		// 透明加宽命中区：点很小，直接点很难中
