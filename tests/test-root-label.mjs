@@ -117,6 +117,8 @@ console.log('用例 9：设置默认值是 4，host 那一半由 test-contract �
 	check(field !== undefined, 'settings-model 的 FIELDS 里没有 autoRootIconChars')
 	check(field !== undefined && field.fallback === 4, `默认值该是 4，实际 ${field === undefined ? '缺字段' : field.fallback}`)
 	check(field !== undefined && field.steps.join(',') === '1,2,4', `档位该是 1,2,4，实际 ${field && field.steps}`)
+	check(field.accept(3) === false, '客户端 accept 必须拒掉 3（只认 1 / 2 / 4）')
+	check(field.accept(4) === true && field.accept(2) === true && field.accept(1) === true, '客户端 accept 要收 1 / 2 / 4')
 }
 
 console.log('用例 10：森林条小格子只画一个字 —— 那里放不下两行')

@@ -653,7 +653,7 @@ console.log('用例 展开分支：从竖连接线顶端拐出，左侧 ┤ / �
 
 console.log('用例 10：根部两行字框向上让位（T15）—— 行中心不动，让位只加在顶部内边距')
 {
-	const { shapeSpec, shapeHeight, rootLetUpOf, railTreeTop, GLYPH_BOX2, rowPitchOf } = pure
+	const { shapeSpec, shapeHeight, rootLetUpOf, railTopOf, GLYPH_BOX2, rowPitchOf } = pure
 	// 行高用 rail.js 的真实口径（行间距 + 点径，默认约 24px）：默认 48px 的行高下
 	// 两行框根本探不出首行，这条用例就抓不到"让位少给了"那种回归。
 	const L = railLayout(BOX, 100, 12, 2, undefined, undefined, rowPitchOf({}))
@@ -661,34 +661,51 @@ console.log('用例 10：根部两行字框向上让位（T15）—— 行中心
 	// 和 rail.js 同一套量：顶部常驻图标区 = FOREST_ICON(27) + 8；height 就是 railLayout 的 available
 	const forestHeader = 27 + 8
 	const height = L.available
-	// 最坏的场面：树正好填满图标区以下的空间（没有富余的居中留白）——
-	// 这时方块向上溢出的那半截只能靠让位量腾出来。
-	const treeHeight = height - forestHeader
 	const boxH = shapeHeight(shapeSpec('char2:修复|会话'), dot)
+	const needed = rootLetUpOf('char2:修复|会话', dot)
 	check(Math.abs(boxH - dot * GLYPH_BOX2) < 1e-9, `两行框该是 ${(dot * GLYPH_BOX2).toFixed(1)}px，实际 ${boxH.toFixed(1)}px`)
+	check(Math.abs(needed - (boxH - dot) / 2) < 1e-9, `让位需求该是 (方块高 − 点径)/2 = ${((boxH - dot) / 2).toFixed(2)}，实际 ${needed.toFixed(2)}`)
 
-	// ⑨ 行中心 / 行高公式一个字都没动：首行圆心仍是半行高；让位量 0 时容器顶边和旧公式逐像素相同
+	// ⑨ 行中心 / 行高公式一个字都没动：首行圆心仍是半行高
 	check(Math.abs(L.yOf(0) - L.rowH / 2) < 1e-9, '首行圆心该仍是 rowH/2 —— 让位不许改行中心公式')
-	check(railTreeTop(forestHeader, height, treeHeight, 0) === forestHeader + Math.max(0, (height - forestHeader - treeHeight) / 2),
-		'让位量 0 时容器顶边必须和旧公式逐像素相同')
 
-	const letUp = rootLetUpOf('char2:修复|会话', dot)
-	check(letUp > 0 && Math.abs(letUp - (boxH - dot) / 2) < 1e-9, `让位量该是 (方块高 − 点径)/2 = ${((boxH - dot) / 2).toFixed(2)}，实际 ${letUp.toFixed(2)}`)
+	// 场景 1：居中（树比可用高小得多 → 余量足够）—— 行一律不动，容器顶边与旧公式逐像素相同
+	const centeredHeight = 12 * L.rowH
+	const centered = railTopOf(forestHeader, height, centeredHeight, needed)
+	const oldTop = forestHeader + Math.max(0, (height - forestHeader - centeredHeight) / 2)
+	check(centered.rowsDown === 0, `居中时不该下移行，实际下移 ${centered.rowsDown.toFixed(2)}px`)
+	check(centered.top === oldTop, `居中时容器顶边必须和旧公式一致（首行 y 不变）：${centered.top} vs ${oldTop}`)
 
-	// ⑩ 方块上沿不许越过导轨上边距、不许压顶部森林图标
-	const treeTop = railTreeTop(forestHeader, height, treeHeight, letUp)
-	const boxTop = treeTop + L.yOf(0) - boxH / 2
-	check(boxTop >= forestHeader - 1e-9, `方块上沿 ${boxTop.toFixed(2)} 压到顶部森林图标区（${forestHeader}）`)
-	check(treeTop >= forestHeader + letUp - 1e-9, '让位量必须加进顶部内边距（树整体下移）')
-	// 变异锚：让位量改成 0 就会压上去 —— 这条是"把让位量改成 0"那个变异必须打红的地方
-	check(railTreeTop(forestHeader, height, treeHeight, 0) + L.yOf(0) - boxH / 2 < forestHeader,
-		'前提：不让位时方块会压到森林图标区（否则这条用例抓不到回归）')
+	// 场景 2：紧凑（树正好填满图标区以下）—— 靠 rowsDown 下移，方块上沿不压森林图标
+	const compactHeight = height - forestHeader
+	const compact = railTopOf(forestHeader, height, compactHeight, needed)
+	const compactBoxTop = compact.top + L.yOf(0) - boxH / 2
+	check(Math.abs(compact.rowsDown - needed) < 1e-9, `紧凑时该下移满 needed（${needed.toFixed(2)}），实际 ${compact.rowsDown.toFixed(2)}`)
+	check(compactBoxTop >= forestHeader - 1e-9, `紧凑时方块上沿 ${compactBoxTop.toFixed(2)} 压到森林图标区（${forestHeader}）`)
+
+	// 场景 3：树比可用高还高（slack = 0）—— 同样下移 needed，方块上沿仍不越界
+	const overHeight = height - forestHeader + 120
+	const over = railTopOf(forestHeader, height, overHeight, needed)
+	const overBoxTop = over.top + L.yOf(0) - boxH / 2
+	check(over.slack === 0, `树比可用高还高时 slack 该是 0，实际 ${over.slack.toFixed(2)}`)
+	check(Math.abs(over.rowsDown - needed) < 1e-9, `该下移 needed，实际 ${over.rowsDown.toFixed(2)}`)
+	check(overBoxTop >= forestHeader - 1e-9, `方块上沿 ${overBoxTop.toFixed(2)} 压到森林图标区（${forestHeader}）`)
+
+	// ⑩ 锚在**容器的真实顶边**上（rail.js 的样式就是 top: railTopOf(...).top，唯一来源）。
+	//    ⚠️ 以前这里按 treeTop + yOf(0) − boxH/2 算，而容器实际在 treeTop − letUp，
+	//    断言用的原点在渲染里不存在 —— 真实回归（比如改回 top: treeTop）它也不会红。
+	const trueTop = compact.top
+	const trueBoxTop = trueTop + L.yOf(0) - boxH / 2
+	check(trueBoxTop >= forestHeader - 1e-9, `真实的方块上沿 ${trueBoxTop.toFixed(2)} 越过了森林图标区下沿 ${forestHeader}`)
+	// 变异锚：把算式改坏（rowsDown = 0 且 slack 也不扣）时，容器顶边只有 forestHeader，
+	//   方块上沿 = forestHeader + yOf(0) − boxH/2，会掉到 buffer 线以上 —— ⑩ 必须红。
+	check(forestHeader + L.yOf(0) - boxH / 2 < forestHeader, '前提：算法改坏时方块上沿会压到森林图标区（⑩ 的变异锚）')
 
 	// ⑪ 方块与下一行节点不重叠
-	const boxBottom = treeTop + L.yOf(0) + boxH / 2
-	const nextTop = treeTop + L.yOf(1) - dot / 2
+	const boxBottom = compact.top + L.yOf(0) + boxH / 2
+	const nextTop = compact.top + L.yOf(1) - dot / 2
 	check(boxBottom <= nextTop + 1e-9, `方块下沿 ${boxBottom.toFixed(2)} 盖到第二行节点（${nextTop.toFixed(2)}）`)
-	console.log(`  方块 ${boxH.toFixed(1)}px 高；让位 ${letUp.toFixed(1)}px；上沿 ${boxTop.toFixed(1)} ≥ ${forestHeader}；下沿 ${boxBottom.toFixed(1)} ≤ ${nextTop.toFixed(1)}`)
+	console.log(`  方块 ${boxH.toFixed(1)}px；needed ${needed.toFixed(2)}；居中 rowsDown ${centered.rowsDown.toFixed(2)}；紧凑 rowsDown ${compact.rowsDown.toFixed(2)} / 顶边 ${compact.top.toFixed(2)} / 方块上沿 ${compactBoxTop.toFixed(2)}；超高 rowsDown ${over.rowsDown.toFixed(2)} / 上沿 ${overBoxTop.toFixed(2)}`)
 }
 
 report()

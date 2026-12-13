@@ -10662,20 +10662,36 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
-		 * 树容器（第一行的容器）的顶边该落在哪。
+		 * 树容器（第一行的容器）的顶边该落在哪 —— T15「让位量的正确算法」。
 		 *
-		 * 原来就一行 `forestHeader + max(0, (height - forestHeader - treeHeight) / 2)`；
-		 * 现在把根部让位量 `letUp` **加进顶部内边距**：树整体下移 `letUp`，方块溢出的那半截
-		 * 正好落在这段内边距里 —— 行中心、行高公式一个字都不动（T15 坑④）。
+		 * 根部方块高 ≈2.7em，它以节点圆心为中心，上面那半截会探出首行。算式：
+		 *   `needed = (方块高 − 点径) / 2`
+		 *   `slack = max(0, (可用高 − forestHeader − treeHeight) / 2)`（居中时树上方本来就有的空地）
+		 *   `consumed = min(slack, needed)`（先吃天然余量，吃掉的部分不需要动行）
+		 *   `rowsDown = needed − consumed`（只有不够的部分才下移行）
+		 * 于是居中场景行一律不动；顶到天花板时才下移 `rowsDown`，且方块上沿恒 ≥ `forestHeader`。
+		 *
+		 * ⚠️ 这个返回值是容器顶边的**唯一来源**。上一版在样式里又写 `top: treeTop − letUp`，
+		 *    和 `+lift` 正好抵消：居中时首行反而上移了 `letUp/2`，紧凑时让位净效果为 0。
 		 * @param forestHeader - 顶部常驻图标区占掉的高度
 		 * @param height - 导轨可用高度
 		 * @param treeHeight - 树本身的高度（行数 × 行高）
-		 * @param letUp - 根部让位量
-		 * @returns 容器顶边（相对导轨框）
+		 * @param needed - 端口方块要的让位量（`rootLetUpOf` 给的）
+		 * @returns `{slack, consumed, rowsDown, top}`；`top` 是容器真实顶边（相对导轨框）
 		 */
-		function railTreeTop(forestHeader, height, treeHeight, letUp) {
-			const lift = Number.isFinite(letUp) && letUp > 0 ? letUp : 0
-			return forestHeader + lift + Math.max(0, (height - forestHeader - lift - treeHeight) / 2)
+		function railTopOf(forestHeader, height, treeHeight, needed) {
+			const header = Number.isFinite(forestHeader) ? forestHeader : 0
+			const tall = Number.isFinite(height) ? height : 0
+			const tree = Number.isFinite(treeHeight) ? treeHeight : 0
+			const want = Number.isFinite(needed) && needed > 0 ? needed : 0
+			// 居中时树上方本来就有的空地
+			const slack = Math.max(0, (tall - header - tree) / 2)
+			// 先吃天然余量：吃掉的部分不需要下移行 —— 居中场景行一律不动
+			const consumed = Math.min(slack, want)
+			// 只有不够的部分才允许下移行；顶到天花板时 rowsDown = needed
+			const rowsDown = want - consumed
+			// ⚠️ 容器顶边**只有这一个来源**：谁也别说"再加上 letUp"—— 那会和上一版一样自相抵消。
+			return { slack, consumed, rowsDown, top: header + slack + rowsDown }
 		}
 
 		/**
@@ -12390,8 +12406,8 @@ window.__ModuleLoader__.load({
 			// 行中心 / 行高公式一个字都不动 —— 让位只加在顶部内边距上，方块自己向上溢出。
 			const rootNodeOfTree = graph.nodes.find((node) => node.root === true)
 			const rootIconOfTree = rootNodeOfTree === undefined ? '' : rootIconOfNode(rootNodeOfTree)
-			const rootLetUp = rootLetUpOf(rootIconOfTree, dotSize)
-			const treeTop = railTreeTop(forestHeader, height, treeHeight, rootLetUp)
+			const rootLetUpNeeded = rootLetUpOf(rootIconOfTree, dotSize)
+			const treeTop = railTopOf(forestHeader, height, treeHeight, rootLetUpNeeded).top
 
 			// 森林图标固定在带子顶部；树本身从常驻图标区下面开始，不被压住。
 			// 图标是 docs/icon.png（绿底版）缩到 64px 的内联副本：浏览器半必须是一个文件，
@@ -12651,7 +12667,7 @@ window.__ModuleLoader__.load({
 						// ⚠️ `overflow` 只在**被裁短**时开。常开会把"最左那列的字框往空当里借一点"（clipLeft < 0
 						// 那条，见 rowSlots 的 lo）一起切掉；被裁短时 clipLeft 恒为 0，那会儿本来就不借，
 						// 裁掉的正好是落在负坐标的列 —— 保证多出来的树不会画到聊天正文上。
-						style: { position: 'absolute', right: 0, top: `${treeTop - rootLetUp}px`, width: `${railWidth}px`, height: `${treeHeight + rootLetUp}px`, pointerEvents: 'auto', overflow: capped ? 'hidden' : 'visible' },
+						style: { position: 'absolute', right: 0, top: `${treeTop}px`, width: `${railWidth}px`, height: `${treeHeight}px`, pointerEvents: 'auto', overflow: capped ? 'hidden' : 'visible' },
 						// hover intent：整条导轨只有这一个 mousemove 在做命中。
 						//   · 还没开卡片 → 碰到点就立刻开（要跟手）
 						//   · 已经开着  → 每次移动都把计时器清掉；只有**停住** restMs 才换目标
@@ -12873,7 +12889,7 @@ window.__ModuleLoader__.load({
 			// 根节点图标：四字两行选词 / 按树去重 / 单树手填 / 全局图标的优先级；以及根部向上让位
 			TWO_LINE, GLYPH_BOX2, GLYPH_LINE_MAX,
 			firstGlyphOf, rootIconOf, rootLabelOf, rootLabelsOf, cleanTitleOf, graphemesOf, forestCellIcon,
-			ROOT_VERBS, NOUN_SKIP_WORDS, GLUE_WORDS, LABEL_BREAK, rootLetUpOf, railTreeTop,
+			ROOT_VERBS, NOUN_SKIP_WORDS, GLUE_WORDS, LABEL_BREAK, rootLetUpOf, railTopOf,
 			SUMMARY_SOURCE_DEFAULT, SUMMARY_SOURCE_HDL, turnSummaryOf,
 			CARD_TEXT_MAX, CARD_FONT_MAX, CARD_FONT_MIN, fitCardText, cardHeaderText, sortPanelCards,
 			panelState, publishPanelState, subscribePanel,

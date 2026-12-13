@@ -47,6 +47,16 @@ console.log('用例 2：默认值 —— schema 的 default 和 FIELDS 的 fallb
 		const same = hostDefault !== null && typeof hostDefault === 'object' ? JSON.stringify(hostDefault) === JSON.stringify(spec.fallback) : Object.is(hostDefault, spec.fallback)
 		check(same, `${spec.field}：host 默认 ${JSON.stringify(hostDefault)}，浏览器默认 ${JSON.stringify(spec.fallback)} —— 两边要一起改（src/host/settings.js ↔ src/client/const.js / shapes.js PALETTE）`)
 	}
+	// 根节点自动图标字数只认 1 / 2 / 4（T15）：3 这种"看起来也行"的值必须被 host schema 拒掉
+	const charsField = SETTINGS_SCHEMA.dict.autoRootIconChars
+	let charsRejected = false
+	try {
+		charsField(3)
+	} catch {
+		charsRejected = true
+	}
+	check(charsRejected, 'host schema 必须拒掉 autoRootIconChars = 3（只认 1 / 2 / 4）')
+	check(charsField(4) === 4 && charsField(2) === 2, 'host schema 要收 2 / 4')
 }
 
 console.log('用例 3：上下限 —— 滑杆的档位表不许超出 schema 认的范围，也不许比它窄')
