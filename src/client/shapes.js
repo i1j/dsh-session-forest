@@ -106,6 +106,29 @@ export const GLYPH_BOX = 1 + 2 * GLYPH_PAD_Y
 export const GLYPH_BOX2 = GLYPH_LINE_MAX + 2 * GLYPH_PAD_Y
 
 /**
+ * 两行字框的字号放大倍数（T17）：点径 11 → 14px。
+ *
+ * 11px 下两行字挤成一团（用户 2026-12-13 装机反馈「字偏小 / 挤」），所以两行框单独抬一档；
+ * **单行 `char:` 的字号算法一个字都不动**（它一直就是点径那么大）。
+ * 用户显式设了 `treeRootIconSize` 时调用方把 `scale` 传 1：显式值优先，不再抬。
+ */
+export const ROOT_FONT_SCALE = 1.25
+
+/**
+ * 两行字框最终的**像素字号**：`round(尺寸 × scale)`。
+ *
+ * 尺寸是点径（或用户显式设的根节点图标字号）；scale 缺省就是 `ROOT_FONT_SCALE`。
+ * 点径 11 → round(13.75) = 14px，框高 2.7 × 14 ≈ 37.8px。
+ * @param shape - shapeSpec 的结果（读 `shape.scale`）
+ * @param size - 点径（像素）
+ * @returns 字号（像素）
+ */
+export function stackedFontOf(shape, size) {
+	const scale = Number.isFinite(shape === undefined || shape === null ? undefined : shape.scale) ? shape.scale : ROOT_FONT_SCALE
+	return Math.max(1, Math.round((Number.isFinite(size) ? size : 0) * scale))
+}
+
+/**
  * 框的圆角占框高的几分之几。
  *
  * ⚠️ 别跟着描边宽度走。那样算出来的圆角在默认尺寸下只有 3px，放在一个十几像素
@@ -524,7 +547,8 @@ export function shapeHeight(shape, size) {
 	// 多字标签是横着摊开的：`grow` 说的是横向几倍宽，竖直方向永远只有一个字那么高，
 	// 再加上外面那圈框 —— 所以是 `GLYPH_PAD_X / GLYPH_PAD_Y` 算出的 `GLYPH_BOX`，不是 `grow`。
 	// 两行字框：高 = 两行字 + 上下 padding（≈2.7em），宽仍由 `grow` 决定
-	if (shape.lines !== undefined) return size * GLYPH_BOX2
+	// 两行字框：高 = 放大后的字号 × 2.7（点径 11 → 14 × 2.7 ≈ 37.8px）
+	if (shape.lines !== undefined) return stackedFontOf(shape, size) * GLYPH_BOX2
 	if (shape.glyph !== undefined) return size * GLYPH_BOX
 	return shapeBox(shape, size)
 }
@@ -774,10 +798,10 @@ PICK_SHAPES.push(FOLD2)
  * @param span - 自定义字最多摊几倍宽（给它的缝比字窄时给小一点，见 `glyphSpanFor`）；缺省全宽
  * @returns 画法；空或认不得一律退回五角星
  */
-export function favShape(want, span) {
+export function favShape(want, span, opts) {
 	const text = typeof want === 'string' ? want.trim() : ''
 	if (text === '' || text === STAR.value) return STAR
-	const spec = shapeSpec(text, span)
+	const spec = shapeSpec(text, span, opts)
 	// ⚠️ `shapeSpec` 认不得的东西退回的是**圆**，而收藏的默认不是圆是星。
 	//    不拦这一下的话，手改配置写错一个字，一屏收藏全变成普通圆点。
 	return spec.value === text ? spec : STAR
@@ -1177,7 +1201,7 @@ export function fade(hex, alpha) {
  * @param want - 预设 id，或 `char:<字>`
  * @returns `{value, radius, spin, clip?, glyph?}`
  */
-export function shapeSpec(want, span) {
+export function shapeSpec(want, span, opts) {
 	const text = typeof want === 'string' ? want : ''
 	if (text.startsWith(CUSTOM)) {
 		const raw = text.slice(CUSTOM.length).trim()
@@ -1197,18 +1221,22 @@ export function shapeSpec(want, span) {
 	}
 	if (text.startsWith(TWO_LINE)) {
 		const raw = text.slice(TWO_LINE.length).trim()
+		// 两行框单独放大（T17）：传 1 表示"用户自己设了字号，别抬"
+		const scale = Number.isFinite(opts === undefined || opts === null ? undefined : opts.scale) ? opts.scale : ROOT_FONT_SCALE
 		if (raw !== '' && [...raw].length <= GLYPH_STORE_MAX) {
 			// 每行最多 GLYPH_LINE_MAX 个字；多出来的行忽略（值只会由自动标签生成）
 			const lines = raw.split('|').map((one) => one.trim()).filter((one) => one !== '').slice(0, GLYPH_LINE_MAX)
 			if (lines.length >= 1) {
-				const fit = spanOf(span)
+				// 字号放大后，同样的缝里装得下的 em 变少：fit 先按倍数折一次
+				const fit = spanOf(span) / scale
 				// 按行截断：每一行各自有自己的省略号
 				const drawn = lines.map((one) => glyphFit(clustersOf(one).slice(0, GLYPH_LINE_MAX).join(''), fit / GLYPH_MIN_SCALE))
 				const glyph = drawn.join('\n')
 				// 宽 = 最宽那行 + 左右 padding；高由 shapeHeight 按两行算
 				const em = glyphEm(glyph)
-				const grow = Math.max(glyphFont(glyph, 1, fit) * em + 2 * GLYPH_PAD_X, GLYPH_BOX)
-				return { value: text, radius: 'px', spin: false, glyph, icon: false, lines: drawn, grow, span: fit }
+				// 宽 = 放大后的那行字 + 两侧 padding（padding 按字号算，所以一起乘 scale）
+				const grow = Math.max(scale * (glyphFont(glyph, 1, fit) * em + 2 * GLYPH_PAD_X), GLYPH_BOX)
+				return { value: text, radius: 'px', spin: false, glyph, icon: false, lines: drawn, grow, span: fit, scale }
 			}
 		}
 	}
@@ -1516,7 +1544,7 @@ export function glyphBoxStyle(shape, size, skin, stroke, dashed) {
 		// ⚠️ 实心底上必须换对比色。不换的话字和底同色 —— 而**恰好是"正看着的这一轮"
 		//    最看不清**，因为它填得最实。这就是设计系统里的 on-color。
 		// 字号按这个 spec 自己的 `span` 算：缝窄时 spec 是按更小的 span 造的，字号要跟上
-		fontSize: `${glyphFont(shape.glyph, size, shape.span)}px`, lineHeight: 1,
+		fontSize: `${shape.lines !== undefined ? stackedFontOf(shape, size) : glyphFont(shape.glyph, size, shape.span)}px`, lineHeight: 1,
 		color: skin.solid === true ? onAccent(skin.ink) : skin.ink,
 	}
 }

@@ -10,7 +10,7 @@ import { branchSpanOf, buildGraph, forestTrees, orderForestQuick } from './graph
 import { installDiagnostics } from './diagnose.js'
 import { anchorNode } from './elide.js'
 import { rowCapacity, windowView } from './window.js'
-import { CUSTOM, GLYPH_RADIUS, PICTURE, TWO_LINE, TREE_ROOT_FAVORITE, compressionShapeOf, dotInside, dotSizeOf, dotStyle, drawnWidth, fade, favShape, glyphSpanFor, inkFor, lineOf, shapeHeight, specialShapeOf, starSkin, subagentShapeOf } from './shapes.js'
+import { CUSTOM, GLYPH_RADIUS, PICTURE, ROOT_FONT_SCALE, TWO_LINE, TREE_ROOT_FAVORITE, compressionShapeOf, dotInside, dotSizeOf, dotStyle, drawnWidth, fade, favShape, glyphSpanFor, inkFor, lineOf, shapeHeight, specialShapeOf, starSkin, subagentShapeOf } from './shapes.js'
 import { CARD_GAP, bandWidth, branchBus, branchTop, cardAnchor, edgeOrder, fitBand, foldAnchor, glyphShift, hoverNext, nodeAt, railLayout, railRight, reachFor, rowSlots, segments, shrinkToLane, trimRuns } from './geometry.js'
 import { measureJumpReserve, withBottomReserve } from './rail-bottom.js'
 import { indexView } from './window.js'
@@ -130,18 +130,22 @@ export function rootIconOf(title, options) {
 /**
  * 根部方块向上溢出的量（像素）。
  *
- * 两行字框高 ≈2.7em，比一个点高得多；它是**以节点圆心为中心**画的，所以上面那半截会
- * 探出首行。T15 的做法是：方块自己溢出，不挤动各行中心；导轨顶部把这段量让出来
- * （见 `railTreeTop`）。单行 `char:`（1.7em）也有一点溢出，一视同仁地让。
+ * 两行字框（T17）**底边贴着所在行下沿、只向上长**，比一个点高得多，所以上面那大截会探出首行。
+ * T15 的做法是：方块自己溢出，不挤动各行中心；导轨顶部把这段量让出来
+ * （见 `railTopOf`）。单行 `char:`（1.7em）仍以行心居中，也有一点溢出，一视同仁地让。
  * @param icon - 根节点最终图标值（`''` = 没有自动图标）
  * @param size - 点径（像素）
  * @returns 让位量（像素）；没有图标 / 图标不比点高时为 0
  */
-export function rootLetUpOf(icon, size) {
+export function rootLetUpOf(icon, size, opts) {
 	const dot = Number.isFinite(size) && size > 0 ? size : 0
 	if (dot === 0 || typeof icon !== 'string' || icon === '') return 0
-	const height = shapeHeight(favShape(icon), dot)
-	return height > dot ? (height - dot) / 2 : 0
+	const shape = favShape(icon, undefined, opts)
+	const height = shapeHeight(shape, dot)
+	if (!(height > dot)) return 0
+	// 两行方块（T17）**底边贴着所在行下沿、只向上长**：整块高出来多少就溢出多少，
+	// 所以 needed = 方块高 − 点径；单行 char: / 图片 / CSS 形状仍以行心居中，溢出只有一半。
+	return shape.lines !== undefined ? height - dot : (height - dot) / 2
 }
 
 /**
@@ -186,6 +190,20 @@ export function railTopOf(forestHeader, height, treeHeight, needed) {
  * @param icon - 树卡片的图标值（`char:…` / `img:…` / 形状 id / 空串）
  * @returns 小格子里真正要画的值
  */
+/**
+ * 这颗节点要不要参与列的宽度预算（`widestOf`）—— T17：根节点不算。
+ *
+ * 根节点可能画两行字框（点径 11 时高 37.8px、宽 41px），比一个点宽得多也高得多。
+ * 它按"溢出"处理：探出自己那一列，不撑列距、不挤别的列。让它参与，整棵树的列距
+ * 会被一个根节点从 17px 撑到 35.7px（用户 2026-12-13 装机报的「列距变宽」）。
+ * @param node - 图节点
+ * @returns 要不要算进最宽形状
+ */
+export function countsForLane(node) {
+	if (node === undefined || node === null) return false
+	return !(node.root === true || isRootKey(node.key))
+}
+
 export function forestCellIcon(icon) {
 	const text = typeof icon === 'string' ? icon : ''
 	// 两行字框在小格子里只保留第一行的第一个字：20px 放不下两行更放不下两字
@@ -921,6 +939,15 @@ export function Rail(props) {
 	const mainTitleOf = (tree) => sessionTitleOf(tree.rootSessionId) || sessionTitleOf(tree.defaultSessionId)
 	const autoRootOn = tuned.autoRootIcon === true
 	const autoRootChars = tuned.autoRootIconChars === 1 || tuned.autoRootIconChars === 2 ? tuned.autoRootIconChars : 4
+	// 两行字框的字号（T17）：设置里 rootLabelSize > 0 就用它，0 = 自动 = round(点径 × 1.25)。
+	// ⚠️ 单字 / emoji 根图标走的是 treeRootIconSize（iconSizeFor('treeRoot')），两套互不顶替。
+	// 这里算的是**倍数**（字号 / 点径），真正取整在 shapes.js 的 stackedFontOf 里。
+	const rootLabelScaleOf = () => {
+		const raw = Number.isFinite(tuned.rootLabelSize) ? tuned.rootLabelSize : 0
+		const base = Number.isFinite(dotSize) && dotSize > 0 ? dotSize : 0
+		if (base === 0) return ROOT_FONT_SCALE
+		return raw > 0 ? raw / base : ROOT_FONT_SCALE
+	}
 	// 脊柱分支（本树最后一次提问所在会话）的森林摘要。根节点没有自己的分支标识，
 	// 悬停它时把当前路径的名字当提示，别让主路径成为唯一没有名字入口的一条。
 	// 这里读 branchSummary，不读原生 session/title —— 后者是整棵子树的归纳名。
@@ -1063,7 +1090,7 @@ export function Rail(props) {
 		// 单树手填 / 自动首字 / 全局 Unicode 图片都在 rootIconOfNode 里排好序了。
 		if (node.root === true) {
 			const treeIcon = rootIconOfNode(node)
-			if (treeIcon !== '') return favShape(treeIcon, span)
+			if (treeIcon !== '') return favShape(treeIcon, span, { scale: rootLabelScaleOf() })
 			return specialShapeOf('treeRoot', theme, span)
 		}
 		if (favorites.has(node.key)) {
@@ -1100,7 +1127,7 @@ export function Rail(props) {
 			: undefined
 		// 树图标压过收藏图标的外形，但收藏的金色 / 标记状态仍然保留。
 		const shape = treeIcon !== undefined && treeIcon !== null && treeIcon !== ''
-			? favShape(treeIcon, span)
+			? favShape(treeIcon, span, { scale: rootLabelScaleOf() })
 			: (star === undefined ? shapeAt(node, span) : star.shape)
 		const effectiveStar = star !== undefined && shape !== star.shape ? Object.assign({}, star, { shape }) : star
 		const iconState = star === undefined ? (node.root === true ? 'treeRoot' : compression) : 'favorite'
@@ -1245,6 +1272,9 @@ export function Rail(props) {
 	const widestOf = (size) => {
 		let most = 0
 		for (const node of graph.nodes) {
+			// 根节点不参与列距（T17）：两行方块比点宽、比点高，按"溢出"处理 ——
+			// 让它参与 widest，整棵树的每一列都会被一个根节点撑开（17px → 35.7px）。
+			if (!countsForLane(node)) continue
 			const star = favorites.has(node.key) ? favShape(favStyleOf(node.key)) : undefined
 			const shape = star === undefined ? shapeAt(node) : star
 			const drawn = dotSizeOf(compressionStateOf(node), size, 1)
@@ -1699,6 +1729,9 @@ export function Rail(props) {
 		const isHotspot = hotspot !== null && hotspot === node.key
 		// 列距压到比这个形状还窄时等比缩小（见上面 fitOf）；没压时 drawn === size
 		const drawn = size * fitOf(node, size)
+		// 两行方块底边贴所在行下沿、只向上长（T17）：把整块往上提 h−drawn 的一半，
+		// 底边就落在 wrapper 的下沿（= 这一行的下沿），下一行因此恒有整行行距。
+		const stackLift = node.root === true && drawnShape.lines !== undefined ? (shapeHeight(drawnShape, drawn) - drawn) / 2 : 0
 		// 卡片悬停时给对应节点画一个环 + 编号 tip，回答"这张卡是哪个符号"。
 		// 热座：导轨上同时只留一个提示，别的提示开着时不画这个编号。
 		if (panelHoverKey === node.key && hover === null && foldList === null) {
@@ -1719,7 +1752,7 @@ export function Rail(props) {
 		parts.push(h('span', {
 			key: `d${node.key}`,
 			style: Object.assign(
-				{ position: 'absolute', left: `${x - drawn / 2}px`, top: `${y - drawn / 2}px`, cursor: 'pointer' },
+				{ position: 'absolute', left: `${x - drawn / 2}px`, top: `${y - drawn / 2 - stackLift}px`, cursor: 'pointer' },
 				TAPPABLE,
 				dotStyle(compression, node.active === true, isHover, drawn, isFocused, theme, alpha, star, drawnShape, line, star === undefined ? skin : undefined, isHotspot),
 				// ⚠️ 这个键**每一帧都要在**（哪怕是 'none'）。只在播动画那一帧才加的话，
@@ -1889,7 +1922,7 @@ export function Rail(props) {
 	// 行中心 / 行高公式一个字都不动 —— 让位只加在顶部内边距上，方块自己向上溢出。
 	const rootNodeOfTree = graph.nodes.find((node) => node.root === true)
 	const rootIconOfTree = rootNodeOfTree === undefined ? '' : rootIconOfNode(rootNodeOfTree)
-	const rootLetUpNeeded = rootLetUpOf(rootIconOfTree, dotSize)
+	const rootLetUpNeeded = rootLetUpOf(rootIconOfTree, dotSize, { scale: rootLabelScaleOf() })
 	const treeTop = railTopOf(forestHeader, height, treeHeight, rootLetUpNeeded).top
 
 	// 森林图标固定在带子顶部；树本身从常驻图标区下面开始，不被压住。

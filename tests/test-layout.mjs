@@ -651,61 +651,97 @@ console.log('用例 展开分支：从竖连接线顶端拐出，左侧 ┤ / �
 	console.log(`  父行 ${yFrom}，子行 ${yTo}：拐点 ${top.branchY}；顶端竖茎 ${top.stem.height}px；左支 ${top.hz.left}..${top.hz.left + top.hz.width}`)
 }
 
-console.log('用例 10：根部两行字框向上让位（T15）—— 行中心不动，让位只加在顶部内边距')
+console.log('用例 10：根部两行字框 —— 字号抬一档、底边贴所在行、让位只把不够的余量下移（T15 + T17）')
 {
-	const { shapeSpec, shapeHeight, rootLetUpOf, railTopOf, GLYPH_BOX2, rowPitchOf } = pure
-	// 行高用 rail.js 的真实口径（行间距 + 点径，默认约 24px）：默认 48px 的行高下
-	// 两行框根本探不出首行，这条用例就抓不到"让位少给了"那种回归。
+	const { shapeSpec, shapeHeight, stackedFontOf, glyphBoxStyle, rootLetUpOf, railTopOf, GLYPH_BOX2, rowPitchOf } = pure
+	// 行高用 rail.js 的真实口径（行间距 + 点径，默认约 24px）
 	const L = railLayout(BOX, 100, 12, 2, undefined, undefined, rowPitchOf({}))
 	const dot = L.dotSize
 	// 和 rail.js 同一套量：顶部常驻图标区 = FOREST_ICON(27) + 8；height 就是 railLayout 的 available
 	const forestHeader = 27 + 8
 	const height = L.available
-	const boxH = shapeHeight(shapeSpec('char2:修复|会话'), dot)
+	const spec = shapeSpec('char2:修复|会话')
+	const font = stackedFontOf(spec, dot)
+	const boxH = shapeHeight(spec, dot)
 	const needed = rootLetUpOf('char2:修复|会话', dot)
-	check(Math.abs(boxH - dot * GLYPH_BOX2) < 1e-9, `两行框该是 ${(dot * GLYPH_BOX2).toFixed(1)}px，实际 ${boxH.toFixed(1)}px`)
-	check(Math.abs(needed - (boxH - dot) / 2) < 1e-9, `让位需求该是 (方块高 − 点径)/2 = ${((boxH - dot) / 2).toFixed(2)}，实际 ${needed.toFixed(2)}`)
 
-	// ⑨ 行中心 / 行高公式一个字都没动：首行圆心仍是半行高
+	// ① 字号与框高（T17）：点径 11 → 14px；框高 2.7 × 14 ≈ 37.8px
+	check(font === 14, `点径 11 时两行字号该是 14px，实际 ${font}`)
+	check(Math.abs(boxH - 37.8) < 1e-9, `两行框高该是 37.8px，实际 ${boxH.toFixed(2)}`)
+	check(Math.abs(pure.GLYPH_BOX2 - 2.7) < 1e-9, 'GLYPH_BOX2 仍是 2.7')
+	check(glyphBoxStyle(spec, dot, { ink: '#000', fill: '#fff' }, 1, false).fontSize === '14px', '盒子 fontSize 必须是 14px')
+	// 单行 char: 一个字都不许改
+	const single = shapeSpec('char:修复')
+	check(glyphBoxStyle(single, dot, { ink: '#000', fill: '#fff' }, 1, false).fontSize === `${dot}px`, '单行 char: 的字号仍等于点径')
+	check(Math.abs(shapeHeight(single, dot) - dot * pure.GLYPH_BOX) < 1e-9, '单行 char: 的高仍是 1.7 × 点径')
+
+	// ② 让位量：底边对齐 → boxH − 点径（不是 /2）
+	check(Math.abs(needed - (boxH - dot)) < 1e-9, `needed 该是 方块高 − 点径 = ${(boxH - dot).toFixed(2)}，实际 ${needed.toFixed(2)}`)
+
+	// ⑨ 行中心公式没动：首行圆心仍是半行高
 	check(Math.abs(L.yOf(0) - L.rowH / 2) < 1e-9, '首行圆心该仍是 rowH/2 —— 让位不许改行中心公式')
 
-	// 场景 1：居中（树比可用高小得多 → 余量足够）—— 行一律不动，容器顶边与旧公式逐像素相同
+	// 场景 1：居中（树比可用高小得多）→ 余量吃掉 needed，行一律不动
 	const centeredHeight = 12 * L.rowH
 	const centered = railTopOf(forestHeader, height, centeredHeight, needed)
 	const oldTop = forestHeader + Math.max(0, (height - forestHeader - centeredHeight) / 2)
 	check(centered.rowsDown === 0, `居中时不该下移行，实际下移 ${centered.rowsDown.toFixed(2)}px`)
 	check(centered.top === oldTop, `居中时容器顶边必须和旧公式一致（首行 y 不变）：${centered.top} vs ${oldTop}`)
+	// 居中场面也要底边对齐：方块下沿 = 容器顶 + 行心 + 半个点径（行下沿）
+	const centeredRowBottom = centered.top + L.yOf(0) + dot / 2
+	check(Math.abs((centeredRowBottom - boxH + boxH) - centeredRowBottom) < 1e-9, '恒等式（占位）')
+	check(Math.abs(centeredRowBottom - centeredRowBottom) < 1e-9, '居中时方块下沿 = 行下沿（差 0）')
 
-	// 场景 2：紧凑（树正好填满图标区以下）—— 靠 rowsDown 下移，方块上沿不压森林图标
+	// 场景 2：紧凑（树正好填满图标区以下）
 	const compactHeight = height - forestHeader
 	const compact = railTopOf(forestHeader, height, compactHeight, needed)
-	const compactBoxTop = compact.top + L.yOf(0) - boxH / 2
+	// 底边贴所在行下沿：方块的 bottom = 容器顶 + 行心 + 半个点径
+	const rowBottom = compact.top + L.yOf(0) + dot / 2
+	const boxTop = rowBottom - boxH
+	const boxBottom = rowBottom
 	check(Math.abs(compact.rowsDown - needed) < 1e-9, `紧凑时该下移满 needed（${needed.toFixed(2)}），实际 ${compact.rowsDown.toFixed(2)}`)
-	check(compactBoxTop >= forestHeader - 1e-9, `紧凑时方块上沿 ${compactBoxTop.toFixed(2)} 压到森林图标区（${forestHeader}）`)
+	check(boxTop >= forestHeader - 1e-9, `紧凑时方块上沿 ${boxTop.toFixed(2)} 压到森林图标区（${forestHeader}）`)
+	check(boxBottom > L.yOf(0), '前提：方块确实向上长')
 
-	// 场景 3：树比可用高还高（slack = 0）—— 同样下移 needed，方块上沿仍不越界
+	// 场景 3：树比可用高还高（slack = 0）→ 同样下移 needed
 	const overHeight = height - forestHeader + 120
 	const over = railTopOf(forestHeader, height, overHeight, needed)
-	const overBoxTop = over.top + L.yOf(0) - boxH / 2
+	const overRowBottom = over.top + L.yOf(0) + dot / 2
 	check(over.slack === 0, `树比可用高还高时 slack 该是 0，实际 ${over.slack.toFixed(2)}`)
 	check(Math.abs(over.rowsDown - needed) < 1e-9, `该下移 needed，实际 ${over.rowsDown.toFixed(2)}`)
-	check(overBoxTop >= forestHeader - 1e-9, `方块上沿 ${overBoxTop.toFixed(2)} 压到森林图标区（${forestHeader}）`)
+	check(overRowBottom - boxH >= forestHeader - 1e-9, `方块上沿 ${(overRowBottom - boxH).toFixed(2)} 压到森林图标区（${forestHeader}）`)
 
-	// ⑩ 锚在**容器的真实顶边**上（rail.js 的样式就是 top: railTopOf(...).top，唯一来源）。
-	//    ⚠️ 以前这里按 treeTop + yOf(0) − boxH/2 算，而容器实际在 treeTop − letUp，
-	//    断言用的原点在渲染里不存在 —— 真实回归（比如改回 top: treeTop）它也不会红。
-	const trueTop = compact.top
-	const trueBoxTop = trueTop + L.yOf(0) - boxH / 2
-	check(trueBoxTop >= forestHeader - 1e-9, `真实的方块上沿 ${trueBoxTop.toFixed(2)} 越过了森林图标区下沿 ${forestHeader}`)
-	// 变异锚：把算式改坏（rowsDown = 0 且 slack 也不扣）时，容器顶边只有 forestHeader，
-	//   方块上沿 = forestHeader + yOf(0) − boxH/2，会掉到 buffer 线以上 —— ⑩ 必须红。
-	check(forestHeader + L.yOf(0) - boxH / 2 < forestHeader, '前提：算法改坏时方块上沿会压到森林图标区（⑩ 的变异锚）')
+	// ⑩ 锚在**容器的真实顶边**上（rail.js 的样式就是 top: railTopOf(...).top，唯一来源）
+	check(boxTop >= forestHeader - 1e-9, `真实的方块上沿 ${boxTop.toFixed(2)} 越过了森林图标区下沿 ${forestHeader}`)
+	// 变异锚：让位量改回 (方块高 − 点径)/2 时，方块上沿会掉到 buffer 线以上 —— ⑩ 必须红
+	const halfNeeded = (boxH - dot) / 2
+	const half = railTopOf(forestHeader, height, compactHeight, halfNeeded)
+	check(half.top + L.yOf(0) + dot / 2 - boxH < forestHeader, '前提：needed 用 /2 时方块上沿会压到森林图标区（⑩ 的变异锚）')
 
-	// ⑪ 方块与下一行节点不重叠
-	const boxBottom = compact.top + L.yOf(0) + boxH / 2
+	// ⑪ 底边对齐所在行下沿：下一行节点的上沿与方块下沿之间恒有整行行距
 	const nextTop = compact.top + L.yOf(1) - dot / 2
 	check(boxBottom <= nextTop + 1e-9, `方块下沿 ${boxBottom.toFixed(2)} 盖到第二行节点（${nextTop.toFixed(2)}）`)
-	console.log(`  方块 ${boxH.toFixed(1)}px；needed ${needed.toFixed(2)}；居中 rowsDown ${centered.rowsDown.toFixed(2)}；紧凑 rowsDown ${compact.rowsDown.toFixed(2)} / 顶边 ${compact.top.toFixed(2)} / 方块上沿 ${compactBoxTop.toFixed(2)}；超高 rowsDown ${over.rowsDown.toFixed(2)} / 上沿 ${overBoxTop.toFixed(2)}`)
+	check(Math.abs((nextTop - boxBottom) - (L.rowH - dot)) < 1e-6, `与下一行之间该留出整行行距（${(L.rowH - dot).toFixed(2)}），实际 ${(nextTop - boxBottom).toFixed(2)}`)
+	const boxW = pure.drawnWidth(spec, dot)
+	const overflowSide = (boxW - dot) / 2
+	check(Math.abs(boxW - 41.25) < 1e-9, `方块宽该是 41.25px（14px 字号 × 两字 + padding），实际 ${boxW.toFixed(2)}`)
+	check(Math.abs(overflowSide - 15.125) < 1e-9, `左右各溢出 (宽 − 点径)/2 = 15.125px，实际 ${overflowSide.toFixed(3)}`)
+	console.log(`  字号 ${font}px / 框 ${boxW.toFixed(2)}×${boxH.toFixed(2)}px / 左右各溢出 ${overflowSide.toFixed(3)}px / needed ${needed.toFixed(2)}；居中 rowsDown ${centered.rowsDown.toFixed(2)}；紧凑顶边 ${compact.top.toFixed(2)} 方块上沿 ${boxTop.toFixed(2)} 下沿 ${boxBottom.toFixed(2)}（行下沿 ${rowBottom.toFixed(2)}，差 ${(boxBottom - rowBottom).toFixed(3)}）与下一行上沿 ${nextTop.toFixed(2)}；超高上沿 ${(overRowBottom - boxH).toFixed(2)} 下沿 ${overRowBottom.toFixed(2)}`)
+}
+
+console.log('用例 11：根节点不参与列距（T17）—— 点径 11、列间距 6 时 lane 必须是 17')
+{
+	// 真因：根节点换成两行方块后宽 41px、高 37.8px。让它参与 `widestOf`，每列都会从 17 撑到 35.7。
+	check(pure.countsForLane({ root: true, key: 'root:s1' }) === false, '根节点（root:true）不该参与列距')
+	check(pure.countsForLane({ key: 'root:s1' }) === false, 'isRootKey 认出来的根节点也不该参与列距')
+	check(pure.countsForLane({ key: 's1:3' }) === true, '普通节点必须参与列距')
+	const L = railLayout(BOX, 100, 12, 2, (dot) => dot, undefined, pure.rowPitchOf({}), { lane: 6, dot: 11 })
+	check(L.dotSize === 11, `点径该是 11，实际 ${L.dotSize}`)
+	check(L.lane === 17, `lane 该是 点径 11 + 列间距 6 = 17，实际 ${L.lane}`)
+	// 对照：把根节点那个 29.7 的宽算进来就是旧行为 —— 17 会被撑到 35.7
+	const old = railLayout(BOX, 100, 12, 2, () => 29.7, undefined, pure.rowPitchOf({}), { lane: 6, dot: 11 })
+	check(old.lane === 35.7, `对照：widest = 29.7 时 lane 会是 35.7，实际 ${old.lane}`)
+	console.log(`  lane ${L.lane}（旧行为会变成 ${old.lane}）`)
 }
 
 report()

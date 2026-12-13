@@ -94,6 +94,8 @@ import {
 	GLYPH_PAD_Y,
 	GLYPH_BOX,
 	GLYPH_BOX2,
+	ROOT_FONT_SCALE,
+	stackedFontOf,
 	GLYPH_LINE_MAX,
 	TWO_LINE,
 	GLYPH_RADIUS,
@@ -137,7 +139,7 @@ import { CARD_MARK, Detail, FAV_COLORS, FAV_DROP, FAV_SHAPES, FavIconRow, GAP, H
 import { SettingsCard } from './ui-settings.js'
 import { CARD_FONT_MAX, CARD_FONT_MIN, CARD_TEXT_MAX, LocalPanel, SidebarLocalView, cardHeaderText, fitCardText, sortPanelCards } from './local-panel.js'
 import { panelFocus, panelHover, panelHoverLabel, panelState, publishPanelFocus, publishPanelHover, publishPanelState, subscribePanel, subscribePanelFocus, subscribePanelHover } from './panel-bridge.js'
-import { Rail, branchTitleOf, firstGlyphOf, foldItemIcon, foldItemText, forestCellIcon, railTopOf, rootIconOf, rootLetUpOf } from './rail.js'
+import { Rail, branchTitleOf, firstGlyphOf, foldItemIcon, foldItemText, countsForLane, forestCellIcon, railTopOf, rootIconOf, rootLetUpOf } from './rail.js'
 import { GLUE_WORDS, LABEL_BREAK, NOUN_SKIP_WORDS, ROOT_VERBS, cleanTitleOf, graphemesOf, rootLabelOf, rootLabelsOf } from './autolabel.js'
 import { SUMMARY_SOURCE_DEFAULT, SUMMARY_SOURCE_HDL, turnSummaryOf } from './summary.js'
 import { BANDS, BRANCH_COLUMNS, WHEEL_STEPS, TIP, TIP_DELAY_STEPS, TIP_OPACITY_STEPS, TIP_FONT_STEPS, tipFontOf, listFontOf, tipFontText, DOT_STEPS, FAVORITE_CSS_BY_TYPE, FIELDS, ICON_OVERRIDES, ICON_STEPS, INK_ROWS, LANE_STEPS, ROW_COUNTS, ROW_STEPS, SETTING_SECTIONS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, bandText, branchMarkText, dotPxOf, favoriteCssCandidates, favoriteStyleOf, hexOf, iconSizeOf, iconSizeText, isCharValue, isHex, isImageValue, laneSpacingOf, lanePitchOf, rowSpacingOf, rowPitchOf, rowText, rowsText, settingsStore, shapeLayersOf, summaryFontOf, themeFrom, tipBackgroundOf, tipDelayOf, tipOpacityOf, topicBoundaryOn, visibleRows } from './settings-model.js'
@@ -218,8 +220,8 @@ export const __pure = {
 	// 组件：离线测试用 react-lite 挂起来测交互（tests/test-card.mjs 是例子）
 	Detail, NameField, FavIconRow, TreeIconField, HexField, MergeList, SettingsCard, LocalPanel, SidebarLocalView, Rail, branchTitleOf, foldItemText, foldItemIcon,
 	// 根节点图标：四字两行选词 / 按树去重 / 单树手填 / 全局图标的优先级；以及根部向上让位
-	TWO_LINE, GLYPH_BOX2, GLYPH_LINE_MAX,
-	firstGlyphOf, rootIconOf, rootLabelOf, rootLabelsOf, cleanTitleOf, graphemesOf, forestCellIcon,
+	TWO_LINE, GLYPH_BOX2, GLYPH_LINE_MAX, ROOT_FONT_SCALE, stackedFontOf,
+	firstGlyphOf, countsForLane, rootIconOf, rootLabelOf, rootLabelsOf, cleanTitleOf, graphemesOf, forestCellIcon,
 	ROOT_VERBS, NOUN_SKIP_WORDS, GLUE_WORDS, LABEL_BREAK, rootLetUpOf, railTopOf,
 	SUMMARY_SOURCE_DEFAULT, SUMMARY_SOURCE_HDL, turnSummaryOf,
 	CARD_TEXT_MAX, CARD_FONT_MAX, CARD_FONT_MIN, fitCardText, cardHeaderText, sortPanelCards,

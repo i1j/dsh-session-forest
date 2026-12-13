@@ -27,11 +27,21 @@ console.log('用例 1：四字两行 —— 形状值是 char2:动词|名词')
 	check(shape.lines[0] === '修复' && shape.lines[1] === '会话', `两行该是「修复」「会话」，实际 ${JSON.stringify(shape.lines)}`)
 	// 两行框 ≈2.7em：高 = 2 行 + 上下 padding，宽 = 最宽那行 + 左右 padding
 	const dot = 10
-	check(Math.abs(pure.shapeHeight(shape, dot) - dot * pure.GLYPH_BOX2) < 1e-9, `两行框高该是 ${dot * pure.GLYPH_BOX2}，实际 ${pure.shapeHeight(shape, dot)}`)
+	// T17：两行框的字号单独抬一档（round(尺寸 × 1.25)），框高 = 2.7 × 字号
+	const font = pure.stackedFontOf(shape, dot)
+	const style = pure.glyphBoxStyle(shape, dot, { ink: '#000', fill: '#fff' }, 1, false)
+	check(font === Math.round(dot * 1.25), `字号该是 round(${dot} × 1.25) = ${Math.round(dot * 1.25)}，实际 ${font}`)
+	check(style.fontSize === `${font}px`, `盒子 fontSize 该是 ${font}px，实际 ${style.fontSize}`)
+	check(Math.abs(pure.shapeHeight(shape, dot) - font * pure.GLYPH_BOX2) < 1e-9, `两行框高该是 字号 × 2.7 = ${(font * pure.GLYPH_BOX2).toFixed(1)}，实际 ${pure.shapeHeight(shape, dot).toFixed(1)}`)
+	check(Math.abs(pure.stackedFontOf(shape, 11) - 14) < 1e-9, `点径 11 时字号必须是 14（T17 实测），实际 ${pure.stackedFontOf(shape, 11)}`)
 	check(Math.abs(pure.GLYPH_BOX2 - 2.7) < 1e-9, `两行框高度常量该是 2.7em，实际 ${pure.GLYPH_BOX2}`)
-	check(pure.drawnWidth(shape, dot) > dot * 2 && pure.drawnWidth(shape, dot) <= dot * 3 + 1e-9, '两字宽的框该在 2~3 个点径之间（2 字 + 两侧 padding）')
+	// 字号抬到 1.25 倍后，两字 + 两侧 padding ≈ 3.75 个点径（宽度跟着字号走）
+	check(pure.drawnWidth(shape, dot) > dot * 3 && pure.drawnWidth(shape, dot) <= dot * 4 + 1e-9, '两字宽的框该在 3~4 个点径之间（字号 × 1.25 后的 2 字 + 两侧 padding）')
 	// 单行 char: 的高一点都没变（坑：两行框不许改单行）
-	check(Math.abs(pure.shapeHeight(pure.shapeSpec('char:修复'), dot) - dot * pure.GLYPH_BOX) < 1e-9, '单行 char: 的高必须还是 GLYPH_BOX')
+	// 单行 char: 一个字都不许改：字号仍是点径、高仍是 1.7 × 点径
+	const single = pure.shapeSpec('char:修复')
+	check(Math.abs(pure.shapeHeight(single, dot) - dot * pure.GLYPH_BOX) < 1e-9, '单行 char: 的高必须还是 GLYPH_BOX')
+	check(pure.glyphBoxStyle(single, dot, { ink: '#000', fill: '#fff' }, 1, false).fontSize === `${dot}px`, '单行 char: 的字号仍必须等于点径')
 }
 
 console.log('用例 2：一个动词 + 一个名词（卡里的两个例子）')

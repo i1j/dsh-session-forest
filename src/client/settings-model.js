@@ -416,6 +416,10 @@ export const FIELDS = [
 	{ field: 'autoRootIcon', kind: 'switch', label: '自动采用主对话首字', fallback: true, accept: (value) => typeof value === 'boolean',
 		hint: '没有单独设置图标的树，自动用主对话标题的第一个字当根节点图标；单树手填的图标、全局根节点的 Unicode / 图片优先。' },
 	// 自动标签几个字（T15）：2 = 两字关键词（默认），1 = 首字（0.1.6 的老观感）。
+	{ field: 'rootLabelSize', kind: 'range', label: '两行字框字号', fallback: 0, steps: [0, 12, 14, 16, 18, 20],
+		text: (step) => (step === 0 ? '自动' : step + 'px'),
+		accept: (value) => Number.isFinite(value) && value >= 0 && value <= 20,
+		hint: '只管根节点两行字框（动词 + 名词）的字号：0 = 自动（点径 × 1.25，点径 11 → 14px）。单字 / emoji 根图标的字号在「特殊形状 → 根节点」的图标尺寸里，两者互不顶替。' },
 	{ field: 'autoRootIconChars', kind: 'range', label: '根节点自动图标字数', fallback: 4, steps: [1, 2, 4],
 		text: (step) => (step === 4 ? '4 个字（两行）' : step + ' 个字'),
 		accept: (value) => value === 1 || value === 2 || value === 4,
@@ -480,7 +484,7 @@ export const SETTING_SECTIONS = [
 	{
 		key: 'interaction', title: '提示与交互', min: 260,
 		hint: '悬停提示的节奏，以及侧栏折叠、右缘固定、话题边界、根节点自动图标这几个开关（图标取几个字也在这组）。',
-		fields: ['tipDelay', 'tipOpacity', 'tipFontSize', 'listFontSize', 'sidebarFold', 'pinCurrentPath', 'showTopicBoundary', 'autoRootIcon', 'autoRootIconChars'],
+		fields: ['tipDelay', 'tipOpacity', 'tipFontSize', 'listFontSize', 'sidebarFold', 'pinCurrentPath', 'showTopicBoundary', 'autoRootIcon', 'autoRootIconChars', 'rootLabelSize'],
 	},
 	{
 		key: 'summary', title: '摘要与命名', min: 280,
