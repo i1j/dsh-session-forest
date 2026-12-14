@@ -537,8 +537,9 @@ index 注入和 `plugins/??dsh-session-forest/client.js&rev=…` 200 / 设置导
   输出：`Packages: +1 -35`、`- dsh-session-forest 0.1.14`、`+ dsh-session-forest 0.1.15`；
   `pnpm list dsh-session-forest --depth 0` 回显 `dsh-session-forest@0.1.15`。
 - 装后核对：`node_modules/dsh-session-forest/package.json` 版本 `0.1.15`；
-  `client.js` 的 SHA-256 `a576cfa8503563e5314c09370e97f8a2f73838113623226c4c6f55e5738f413d`
-  与工作区重建物一致；`index.js` 的 SHA-256 与 0.1.14 相同（本次升级只有浏览器半和文档变化，
+  `client.js` 的 SHA-256 `c74cbbc52bc4417e3357666e08c4fa636fd1a7e059951f1e6603ccc4acb8e322`
+  与工作区重建物一致（合并远端 0.1.6 的自动字号修复后的最终安装物）；`index.js` 的 SHA-256
+  与 0.1.14 相同（本次升级只有浏览器半和文档变化，
   host 进程无需重载新模块；页面刷新即可取到新的 `client.js`，下次重启应用也会自然加载）。
 - 回滚：把 `package.json` 的依赖改回旧 tarball
   `file:C:/Users/86177/dsh-workspace/dsh-session-forest/dsh-session-forest-0.1.14.tgz`，
