@@ -198,4 +198,60 @@ console.log('用例 13：两行徽章绝不出现「…」（T18）—— 节点
 	check(pure.rootNodeGlyphOf('') === '', '没有图标时节点不画字形')
 }
 
+console.log('用例 14：双字动词不许被单字「查」劈开（真实缺陷一）')
+{
+	// 动词表里原来只有单字 `查`：`查验` / `检查` 会被劈成「查」+ 后面的一个字，
+	// 标签读起来像错字（`查|验` / `查|工具`），而这不是排版问题 —— 是**词被切开了**。
+	const rows = [
+		['查验 dsh-session-forest 运行状态', '查验|运行'],
+		['执行 pshw echo 并检查工具', '检查|工具'],
+	]
+	for (const [title, want] of rows) {
+		const got = pure.rootLabelOf(title)
+		check(got === want, `「${title}」该是「${want}」，实际「${got}」`)
+	}
+	// 同一族的双字动词（查看 / 核对 / 比对 / 定制）：少了它们，标题会掉进无动词分支，
+	// 整条标签只剩动词那两个字（「查看 sql-vet 的索引状态」→ `查看` 而不是 `查看|索引`）。
+	const same = [
+		['查看 sql-vet 的索引状态', '查看|索引'],
+		['核对 BACKLOG 清单', '核对|清单'],
+		['比对 outline.json 的声明', '比对|声明'],
+		['定制 两行徽章', '定制|两行'],
+	]
+	for (const [title, want] of same) {
+		const got = pure.rootLabelOf(title)
+		check(got === want, `「${title}」该是「${want}」，实际「${got}」`)
+	}
+}
+
+console.log('用例 15：无动词时只认中文实词段，拉丁 / 数字不下场（真实缺陷二）')
+{
+	// 旧的无动词分支取的是"非空白字符"，虚词开头接拉丁串时拉丁被吃进标签：`为q|we`。
+	check(pure.rootLabelOf('为 qwen4 与 DSH0.3.0 定制分支与配置') === '定制|分支',
+		`实际「${pure.rootLabelOf('为 qwen4 与 DSH0.3.0 定制分支与配置')}」`)
+	// 开头就是拉丁时也一样：跳过它，取后面第一段够长的中文实词段
+	check(pure.rootLabelOf('dsh 插件路径') === '插件|路径', `实际「${pure.rootLabelOf('dsh 插件路径')}」`)
+	// 整句一个中文字都没有时，才轮到拉丁段的前两个字（卡里的第 4 条）
+	check(pure.rootLabelOf('dsh plugin') === 'ds', `实际「${pure.rootLabelOf('dsh plugin')}」`)
+}
+
+console.log('用例 16：动词后的 4 字窗口只从连续中文里取（真实缺陷三）')
+{
+	// ② 那一步以前用 `usableOf`（= 去掉空白），动词后面只有拉丁 / 数字时照样拼出标签：
+	// 「升级 v3.0」会变成 `v3|0` —— 半中半西，两个"字"都不是内容。
+	check(pure.rootLabelOf('升级 v3.0') === '升级', `实际「${pure.rootLabelOf('升级 v3.0')}」`)
+}
+
+console.log('用例 17：1+1 绝不出现，1+2 与 2+1 不许被误伤')
+{
+	// 单字动词 + 只剩一个字的实词段 = 两行各一个字，读起来就是被劈开的词（`查|验` 那种）。
+	// 跳过这一段试下一段；都没有就落回 ② / ③ 的降级链（宁可只给动词那两个字）。
+	check(pure.rootLabelOf('迁站 宿主') === '迁|宿主', `该跳过一个字的段换下一段，实际「${pure.rootLabelOf('迁站 宿主')}」`)
+	check(pure.rootLabelOf('迁站') === '迁', `没段可换时该降到动词两字，实际「${pure.rootLabelOf('迁站')}」`)
+	// 「动词前名词」那条兜底同样不许造 1+1（「把站迁到 0.3.0」的名词只有一个字）
+	check(pure.rootLabelOf('把站迁到 0.3.0') === '迁', `实际「${pure.rootLabelOf('把站迁到 0.3.0')}」`)
+	// 2+1 是合法的三字标签，不许被守卫扩大化打伤（1+2 由用例 12 的 `迁|宿主` 钉着）
+	check(pure.rootLabelOf('验收口') === '验收|口', `2+1 被误伤：实际「${pure.rootLabelOf('验收口')}」`)
+}
+
 report()

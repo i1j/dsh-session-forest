@@ -670,10 +670,11 @@ console.log('用例 10：根节点两行徽章（T20）—— 字号 10、底边
 	check(emptyShape.glyph === undefined && emptyShape.lines === undefined, '过滤后建出来的形状不许带 glyph / lines')
 	check(rootLookGlyphOf('char:★', false) === 'char:★', '普通节点的 char: 收藏图标不许被这条过滤吃掉')
 
-	// ② 字号 10：徽章 27×30、热区 31×34、行距 11.5
+	// ② 字号 10：徽章 27×30、浮层外框 31×34（字框四周各 2px）、行距 11.5
 	check(badge.font === 10, `字号该是 10，实际 ${badge.font}`)
 	check(badge.width === 27 && badge.height === 30, `徽章该是 27×30，实际 ${badge.width}×${badge.height}`)
-	check(hit.width === 31 && hit.height === 34, `热区该是 31×34，实际 ${hit.width}×${hit.height}`)
+	check(hit.width === 31 && hit.height === 34, `浮层外框该是 31×34（字框四周各 +2），实际 ${hit.width}×${hit.height}`)
+	check(hit.pad === 2 && hit.width === badge.width + 2 * hit.pad && hit.height === badge.height + 2 * hit.pad, '外框 = 字框 + 四周 2px 呼吸位（只定尺寸，不再是可点区域）')
 	check(Math.abs(badge.lineGap - 1.15 * 10) < 1e-9, `行距该是 11.5，实际 ${badge.lineGap}`)
 	check(Math.abs(badgeTop + badge.height - rowTop) < 1e-9, `徽章底边该是行上沿 ${rowTop.toFixed(2)}，实际 ${(badgeTop + badge.height).toFixed(2)}`)
 
@@ -689,11 +690,12 @@ console.log('用例 10：根节点两行徽章（T20）—— 字号 10、底边
 	const centered = railTopOf(forestHeader, height, 12 * rowH, needed)
 	check(centered.rowsDown === 0, `居中时不该下移行，实际 ${centered.rowsDown}`)
 
-	// 热区覆盖整个字框
-	for (const [label, bx, by] of [['左上', 0, 0], ['右上', badge.width, 0], ['左下', 0, badge.height], ['右下', badge.width, badge.height]]) {
-		check(hit.contains(bx + hit.pad, by + hit.pad), `${label}角必须可点`)
-	}
-	console.log(`  徽章 ${badge.width}×${badge.height} / 热区 ${hit.width}×${hit.height} / 行距 ${badge.lineGap.toFixed(1)} / 底边 vs 行上沿差 ${(badgeTop + badge.height - rowTop).toFixed(3)} / needed ${needed}`)
+	// ④ 浮层不可点（T21）：外框只定尺寸，不再对外暴露 contains()
+	check(hit.contains === undefined, '外框不许再暴露 contains()：浮层整块 pointer-events:none，谁在它底下就点谁')
+	// ⑤ 位置：渲染时 left/top 都减去 pad，所以视觉上和 T18 一模一样。
+	//    （底边贴行上沿那条与 ② 的 badgeTop 定义数学等价，不再重复钉一遍。）
+	check(Math.abs(badgeTop - (L.yOf(0) - rowH / 2 - badge.height)) < 1e-9, '浮层上沿 = 行中心 - 半个行距 - 字框高（向上溢出，不进节点几何）')
+	console.log(`  徽章 ${badge.width}×${badge.height} / 浮层外框 ${hit.width}×${hit.height} / 行距 ${badge.lineGap.toFixed(1)} / 底边 vs 行上沿差 ${(badgeTop + badge.height - rowTop).toFixed(3)} / needed ${needed}`)
 }
 
 report()

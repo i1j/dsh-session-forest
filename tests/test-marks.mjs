@@ -211,14 +211,14 @@ console.log('用例 8：子代理支线的头一个自有轮次画 Ⓢ，别的�
 	console.log('  只有 subagent + 头一个自有轮次 → Ⓢ；普通分支头 / 非头节点一律 undefined')
 }
 
-console.log('用例 M：徽章只剩文字 + 主题蓝（T19 / T20）—— 无边框、无底色、热区随字号缩')
+console.log('用例 M：徽章只剩文字 + 主题蓝（T19 / T20）—— 无边框、无底色、外框随字号缩')
 {
-	// 字号降一档后（默认 10），徽章 27×30、热区 31×34
+	// 字号降一档后（默认 10），徽章 27×30、浮层外框 31×34（四周各 2px）
 	const badge = pure.rootBadgeOf('char2:修复|会话', 10)
 	const hit = pure.rootBadgeHit(badge)
 	check(badge.font === 10, `默认字号该是 10，实际 ${badge.font}`)
 	check(badge.width === 27 && badge.height === 30, `徽章该是 27×30，实际 ${badge.width}×${badge.height}`)
-	check(hit.width === 31 && hit.height === 34, `热区该是 31×34，实际 ${hit.width}×${hit.height}`)
+	check(hit.width === 31 && hit.height === 34, `浮层外框该是 31×34，实际 ${hit.width}×${hit.height}`)
 	// 字色 = 主题里的蓝（根节点 / 当前路径那一档），不跟皮肤、不用宿主主文字色
 	const style = pure.rootBadgeStyleOf(badge, hit, { currentColor: '#58a6ff' })
 	check(style.color === '#58a6ff', `字色该取 theme.currentColor，实际 ${style.color}`)
@@ -231,22 +231,25 @@ console.log('用例 M：徽章只剩文字 + 主题蓝（T19 / T20）—— 无�
 	check(style.fontSize === '10px', `fontSize 该是 10px，实际 ${style.fontSize}`)
 	// 文字仍在
 	check(badge.lines.join('\n') === '修复\n会话', `文字该原样两行，实际 ${JSON.stringify(badge.lines)}`)
-	// 热区尺寸与 style 一致
-	check(style.width === `${hit.width}px` && style.height === `${hit.height}px`, `热区尺寸该不变（${hit.width}×${hit.height}），实际 ${style.width}×${style.height}`)
-	console.log(`  无 border / background / boxShadow / outline / borderRadius；字色 ${style.color}；字号 ${style.fontSize}；徽章 ${badge.width}×${badge.height}；热区 ${hit.width}×${hit.height}`)
+	// 浮层像素尺寸与 style 一致
+	check(style.width === `${hit.width}px` && style.height === `${hit.height}px`, `浮层尺寸该是外框那档（${hit.width}×${hit.height}），实际 ${style.width}×${style.height}`)
+	console.log(`  无 border / background / boxShadow / outline / borderRadius；字色 ${style.color}；字号 ${style.fontSize}；徽章 ${badge.width}×${badge.height}；浮层外框 ${hit.width}×${hit.height}`)
 }
 
-console.log('用例 N：根节点徽章的热区覆盖整个字框（T18）')
+console.log('用例 N：浮层的外框只定尺寸，不再是可点区域（T21 收尾）')
 {
+	// T18 时这块还接鼠标，2px 是"可点容差"；T21 起浮层整块 pointer-events: none，
+	// 底下的邻居 / 根节点照常接鼠标。所以这里钉的是**尺寸与穿透**，不是"能不能点"。
 	const badge = pure.rootBadgeOf('char2:修复|会话', 10)
-	const hit = pure.rootBadgeHit(badge)
-	check(hit.width === badge.width + 4 && hit.height === badge.height + 4, `热区该比字框四周各大 2px：${badge.width + 4}×${badge.height + 4}，实际 ${hit.width}×${hit.height}`)
-	// 四个角（含 2px 容差）都必须可点：模拟"点方块的左上 / 右上 / 左下 / 右下"
-	const corners = [[0, 0], [badge.width, 0], [0, badge.height], [badge.width, badge.height]]
-	for (const [bx, by] of corners) check(hit.contains(bx + hit.pad, by + hit.pad), `角 (${bx}, ${by}) 必须可点`)
-	check(hit.contains(hit.width + 0.5, 10) === false, '热区外 0.5px 不该可点')
-	check(hit.contains(-0.5, 10) === false, '热区左外 0.5px 不该可点')
-	console.log(`  热区 ${hit.width}×${hit.height}，四角可点`)
+	const box = pure.rootBadgeHit(badge)
+	check(box.width === badge.width + 4 && box.height === badge.height + 4, `外框该比字框四周各大 2px：${badge.width + 4}×${badge.height + 4}，实际 ${box.width}×${box.height}`)
+	check(box.pad === 2, `那圈呼吸位该是 2px，实际 ${box.pad}`)
+	check(box.contains === undefined, '不许再暴露 contains()：浮层不可点，这个 API 只会把下一个人带回"热区"')
+	const style = pure.rootBadgeStyleOf(badge, box, { currentColor: '#58a6ff' })
+	check(style.pointerEvents === 'none', `浮层必须整块可穿透（pointer-events: none），实际 ${String(style.pointerEvents)}`)
+	check(style.width === `${box.width}px` && style.height === `${box.height}px`, `外框尺寸要落在 style 上：${box.width}×${box.height}，实际 ${style.width}×${style.height}`)
+	check(style.padding === `${box.pad}px` && style.boxSizing === 'border-box', '那 2px 是 padding + border-box：内容区正好是字框大小，视觉位置不变')
+	console.log(`  外框 ${box.width}×${box.height}（pad ${box.pad}），pointerEvents=${style.pointerEvents}，无 contains()`)
 }
 
 report()

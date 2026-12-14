@@ -120,11 +120,29 @@ export const ROOT_LINE_HEIGHT = 1.15
 /** 两行徽章的上下内边距（em）：和单行字框同一个比例。 */
 export const ROOT_PAD_Y = 0.35
 
-/** 两行徽章默认字号（像素）：设置里 `rootLabelSize` 的默认值，档位 10 / 12 / 14。 */
+/** 两行徽章默认字号（像素）：设置里 `rootLabelSize` 的默认值，档位 8 / 10 / 12（settings-model.js 的 steps）。 */
 export const ROOT_LABEL_FONT = 10
 
 /** 两行徽章的换行分隔符（和 `char2:` 值里的一致）。 */
 export const ROOT_LINE_BREAK = '|'
+
+/**
+ * 浮层的**像素外框**：字框四周各留 2px 呼吸位（`pad`）。
+ *
+ * ⚠️ 这**不是可点区域**。T18 时徽章还接鼠标，那圈 2px 是可点容差；T21 起浮层整块
+ *    `pointer-events: none`（见 `rootBadgeStyleOf`），它底下的东西照常接鼠标 ——
+ *    所以这个外框只剩两个用途：给 `rootBadgeStyleOf` 定像素宽高 + padding，
+ *    以及给渲染算左上角（`left/top` 都要减去 `pad`，视觉位置才和 T18 一致）。
+ *    要判断"点中了没有"，看根节点那个点自己的命中区，**不要**看这里。
+ * @param badge - `rootBadgeOf` 的结果
+ * @returns `{pad, width, height}`：外框尺寸；没有徽章时是 4×4
+ */
+export function rootBadgeHit(badge) {
+	const pad = 2
+	const width = (badge === undefined ? 0 : badge.width) + 2 * pad
+	const height = (badge === undefined ? 0 : badge.height) + 2 * pad
+	return { pad, width, height }
+}
 
 /**
  * 根节点的两行徽章（T18）：**不再当节点画**，而是一块浮层。
@@ -137,28 +155,6 @@ export const ROOT_LINE_BREAK = '|'
  * @param font - 字号（像素），rail 传设置里的 `rootLabelSize`
  * @returns `{lines, font, width, height, lineGap}`；不是两行图标给 undefined
  */
-/**
- * 两行徽章的**可点区域**（T18）：整个字框外扩 2px 容差。
- *
- * 热区必须覆盖 box 的完整宽高 —— 用户 2026-12-13 装机时"只有左下单字可点"，
- * 就是因为热区还跟着节点的 `Z.hit`（直径两倍的小方块）走，而徽章是向上溢出的。
- * @param badge - `rootBadgeOf` 的结果
- * @returns `{pad, width, height, contains(x, y)}`；坐标原点 = 热区左上角
- */
-export function rootBadgeHit(badge) {
-	const pad = 2
-	const width = (badge === undefined ? 0 : badge.width) + 2 * pad
-	const height = (badge === undefined ? 0 : badge.height) + 2 * pad
-	return {
-		pad,
-		width,
-		height,
-		contains(x, y) {
-			return Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0 && x <= width && y <= height
-		},
-	}
-}
-
 export function rootBadgeOf(icon, font) {
 	const text = typeof icon === 'string' && icon.startsWith(TWO_LINE) ? icon.slice(TWO_LINE.length).trim() : ''
 	if (text === '') return undefined
@@ -1605,6 +1601,10 @@ export function glyphBoxStyle(shape, size, skin, stroke, dashed) {
 		background: skin.fill,
 		// 两行字框的 glyph 里是 '\n'：必须 pre-line，否则换行被吞成空格
 		whiteSpace: shape.lines !== undefined ? 'pre-line' : 'nowrap', pointerEvents: 'none',
+		// ⚠️ 两行时两行长度常常不等（`迁|宿主`、`验收|口`）：`justify-content` 只把**整个文本块**
+		//    居中，行内对齐还得 `text-align` —— 少了它，短的那一行贴着框左沿。
+		//    单行 `char:` 是 nowrap，flex 已经把那一行居中，这一条对它没有可见影响。
+		textAlign: 'center',
 		// ⚠️ 实心底上必须换对比色。不换的话字和底同色 —— 而**恰好是"正看着的这一轮"
 		//    最看不清**，因为它填得最实。这就是设计系统里的 on-color。
 		// 字号按这个 spec 自己的 `span` 算：缝窄时 spec 是按更小的 span 造的，字号要跟上

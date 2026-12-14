@@ -17,6 +17,9 @@
  *      整句一个中文段都没有时才退回拉丁段的前 2 个 grapheme；
  *   5. 客套前缀（`帮我` / `请你` / `麻烦你` / `我想` / `我要`）先剥掉；`看看` 是动词，不是名词；
  *   6. 四字 = 动词一行 + 名词一行（`char2:` 的 `动词|名词`）；不足四字按降级链走。
+ *   7. **1+1 不出**：单字动词 + 只剩一个字的实词段读起来是被劈开的半个词（`查|验`），
+ *      跳过这一段试下一段，仍不行就走 ② / ③ 降级；1+2（`迁|宿主`）与 2+1（`验收|口`）保留。
+ *   8. 动词后接拉丁时的 4 字窗口（②）只从**连续 CJK** 里取，拉丁 / 数字一律不下场。
  *
  * 【为什么不做词频打分】宿主机没有分词器，2-gram 打分在中文里会切出「话森」这种半个词
  * —— 这张卡修的正是这个毛病。宁可"动词表 + 第一段实词"这种可预测的规则，也不要看不见的启发式。
@@ -31,18 +34,30 @@
  */
 
 /**
- * 动词表（T15 卡原文 + 两个真实样本逼出来的补充）。
+ * 动词表（T15 卡原文 + 真实样本逼出来的补充）。
  *
  * 故意收窄到"改代码 / 改东西"这一族：它是这个插件用户真正会写的东西。
  * 表里没有的词就当名词的一部分 —— 宁可给出一个可预测的偏题标签，也不要靠 2-gram 乱切。
  *
- * 补充的两处都有实测依据（BACKLOG T15「真实样本回归」）：
+ * 补充的每一处都有实测依据（BACKLOG T15「真实样本回归」+ 下面的缺陷单）：
  *   · `迁`：「把宿主围栏迁到 0.3.0」只有单字「迁」，表里只有「迁移」就认不出；
- *   · `看看`：「帮我看看 llama.cpp 路由」里它是动词，不当动词就会变成名词「看看」。
+ *   · `看看`：「帮我看看 llama.cpp 路由」里它是动词，不当动词就会变成名词「看看」；
+ *   · `检查` / `查验`：表里只有单字 `查`，于是这两个双字动词被**劈成**「查」+ 后一个字
+ *     （「查验 dsh-session-forest 运行状态」→ `查|验`、「执行 pshw echo 并检查工具」→ `查|工具`）。
+ *     `查` 这一族在会话标题里几乎都是双字动词，补上双字就不会再被单字条抢走；
+ *   · `定制`：「为 qwen4 与 DSH0.3.0 定制分支与配置」的动词是「定制」，
+ *     表里没有它就整句落进无动词分支（旧的无动词分支会切出 `为q|we`）；
+ *   · `查看` / `核对` / `比对`：和 `检查` / `查验` 同一族的常见写法（看现状 / 对清单 / 比两份），
+ *     用户真会这么写标题；一起补上，免得它们又被单字条 `查` 或名词段抢走。
+ *     加它们不影响任何既有样本：都是双字，只在**这两个字连在一起**时才命中，
+ *     现有标题里没有「查看」「核对」「比对」开头 / 出现的短语。
+ *
+ * ⚠️ 这里排的是"词"，命中的长短由 `wordAt` 按 grapheme 长度取最长，**跟数组顺序无关**。
  */
 export const ROOT_VERBS = [
 	'修复', '适配', '迁移', '升级', '合并', '拆分', '重构', '优化', '追加', '新增',
-	'删除', '移除', '回退', '排查', '验证', '测试', '清理', '对齐', '导出', '导入',
+	'删除', '移除', '回退', '排查', '检查', '查验', '查看', '验证', '测试', '清理',
+	'对齐', '核对', '比对', '定制', '导出', '导入',
 	'安装', '调整', '修改', '整理', '补齐', '实现', '支持', '复现', '定位', '记录',
 	'归档', '打开', '关闭', '搜索', '显示', '记住', '恢复', '改成', '换成', '看看', '看下',
 	'迁',
@@ -108,15 +123,6 @@ export function graphemesOf(text) {
 		/* 老环境 / 被裁掉的 Intl：下面按码点兜底 */
 	}
 	return [...raw]
-}
-
-/**
- * 能当标签用的 grapheme：空白不算字。
- * @param text - 原文
- * @returns 去掉空白后的 grapheme 数组
- */
-export function usableOf(text) {
-	return graphemesOf(text).filter((one) => one.trim() !== '')
 }
 
 /**
@@ -348,6 +354,31 @@ function nounSegmentBefore(parts, at) {
 }
 
 /**
+ * `from` 之后**第一段连续 CJK**（跳过空白与拉丁 / 数字串），只给 4 字窗口用。
+ *
+ * 为什么不能用 `usableOf`：那只是"去掉空白"，拉丁会被一起收进来，窗口就变成
+ * 「验d」「话森A」这种半中半西的标签。段内一遇到非汉字就截断（「dsh」不算）。
+ * @param parts - 清洗后的 grapheme 数组（含空格，空格是段边界）
+ * @param from - 起点（一般是动词结束位置）
+ * @returns 连续 CJK 那一段（字符串）；没有则空串
+ */
+function cjkRunAfter(parts, from) {
+	let at = from
+	for (let guard = 0; guard < 128; guard += 1) {
+		at = skipSpaces(parts, at)
+		if (at >= parts.length) return ''
+		if (isCjk(parts[at])) {
+			let end = at
+			while (end < parts.length && isCjk(parts[end])) end += 1
+			return parts.slice(at, end).join('')
+		}
+		// 整个非中文段（拉丁 / 数字 / 符号）跳过，后面的中文段还有机会
+		at = runEndOf(parts, at)
+	}
+	return ''
+}
+
+/**
  * 整句一个中文段都没有时的兜底：第一个拉丁 / 数字串。
  * @param parts - 清洗后的 grapheme 数组
  * @returns 那一段；没有则 `undefined`
@@ -404,6 +435,9 @@ function candidatesOf(parts, chars) {
 		return out
 	}
 	const hits = verbHitsOf(body)
+	// 1+1（单字动词 + 只剩一个字的实词段）读起来就是被劈开的半个词（`查|验`）。
+	// 跳过这一段试下一段；都不行就落到 ② / ③ 的降级链。1+2（`迁|宿主`）与 2+1（`验收|口`）仍合法。
+	const singlePair = (verb, noun) => graphemesOf(verb).length === 1 && graphemesOf(noun).length === 1
 	if (hits.length > 0) {
 		// ① 动词 + 名词段：**段首前 2 字**，段内不右移；冲突换下一段
 		for (const hit of hits) {
@@ -411,14 +445,23 @@ function candidatesOf(parts, chars) {
 			if (segments.length === 0) {
 				// 动词后面没有实词：退到动词前面那段（「把宿主围栏迁到 0.3.0」→ 宿主围栏）
 				const before = nounSegmentBefore(body, hit.at)
-				if (before !== undefined) pair(hit.verb, leadOf(before, LABEL_LINE_CHARS))
+				if (before === undefined) continue
+				const noun = leadOf(before, LABEL_LINE_CHARS)
+				if (singlePair(hit.verb, noun)) continue
+				pair(hit.verb, noun)
 				continue
 			}
-			for (const segment of segments) pair(hit.verb, leadOf(segment, LABEL_LINE_CHARS))
+			for (const segment of segments) {
+				const noun = leadOf(segment, LABEL_LINE_CHARS)
+				if (singlePair(hit.verb, noun)) continue
+				pair(hit.verb, noun)
+			}
 		}
-		// ② 名词缺 / 太短：动词后面的连续 4 字窗口（2+2）
+		// ② 名词缺 / 太短：动词后面第一段连续中文里的 4 字窗口（2+2）
+		//    ⚠️ 只从连续 CJK 里取。以前用 `usableOf`（= 去掉空白），动词后接拉丁时会切出
+		//    「验d」这种半中半西的标签；拉丁 / 数字串在这个项目里一律不当名词。
 		for (const hit of hits) {
-			const win = usableOf(body.slice(hit.at + hit.len).join(''))
+			const win = graphemesOf(cjkRunAfter(body, hit.at + hit.len))
 			if (win.length === 4) pair(line(win.slice(0, 2)), line(win.slice(2)))
 			else if (win.length === 3) pair(line(win.slice(0, 2)), win[2])
 		}
@@ -427,17 +470,22 @@ function candidatesOf(parts, chars) {
 		for (const hit of hits) push(graphemesOf(hit.verb)[0])
 		return out
 	}
-	// 没有动词：整句没有中文段时用拉丁段，否则取开头中文段
-	const cjk = body.filter((one) => !isSpace(one)).join('')
-	const firstCjk = cjk !== '' && isCjk(cjk[0]) ? cjk : ''
-	if (firstCjk !== '') {
-		const win = graphemesOf(firstCjk)
-		if (win.length >= 4) pair(line(win.slice(0, 2)), line(win.slice(2, 4)))
-		else if (win.length === 3) pair(line(win.slice(0, 2)), win[2])
-		else if (win.length === 2) push(line(win.slice(0, 2)))
-		// 降级链：单行两字 → 单字（不许跳过两字就直接给一个字）
-		if (win.length >= 2) push(line(win.slice(0, 2)))
-	} else {
+	// 没有动词：取标题里第一段**够长的中文实词段**（段首 2+2，段内不右移）。
+	// ⚠️ 以前这里取的是"非空白字符"。标题以虚词开头接拉丁串时，拉丁会被吃进标签
+	//    （「为 qwen4 与 DSH0.3.0 定制分支与配置」→ `为q|we`）；按卡里的第 4 条，
+	//    拉丁 / 数字串根本不该下场，整句一个中文段都没有时才退回拉丁段（`latinRunOf`）。
+	const segments = nounSegments(body, 0)
+	// 连一段两个字的中文实词都凑不出来时（「主 对话」这种被胶水字切成「主 / 话」的标题），
+	// 退回"整句的中文字"（跨空格的旧行为）—— 只是拉丁 / 数字不再参与。
+	const head = segments.find((one) => graphemesOf(one).length >= 2) ?? body.filter((one) => isCjk(one)).join('')
+	const win = graphemesOf(head)
+	if (win.length >= 4) pair(line(win.slice(0, 2)), line(win.slice(2, 4)))
+	else if (win.length === 3) pair(line(win.slice(0, 2)), win[2])
+	else if (win.length === 2) push(line(win.slice(0, 2)))
+	// 降级链：单行两字 → 单字（不许跳过两字就直接给一个字）
+	if (win.length >= 2) push(line(win.slice(0, 2)))
+	if (win.length === 0) {
+		// 一个中文字都没有：这才轮到拉丁 / 数字段的前两个字
 		const latin = latinRunOf(body)
 		if (latin !== undefined) push(leadOf(latin, LABEL_LINE_CHARS))
 	}

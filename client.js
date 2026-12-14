@@ -3536,11 +3536,29 @@ window.__ModuleLoader__.load({
 		/** 两行徽章的上下内边距（em）：和单行字框同一个比例。 */
 		const ROOT_PAD_Y = 0.35
 
-		/** 两行徽章默认字号（像素）：设置里 `rootLabelSize` 的默认值，档位 10 / 12 / 14。 */
+		/** 两行徽章默认字号（像素）：设置里 `rootLabelSize` 的默认值，档位 8 / 10 / 12（settings-model.js 的 steps）。 */
 		const ROOT_LABEL_FONT = 10
 
 		/** 两行徽章的换行分隔符（和 `char2:` 值里的一致）。 */
 		const ROOT_LINE_BREAK = '|'
+
+		/**
+		 * 浮层的**像素外框**：字框四周各留 2px 呼吸位（`pad`）。
+		 *
+		 * ⚠️ 这**不是可点区域**。T18 时徽章还接鼠标，那圈 2px 是可点容差；T21 起浮层整块
+		 *    `pointer-events: none`（见 `rootBadgeStyleOf`），它底下的东西照常接鼠标 ——
+		 *    所以这个外框只剩两个用途：给 `rootBadgeStyleOf` 定像素宽高 + padding，
+		 *    以及给渲染算左上角（`left/top` 都要减去 `pad`，视觉位置才和 T18 一致）。
+		 *    要判断"点中了没有"，看根节点那个点自己的命中区，**不要**看这里。
+		 * @param badge - `rootBadgeOf` 的结果
+		 * @returns `{pad, width, height}`：外框尺寸；没有徽章时是 4×4
+		 */
+		function rootBadgeHit(badge) {
+			const pad = 2
+			const width = (badge === undefined ? 0 : badge.width) + 2 * pad
+			const height = (badge === undefined ? 0 : badge.height) + 2 * pad
+			return { pad, width, height }
+		}
 
 		/**
 		 * 根节点的两行徽章（T18）：**不再当节点画**，而是一块浮层。
@@ -3553,28 +3571,6 @@ window.__ModuleLoader__.load({
 		 * @param font - 字号（像素），rail 传设置里的 `rootLabelSize`
 		 * @returns `{lines, font, width, height, lineGap}`；不是两行图标给 undefined
 		 */
-		/**
-		 * 两行徽章的**可点区域**（T18）：整个字框外扩 2px 容差。
-		 *
-		 * 热区必须覆盖 box 的完整宽高 —— 用户 2026-12-13 装机时"只有左下单字可点"，
-		 * 就是因为热区还跟着节点的 `Z.hit`（直径两倍的小方块）走，而徽章是向上溢出的。
-		 * @param badge - `rootBadgeOf` 的结果
-		 * @returns `{pad, width, height, contains(x, y)}`；坐标原点 = 热区左上角
-		 */
-		function rootBadgeHit(badge) {
-			const pad = 2
-			const width = (badge === undefined ? 0 : badge.width) + 2 * pad
-			const height = (badge === undefined ? 0 : badge.height) + 2 * pad
-			return {
-				pad,
-				width,
-				height,
-				contains(x, y) {
-					return Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0 && x <= width && y <= height
-				},
-			}
-		}
-
 		function rootBadgeOf(icon, font) {
 			const text = typeof icon === 'string' && icon.startsWith(TWO_LINE) ? icon.slice(TWO_LINE.length).trim() : ''
 			if (text === '') return undefined
@@ -5021,6 +5017,10 @@ window.__ModuleLoader__.load({
 				background: skin.fill,
 				// 两行字框的 glyph 里是 '\n'：必须 pre-line，否则换行被吞成空格
 				whiteSpace: shape.lines !== undefined ? 'pre-line' : 'nowrap', pointerEvents: 'none',
+				// ⚠️ 两行时两行长度常常不等（`迁|宿主`、`验收|口`）：`justify-content` 只把**整个文本块**
+				//    居中，行内对齐还得 `text-align` —— 少了它，短的那一行贴着框左沿。
+				//    单行 `char:` 是 nowrap，flex 已经把那一行居中，这一条对它没有可见影响。
+				textAlign: 'center',
 				// ⚠️ 实心底上必须换对比色。不换的话字和底同色 —— 而**恰好是"正看着的这一轮"
 				//    最看不清**，因为它填得最实。这就是设计系统里的 on-color。
 				// 字号按这个 spec 自己的 `span` 算：缝窄时 spec 是按更小的 span 造的，字号要跟上
@@ -6234,7 +6234,7 @@ window.__ModuleLoader__.load({
 				measure()
 				window.addEventListener('resize', schedule)
 				const offViewport = watchViewport(schedule)
-				const timer = setInterval(measure, 800)
+				const timer = setInterval(measure, CHAT_BOX_POLL_MS)
 				return () => {
 					cancelAnimationFrame(raf)
 					clearTimeout(graceTimer)
@@ -6295,10 +6295,123 @@ window.__ModuleLoader__.load({
 		/** 停稳之后，那一行在屏幕上挪了几像素以上算"用户自己滚了"。 */
 		const PIN_SLACK = 3
 
+		/**
+		 * 「当前看到哪一轮」的兜底轮询间隔（毫秒）。
+		 *
+		 * ⚠️ 这个轮询兜的**不是滚动**。滚动那条已经由 `document` 捕获阶段的 scroll 监听
+		 *    + `schedule` 的 rAF 合并包住了，一帧最多量一次。它兜的是那些**不发 scroll 事件**
+		 *    却会让"第几轮在视口里"变掉的情况：
+		 *      · 宿主往当前会话追加 / 压缩一轮，行高变了但页面没滚；
+		 *      · 切会话、切页签，聊天行整批换掉（scroll 不响）；
+		 *      · 字体 / 图片 / 代码块异步渲染完，行位置整体挪了几像素；
+		 *      · 导轨被别的插件盖住又露出来。
+		 *    这几件事的观感都是"过一会儿对齐"就够了。以前是 400ms：滚动时它和 scroll 叠在
+		 *    一起，每次都要 `querySelectorAll` + 每行一个 `getBoundingClientRect`（主代理用
+		 *    Argus 量到滚动 30s 宿主 CPU 3.9% → 6.9%），所以降到 1500ms。
+		 *
+		 * ⚠️ 不许删：删掉之后上面那四种情况会一直停在旧的轮次上，直到用户自己滚一下。
+		 */
+		const ACTIVE_TURN_POLL_MS = 1500
+
+		/**
+		 * 「聊天容器在哪」的兜底轮询间隔（毫秒）。
+		 *
+		 * 和 `ACTIVE_TURN_POLL_MS` 是**两条不同的路**，别合并：这一条管的是**容器本身**
+		 * （位置 / 宽高 / 正文右缘），配着 ResizeObserver + MutationObserver 一起用；
+		 * 它兜的是"页签切了但容器尺寸没变、DOM 又没改到我们监视的那层"这种边角。
+		 * 800ms 是给"切页签后导轨还停在旧高度"留的观感上限，比上面那条敏感。
+		 */
+		const CHAT_BOX_POLL_MS = 800
+
+		/**
+		 * 把"这一帧要跑一次"合并成**一帧最多一次**。纯函数（`request` / `cancel` 从外面传，
+		 * 测试里换成假实现就能数调用）。
+		 *
+		 * 为什么需要：`document` 捕获阶段的 scroll 事件一秒能来几十个（触摸板 / 平滑滚动），
+		 * 以前是 `cancelAnimationFrame(raf); raf = requestAnimationFrame(measure)` —— 每来一个
+		 * 事件就排一次队，一帧里能排十次。现在第一次排上之后，同一个帧里的后续事件直接被吃掉。
+		 * @param request - `(fn) => id`，一般是 `requestAnimationFrame`
+		 * @param cancel - `(id) => void`，一般是 `cancelAnimationFrame`
+		 * @returns `{schedule(run), reset(), isPending()}`
+		 */
+		function frameCoalescer(request, cancel) {
+			let frame = 0
+			let waiting = false
+			return {
+				/**
+				 * 排一帧。已经排上就什么也不做。
+				 * @param run - 这一帧要跑的那一次
+				 * @returns 这次调用有没有真的去排（排上了 true，被合并掉 false）
+				 */
+				schedule(run) {
+					if (waiting) return false
+					waiting = true
+					frame = request(() => {
+						waiting = false
+						frame = 0
+						run()
+					})
+					return true
+				},
+				/** 取消还挂着的那一帧，并把状态归位（卸载时调）。 */
+				reset() {
+					if (waiting && typeof cancel === 'function') cancel(frame)
+					waiting = false
+					frame = 0
+				},
+				/** 现在有没有一帧排着（自诊断用）。 */
+				isPending() {
+					return waiting
+				},
+			}
+		}
+
+		/**
+		 * 视口内容指纹：**选中的轮次 + 容器上下沿 + 可见节点集合**。
+		 *
+		 * 滚动中间帧里这三样绝大多数时候一个字都不变（同一轮还压在探针线上、容器没动），
+		 * 拿它当 `setState` 的闸门，就不会把同样的值一帧一帧再写一遍。
+		 * 容器坐标取到半像素：滚动条那种亚像素抖动不算"几何变了"。
+		 * @param seen - `scan()` 的结果：`{rows, box}`；量不到时是 undefined
+		 * @param best - 这一帧挑出来的轮次
+		 * @returns 指纹字符串（量不到时是空串）
+		 */
+		function viewportKeyOf(seen, best) {
+			if (seen === undefined || seen === null) return ''
+			const box = seen.box === undefined || seen.box === null ? {} : seen.box
+			const rows = Array.isArray(seen.rows) ? seen.rows : []
+			let first
+			let last
+			let count = 0
+			for (const row of rows) {
+				if (row === undefined || row === null || !Number.isFinite(row.turn)) continue
+				// 可见 = 这一行和容器在竖直方向上有交集
+				if (!(row.bottom > box.top && row.top < box.bottom)) continue
+				if (first === undefined) first = row.turn
+				last = row.turn
+				count += 1
+			}
+			const half = (value) => (Number.isFinite(value) ? Math.round(value * 2) / 2 : '')
+			return `${best === undefined ? '' : best}|${half(box.top)}|${half(box.bottom)}|${first === undefined ? '' : first}-${last === undefined ? '' : last}/${count}`
+		}
+
 		/** 现在钉着的：`{turn, settled}`，`settled` 是停稳时那一行的 top（还没停稳是 undefined）。 */
 		let pinned
 
 		const pinWatchers = new Set()
+
+		/**
+		 * 订阅"钉住状态变了"：`pinActiveTurn` 与 `unpinActiveTurn` 都会通知。
+		 *
+		 * `useActiveTurn` 靠它立刻重量一遍；测试靠它钉住"切会话（没钉住）也必须通知"这条 ——
+		 * 少了那次通知，"现在看到第几轮"会停在上一棵会话的轮次号上，直到兜底轮询才纠正。
+		 * @param fn - 回调
+		 * @returns 退订函数
+		 */
+		function subscribePin(fn) {
+			pinWatchers.add(fn)
+			return () => pinWatchers.delete(fn)
+		}
 
 		/**
 		 * 钉住某一轮。`api.jump` 滚过去之后调。
@@ -6310,10 +6423,16 @@ window.__ModuleLoader__.load({
 			for (const fn of pinWatchers) fn()
 		}
 
-		/** 解钉。切会话时调；用户自己滚了由 useActiveTurn 自己解。 */
+		/**
+		 * 解钉。切会话时调；用户自己滚了由 useActiveTurn 自己解。
+		 *
+		 * ⚠️ **没钉住也要通知**。切会话走的就是这条路，而绝大多数时候 `pinned` 是空的 ——
+		 *    提前 return 的话 watcher 一次都不会被叫到，"现在看到第几轮"会停在**上一棵会话**
+		 *    的轮次号上（两边都在顶部、scrollTop 不变、没有 scroll 事件），直到 1500ms 的兜底
+		 *    轮询才纠正；用户看到的就是导轨按「B 的第 5 轮」聚焦、过一秒自己跳回去。
+		 */
 		function unpinActiveTurn() {
-			if (pinned === undefined) return
-			pinned = undefined
+			if (pinned !== undefined) pinned = undefined
 			for (const fn of pinWatchers) fn()
 		}
 
@@ -6356,7 +6475,8 @@ window.__ModuleLoader__.load({
 		function useActiveTurn() {
 			const [turn, setTurn] = react.useState(undefined)
 			react.useEffect(() => {
-				let raf = 0
+				// 一帧最多量一次（`frameCoalescer` 是可单测的那层，见 tests/test-hotpath.mjs）
+				const frames = frameCoalescer((fn) => requestAnimationFrame(fn), (id) => cancelAnimationFrame(id))
 				let settleTimer = 0
 				/** 量一遍聊天行：`{turn, top, bottom}`，按 DOM 顺序。量不到容器就 undefined。 */
 				const scan = () => {
@@ -6370,6 +6490,8 @@ window.__ModuleLoader__.load({
 					}
 					return { rows, box: { top: box.top, bottom: box.bottom } }
 				}
+				// 上一次真正 setState 时的视口指纹（viewportKeyOf 的结果）
+				let lastKey = ''
 				const measure = () => {
 					const seen = scan()
 					if (seen === undefined) return
@@ -6382,12 +6504,15 @@ window.__ModuleLoader__.load({
 					//    清成 undefined 的话 anchorNode 会退到“当前路径最深的点”，
 					//    elide 的可视窗口跳到末端再跳回来 —— 又是一闪。
 					if (best === undefined) return
+					// ⚠️ 内容指纹没变就**不 setState**：滚动中间帧里"同一轮 / 容器没动 / 可见集合没变"
+					//    是常态，把同样的值再写一遍只会白白穿一趟 React 调度。
+					const key = viewportKeyOf(seen, best)
+					if (key === lastKey) return
+					lastKey = key
 					setTurn((previous) => (previous === best ? previous : best))
 				}
-				const schedule = () => {
-					cancelAnimationFrame(raf)
-					raf = requestAnimationFrame(measure)
-				}
+				// 同一个动画帧里来十个 scroll 事件（触摸板 / 平滑滚动就是这样）也只在下一帧量一遍。
+				const schedule = () => frames.schedule(measure)
 				// 钉上之后等滚动停稳再记位置；每来一个 scroll 事件就重新等
 				const settle = () => {
 					clearTimeout(settleTimer)
@@ -6406,14 +6531,14 @@ window.__ModuleLoader__.load({
 					settle()
 					schedule()
 				}
-				pinWatchers.add(onPin)
+				const offPin = subscribePin(onPin)
 				measure()
 				document.addEventListener('scroll', onScroll, true)
 				const offViewport = watchViewport(schedule)
-				const timer = setInterval(measure, 400)
+				const timer = setInterval(measure, ACTIVE_TURN_POLL_MS)
 				return () => {
-					pinWatchers.delete(onPin)
-					cancelAnimationFrame(raf)
+					offPin()
+					frames.reset()
 					clearTimeout(settleTimer)
 					document.removeEventListener('scroll', onScroll, true)
 					offViewport()
@@ -10163,6 +10288,9 @@ window.__ModuleLoader__.load({
 		 *      整句一个中文段都没有时才退回拉丁段的前 2 个 grapheme；
 		 *   5. 客套前缀（`帮我` / `请你` / `麻烦你` / `我想` / `我要`）先剥掉；`看看` 是动词，不是名词；
 		 *   6. 四字 = 动词一行 + 名词一行（`char2:` 的 `动词|名词`）；不足四字按降级链走。
+		 *   7. **1+1 不出**：单字动词 + 只剩一个字的实词段读起来是被劈开的半个词（`查|验`），
+		 *      跳过这一段试下一段，仍不行就走 ② / ③ 降级；1+2（`迁|宿主`）与 2+1（`验收|口`）保留。
+		 *   8. 动词后接拉丁时的 4 字窗口（②）只从**连续 CJK** 里取，拉丁 / 数字一律不下场。
 		 *
 		 * 【为什么不做词频打分】宿主机没有分词器，2-gram 打分在中文里会切出「话森」这种半个词
 		 * —— 这张卡修的正是这个毛病。宁可"动词表 + 第一段实词"这种可预测的规则，也不要看不见的启发式。
@@ -10177,18 +10305,30 @@ window.__ModuleLoader__.load({
 		 */
 
 		/**
-		 * 动词表（T15 卡原文 + 两个真实样本逼出来的补充）。
+		 * 动词表（T15 卡原文 + 真实样本逼出来的补充）。
 		 *
 		 * 故意收窄到"改代码 / 改东西"这一族：它是这个插件用户真正会写的东西。
 		 * 表里没有的词就当名词的一部分 —— 宁可给出一个可预测的偏题标签，也不要靠 2-gram 乱切。
 		 *
-		 * 补充的两处都有实测依据（BACKLOG T15「真实样本回归」）：
+		 * 补充的每一处都有实测依据（BACKLOG T15「真实样本回归」+ 下面的缺陷单）：
 		 *   · `迁`：「把宿主围栏迁到 0.3.0」只有单字「迁」，表里只有「迁移」就认不出；
-		 *   · `看看`：「帮我看看 llama.cpp 路由」里它是动词，不当动词就会变成名词「看看」。
+		 *   · `看看`：「帮我看看 llama.cpp 路由」里它是动词，不当动词就会变成名词「看看」；
+		 *   · `检查` / `查验`：表里只有单字 `查`，于是这两个双字动词被**劈成**「查」+ 后一个字
+		 *     （「查验 dsh-session-forest 运行状态」→ `查|验`、「执行 pshw echo 并检查工具」→ `查|工具`）。
+		 *     `查` 这一族在会话标题里几乎都是双字动词，补上双字就不会再被单字条抢走；
+		 *   · `定制`：「为 qwen4 与 DSH0.3.0 定制分支与配置」的动词是「定制」，
+		 *     表里没有它就整句落进无动词分支（旧的无动词分支会切出 `为q|we`）；
+		 *   · `查看` / `核对` / `比对`：和 `检查` / `查验` 同一族的常见写法（看现状 / 对清单 / 比两份），
+		 *     用户真会这么写标题；一起补上，免得它们又被单字条 `查` 或名词段抢走。
+		 *     加它们不影响任何既有样本：都是双字，只在**这两个字连在一起**时才命中，
+		 *     现有标题里没有「查看」「核对」「比对」开头 / 出现的短语。
+		 *
+		 * ⚠️ 这里排的是"词"，命中的长短由 `wordAt` 按 grapheme 长度取最长，**跟数组顺序无关**。
 		 */
 		const ROOT_VERBS = [
 			'修复', '适配', '迁移', '升级', '合并', '拆分', '重构', '优化', '追加', '新增',
-			'删除', '移除', '回退', '排查', '验证', '测试', '清理', '对齐', '导出', '导入',
+			'删除', '移除', '回退', '排查', '检查', '查验', '查看', '验证', '测试', '清理',
+			'对齐', '核对', '比对', '定制', '导出', '导入',
 			'安装', '调整', '修改', '整理', '补齐', '实现', '支持', '复现', '定位', '记录',
 			'归档', '打开', '关闭', '搜索', '显示', '记住', '恢复', '改成', '换成', '看看', '看下',
 			'迁',
@@ -10254,15 +10394,6 @@ window.__ModuleLoader__.load({
 				/* 老环境 / 被裁掉的 Intl：下面按码点兜底 */
 			}
 			return [...raw]
-		}
-
-		/**
-		 * 能当标签用的 grapheme：空白不算字。
-		 * @param text - 原文
-		 * @returns 去掉空白后的 grapheme 数组
-		 */
-		function usableOf(text) {
-			return graphemesOf(text).filter((one) => one.trim() !== '')
 		}
 
 		/**
@@ -10494,6 +10625,31 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
+		 * `from` 之后**第一段连续 CJK**（跳过空白与拉丁 / 数字串），只给 4 字窗口用。
+		 *
+		 * 为什么不能用 `usableOf`：那只是"去掉空白"，拉丁会被一起收进来，窗口就变成
+		 * 「验d」「话森A」这种半中半西的标签。段内一遇到非汉字就截断（「dsh」不算）。
+		 * @param parts - 清洗后的 grapheme 数组（含空格，空格是段边界）
+		 * @param from - 起点（一般是动词结束位置）
+		 * @returns 连续 CJK 那一段（字符串）；没有则空串
+		 */
+		function cjkRunAfter(parts, from) {
+			let at = from
+			for (let guard = 0; guard < 128; guard += 1) {
+				at = skipSpaces(parts, at)
+				if (at >= parts.length) return ''
+				if (isCjk(parts[at])) {
+					let end = at
+					while (end < parts.length && isCjk(parts[end])) end += 1
+					return parts.slice(at, end).join('')
+				}
+				// 整个非中文段（拉丁 / 数字 / 符号）跳过，后面的中文段还有机会
+				at = runEndOf(parts, at)
+			}
+			return ''
+		}
+
+		/**
 		 * 整句一个中文段都没有时的兜底：第一个拉丁 / 数字串。
 		 * @param parts - 清洗后的 grapheme 数组
 		 * @returns 那一段；没有则 `undefined`
@@ -10550,6 +10706,9 @@ window.__ModuleLoader__.load({
 				return out
 			}
 			const hits = verbHitsOf(body)
+			// 1+1（单字动词 + 只剩一个字的实词段）读起来就是被劈开的半个词（`查|验`）。
+			// 跳过这一段试下一段；都不行就落到 ② / ③ 的降级链。1+2（`迁|宿主`）与 2+1（`验收|口`）仍合法。
+			const singlePair = (verb, noun) => graphemesOf(verb).length === 1 && graphemesOf(noun).length === 1
 			if (hits.length > 0) {
 				// ① 动词 + 名词段：**段首前 2 字**，段内不右移；冲突换下一段
 				for (const hit of hits) {
@@ -10557,14 +10716,23 @@ window.__ModuleLoader__.load({
 					if (segments.length === 0) {
 						// 动词后面没有实词：退到动词前面那段（「把宿主围栏迁到 0.3.0」→ 宿主围栏）
 						const before = nounSegmentBefore(body, hit.at)
-						if (before !== undefined) pair(hit.verb, leadOf(before, LABEL_LINE_CHARS))
+						if (before === undefined) continue
+						const noun = leadOf(before, LABEL_LINE_CHARS)
+						if (singlePair(hit.verb, noun)) continue
+						pair(hit.verb, noun)
 						continue
 					}
-					for (const segment of segments) pair(hit.verb, leadOf(segment, LABEL_LINE_CHARS))
+					for (const segment of segments) {
+						const noun = leadOf(segment, LABEL_LINE_CHARS)
+						if (singlePair(hit.verb, noun)) continue
+						pair(hit.verb, noun)
+					}
 				}
-				// ② 名词缺 / 太短：动词后面的连续 4 字窗口（2+2）
+				// ② 名词缺 / 太短：动词后面第一段连续中文里的 4 字窗口（2+2）
+				//    ⚠️ 只从连续 CJK 里取。以前用 `usableOf`（= 去掉空白），动词后接拉丁时会切出
+				//    「验d」这种半中半西的标签；拉丁 / 数字串在这个项目里一律不当名词。
 				for (const hit of hits) {
-					const win = usableOf(body.slice(hit.at + hit.len).join(''))
+					const win = graphemesOf(cjkRunAfter(body, hit.at + hit.len))
 					if (win.length === 4) pair(line(win.slice(0, 2)), line(win.slice(2)))
 					else if (win.length === 3) pair(line(win.slice(0, 2)), win[2])
 				}
@@ -10573,17 +10741,22 @@ window.__ModuleLoader__.load({
 				for (const hit of hits) push(graphemesOf(hit.verb)[0])
 				return out
 			}
-			// 没有动词：整句没有中文段时用拉丁段，否则取开头中文段
-			const cjk = body.filter((one) => !isSpace(one)).join('')
-			const firstCjk = cjk !== '' && isCjk(cjk[0]) ? cjk : ''
-			if (firstCjk !== '') {
-				const win = graphemesOf(firstCjk)
-				if (win.length >= 4) pair(line(win.slice(0, 2)), line(win.slice(2, 4)))
-				else if (win.length === 3) pair(line(win.slice(0, 2)), win[2])
-				else if (win.length === 2) push(line(win.slice(0, 2)))
-				// 降级链：单行两字 → 单字（不许跳过两字就直接给一个字）
-				if (win.length >= 2) push(line(win.slice(0, 2)))
-			} else {
+			// 没有动词：取标题里第一段**够长的中文实词段**（段首 2+2，段内不右移）。
+			// ⚠️ 以前这里取的是"非空白字符"。标题以虚词开头接拉丁串时，拉丁会被吃进标签
+			//    （「为 qwen4 与 DSH0.3.0 定制分支与配置」→ `为q|we`）；按卡里的第 4 条，
+			//    拉丁 / 数字串根本不该下场，整句一个中文段都没有时才退回拉丁段（`latinRunOf`）。
+			const segments = nounSegments(body, 0)
+			// 连一段两个字的中文实词都凑不出来时（「主 对话」这种被胶水字切成「主 / 话」的标题），
+			// 退回"整句的中文字"（跨空格的旧行为）—— 只是拉丁 / 数字不再参与。
+			const head = segments.find((one) => graphemesOf(one).length >= 2) ?? body.filter((one) => isCjk(one)).join('')
+			const win = graphemesOf(head)
+			if (win.length >= 4) pair(line(win.slice(0, 2)), line(win.slice(2, 4)))
+			else if (win.length === 3) pair(line(win.slice(0, 2)), win[2])
+			else if (win.length === 2) push(line(win.slice(0, 2)))
+			// 降级链：单行两字 → 单字（不许跳过两字就直接给一个字）
+			if (win.length >= 2) push(line(win.slice(0, 2)))
+			if (win.length === 0) {
+				// 一个中文字都没有：这才轮到拉丁 / 数字段的前两个字
 				const latin = latinRunOf(body)
 				if (latin !== undefined) push(leadOf(latin, LABEL_LINE_CHARS))
 			}
@@ -10760,15 +10933,18 @@ window.__ModuleLoader__.load({
 		 * @param y - 根节点行心（容器内坐标）
 		 * @param rowH - 行高
 		 * @param height - 徽章框高
-		 * @returns 徽章框的顶边（未含热区 pad）
+		 * @returns 徽章框的顶边（未含外框那圈呼吸位 `pad`）
 		 */
 		/**
 		 * 徽章的视觉样式（T19）：**只剩文字**。
 		 *
 		 * 用户 2026-12-13：「将外部的框与底色去掉吧，仅文字。等于变成一个常驻的说明。」
 		 * 所以这里刻意没有 `border` / `background` / `boxShadow` / `outline`：
-		 * 字框只是热区的范围（`rootBadgeHit` 的 2px 容差），不再是画出来的框。
+		 * 字框只是浮层的范围（`rootBadgeHit` 外扩的 2px 呼吸位），不再是画出来的框。
 		 * `borderRadius` 一并去掉 —— 没有边框和底色时它什么也画不出来，留着只会让人以为还有框。
+		 *
+		 * ⚠️ `pointerEvents: 'none'`：这是一块**浮层**，不是节点。整块穿透，底下的邻居 /
+		 *    根节点照常接鼠标；点击语义不变（点根节点那个点打开这棵树）。
 		 *
 		 * 字色取**主题里的蓝**（`theme.currentColor`，根节点 / 当前路径那一档）：
 		 * 徽章是这棵树的标记，蓝色是它的身份（用户 2026-12-13：「颜色保持蓝色啊」）。
@@ -10784,7 +10960,10 @@ window.__ModuleLoader__.load({
 				padding: `${hit.pad}px`,
 				boxSizing: 'border-box',
 				display: 'flex', alignItems: 'center', justifyContent: 'center',
-				whiteSpace: 'pre-line', lineHeight: ROOT_LINE_HEIGHT, fontSize: `${badge.font}px`,
+				// ⚠️ 两行时两行长度常常不等（`迁|宿主`）：flex 只把**整个文本块**居中，行内对齐
+				//    还得 textAlign —— 少了它，短的那一行贴着框左沿。
+				whiteSpace: 'pre-line', textAlign: 'center', lineHeight: ROOT_LINE_HEIGHT, fontSize: `${badge.font}px`,
+				pointerEvents: 'none',
 				color: theme !== undefined && theme !== null && typeof theme.currentColor === 'string' ? theme.currentColor : C.accent,
 			}
 		}
@@ -10953,6 +11132,309 @@ window.__ModuleLoader__.load({
 		const TREE_RAIL_SIZE = 20
 		const TREE_RAIL_GAP = 1
 		const TREE_RAIL_WIDTH = TREE_RAIL_SIZE * TREE_RAIL_COLUMNS + TREE_RAIL_GAP * (TREE_RAIL_COLUMNS - 1)
+
+		// ===== 森林层的树卡片：纯函数 + 单槽缓存 =====
+		//
+		// 为什么要缓存：这些卡片原先在**每次渲染**里现算 —— 分组（forestTrees）、整批自动标签
+		// （`rootLabelsOf` 会为每棵树跑一遍 `Intl.Segmenter`）、图标（`rootIconOf`）、标题、
+		// 状态。滚动时"当前看到第几轮"一变导轨就重渲染，于是每一帧都把这些重算一遍；
+		// 主代理用 Argus 量到滚动 30s 宿主 CPU 从 3.9% 涨到 6.9%、内存峰值多 800 MB，
+		// 就是这条热路径。树键 / 标题 / 手填图标 / 设置这些**输入**在滚动时一个字都不变，
+		// 所以按输入指纹缓存：指纹没变就**返回上一次那个对象**（同一个引用），Rail 里
+		// 后面的 `treeCards.map` / `orderForestQuick` 也就不会重建数组。
+		//
+		// ⚠️ 单槽缓存：同一时刻只有一个 Rail 在渲染（插件本来就只挂一处）。
+		//    两个 Rail 交替调用会让命中率归零 —— 但结果仍然是对的，只是回到没有缓存的开销。
+
+		/**
+		 * 指纹里的分隔符 / 转义符。
+		 *
+		 * ⚠️ 统一用 `\u0000`：以前用 `|` 和 `\u0001` 混着拼，标题里真出现 `|` 时会出现
+		 *    边界歧义（`a|b` + `c` 与 `a` + `b|c` 拼出同一个指纹）—— 那正好是"改了名但没重算"。
+		 *    值里出现的 `\u0000` 一律转义成 `\u0001`，保证分隔符在值里不可能出现。
+		 */
+		const STAMP_SEP = '\u0000'
+		const STAMP_ESC = '\u0001'
+
+		/**
+		 * 把一个值转成不会和分隔符撞车的字符串。
+		 * @param value - 任意值
+		 * @returns 转义后的字符串
+		 */
+		function escOf(value) {
+			return String(value).split(STAMP_SEP).join(STAMP_ESC)
+		}
+
+		/** 一眼看出"这个对象变了没有"的指纹：键 + 值，键序无关。 */
+		function stampOf(value) {
+			if (value === undefined || value === null) return ''
+			if (value instanceof Set) return [...value].map(escOf).join(STAMP_SEP)
+			if (value instanceof Map) return [...value.entries()].map(([one, two]) => `${escOf(one)}=${escOf(two)}`).join(STAMP_SEP)
+			if (typeof value !== 'object') return escOf(value)
+			const keys = Object.keys(value).sort()
+			return keys.map((key) => `${escOf(key)}=${stampOf(value[key])}`).join(STAMP_SEP)
+		}
+
+		/** 会话列表里的标题 / 分支摘要 / 状态。 */
+		function sessionFieldsOf(listState, id) {
+			const byId = listState !== undefined && listState !== null && listState.byId !== undefined && listState.byId !== null ? listState.byId : {}
+			const item = byId[id]
+			if (item === undefined || item === null) return { title: '', summary: '', running: false, completed: false }
+			return {
+				title: typeof item.title === 'string' ? item.title.trim() : '',
+				summary: typeof item.branchSummary === 'string' ? item.branchSummary.trim() : '',
+				running: item.running === true,
+				completed: item.completed === true,
+			}
+		}
+
+		/** 主对话 = 这棵树的归属会话（剪开的树就是剪点那条），不是最近活跃的分支。 */
+		function mainTitleOfTree(listState, tree) {
+			if (tree === undefined || tree === null) return ''
+			return sessionFieldsOf(listState, tree.rootSessionId).title || sessionFieldsOf(listState, tree.defaultSessionId).title
+		}
+
+		/** 卡片上显示的名字：树标注 > 分支摘要 > 原生标题 > 未命名。 */
+		function titleOfTree(listState, labels, tree) {
+			if (tree === undefined || tree === null) return '未命名树'
+			const label = labels === undefined || labels === null ? '' : labels[tree.key]
+			if (typeof label === 'string' && label.trim() !== '') return label.trim()
+			const summary = sessionFieldsOf(listState, tree.defaultSessionId).summary || sessionFieldsOf(listState, tree.rootSessionId).summary
+			if (summary !== '') return summary
+			return mainTitleOfTree(listState, tree) || '未命名树'
+		}
+
+		/** 这棵树里有没有在跑的、有没有跑完没读的。 */
+		function statusOfTree(listState, tree) {
+			const ids = Array.isArray(tree === undefined || tree === null ? undefined : tree.sessions) ? tree.sessions : []
+			let running = false
+			let unread = false
+			for (const id of ids) {
+				const item = sessionFieldsOf(listState, id)
+				if (item.running) running = true
+				if (item.completed) unread = true
+			}
+			return { running, unread }
+		}
+
+		/**
+		 * 森林卡片的输入指纹。**纯函数**。
+		 *
+		 * ⚠️ 这张表覆盖的是"卡片结果依赖的全部输入"，**包括派生出来的树级字段**。
+		 *    第一版只收了 `graph.allTrees` 的 key/rootSessionId/defaultSessionId，于是这三类
+		 *    改动会命中旧缓存（评审实测过，`sameRef === true` 但内容是旧的）：
+		 *      · 另一棵树**唯一一轮被撤回** → `forestTrees` 判 `navigable=false`，卡片该消失；
+		 *      · 另一棵树的 `parentId` 改指向当前树 → 两棵树该并成一棵；
+		 *      · 另一棵树的首选会话该从 C2 退到 C1（`defaultSessionId` 变了）。
+		 *    所以这里**直接把 `forestTrees(allSessions, groupOf)` 算一遍**（它只是分组 +
+		 *    扫一遍 turns 的计数，比 `rootLabelsOf` 里每棵树一次 `Intl.Segmenter` 便宜得多），
+		 *    把它的 `key/rootSessionId/defaultSessionId/navigable/navigableSessions/sessions/lastAt`
+		 *    收进指纹；`graph.allTrees` 那边再收 `sessions/navigable/navigableSessions`。
+		 *
+		 * 滚动位置、悬停、当前轮次**一律不在里面** —— 那才是这条缓存的意义。
+		 * @param input - 见 `forestCardsOf`
+		 * @param forest - 已经算好的 `forestTrees(...)`（`forestCardsOf` 传进来复用，省一遍分组）
+		 * @returns 指纹字符串
+		 */
+		function forestKeyOf(input, forest) {
+			const one = input === undefined || input === null ? {} : input
+			const graph = one.graph === undefined || one.graph === null ? {} : one.graph
+			const trees = Array.isArray(graph.allTrees) ? graph.allTrees : []
+			const allSessions = Array.isArray(one.allSessions) ? one.allSessions : []
+			const tuned = one.tuned === undefined || one.tuned === null ? {} : one.tuned
+			const theme = one.theme === undefined || one.theme === null ? {} : one.theme
+			const listState = one.listState === undefined || one.listState === null ? {} : one.listState
+			const byId = listState.byId === undefined || listState.byId === null ? {} : listState.byId
+			const grouped = Array.isArray(forest) ? forest : forestTrees(allSessions, one.groupOf)
+			// ⚠️ `listStamp` 只看 updatedAt / running / completed，**不含标题**。卡片名字来自
+			//    会话标题与分支摘要，改个名不该等下一次 updatedAt 变化才生效 —— 这里单独带上。
+			const named = allSessions.map((session) => {
+				const item = session === undefined || session === null ? undefined : byId[session.id]
+				return item === undefined || item === null ? '' : `${item.title}${STAMP_ESC}${item.branchSummary}`
+			}).join(STAMP_SEP)
+			// 派生树：分组结果本身就吃 `parentId` 链、`groupOf`、以及"还有没有没被撤回的轮"。
+			const derived = grouped.map((tree) => [
+				tree.key,
+				tree.rootSessionId,
+				tree.defaultSessionId,
+				tree.navigable === false ? '0' : '1',
+				(tree.navigableSessions || []).join(','),
+				(tree.sessions || []).join(','),
+				tree.lastAt,
+			].map(escOf).join(':'))
+			return [
+				escOf(graph.treeKey === undefined ? '' : graph.treeKey),
+				escOf(one.current === undefined ? '' : one.current),
+				// buildGraph 给的树：`sessions / navigable / navigableSessions` 都会进卡片
+				trees.map((tree) => [tree.key, tree.rootSessionId, tree.defaultSessionId, tree.navigable === false ? '0' : '1', (tree.navigableSessions || []).join(','), (tree.sessions || []).join(',')].map(escOf).join(':')).join(STAMP_SEP),
+				derived.join(STAMP_SEP),
+				// 分组还要看 parentId 和轮次的 inherited/rewound/time（`forestTrees` 的输入）
+				allSessions.map((session) => {
+					if (session === undefined || session === null) return ''
+					const turns = Array.isArray(session.turns) ? session.turns : []
+					const live = turns.filter((turn) => turn !== undefined && turn !== null && turn.inherited !== true && turn.rewound !== true)
+					const latest = live.reduce((at, turn) => (Number.isFinite(turn.time) && turn.time > at ? turn.time : at), -1)
+					return [session.id, session.parentId, live.length, latest].map(escOf).join(':')
+				}).join(STAMP_SEP),
+				stampOf(one.groupOf),
+				listStamp(listState),
+				// ⚠️ 当前会话可能**不在** `listState.ids` 里（刚建、还没进列表），也可能**不在**
+				//    `allSessions` 里（首帧兜底卡）—— 这两种情况下卡的 title / running / completed
+				//    只从 `sessionFieldsOf(current)` 读得到，`listStamp` 与 `named` 都收不到。
+				escOf(stampOf(sessionFieldsOf(listState, one.current))),
+				named,
+				stampOf(one.labels),
+				stampOf(one.treeIcons),
+				stampOf(one.favIcons),
+				stampOf(one.treeSessions),
+				stampOf(one.favorites),
+				tuned.autoRootIcon === true ? '1' : '0',
+				escOf(tuned.autoRootIconChars === undefined ? '' : tuned.autoRootIconChars),
+				escOf(theme.treeRootShape === undefined ? '' : theme.treeRootShape),
+			].join(STAMP_SEP)
+		}
+
+		/** 单槽缓存：指纹 + 上一次的结果 + 命中计数（测试用）。 */
+		let forestCache = { key: '', value: undefined, hits: 0, misses: 0 }
+
+		/**
+		 * 清掉森林缓存（测试 / 自诊断用；正常渲染不需要调）。
+		 */
+		function resetForestCache() {
+			forestCache = { key: '', value: undefined, hits: 0, misses: 0 }
+		}
+
+		/**
+		 * 缓存命中统计（测试与自诊断用）：`{hits, misses}`。
+		 * @returns 命中 / 未命中次数
+		 */
+		function forestCacheStats() {
+			return { hits: forestCache.hits, misses: forestCache.misses }
+		}
+
+		/**
+		 * 按指纹缓存地算森林卡片。**指纹一样就返回同一个对象引用**。
+		 * @param input - `{graph, current, allSessions, groupOf, listState, labels, treeIcons, favorites, favIcons, treeSessions, tuned, theme}`
+		 * @returns `{source, iconTrees, titleByKey, manualRootLabels, labels, cards, metaByKey}`
+		 */
+		function forestCardsOf(input) {
+			const one = input === undefined || input === null ? {} : input
+			// 分组只算一遍：指纹要用它的树级派生字段，建卡片也要用它。
+			const forest = forestTrees(Array.isArray(one.allSessions) ? one.allSessions : [], one.groupOf)
+			const key = forestKeyOf(one, forest)
+			if (forestCache.value !== undefined && forestCache.key === key) {
+				forestCache = { key, value: forestCache.value, hits: forestCache.hits + 1, misses: forestCache.misses }
+				return forestCache.value
+			}
+			const value = buildForestCards(one, forest)
+			forestCache = { key, value, hits: forestCache.hits, misses: forestCache.misses + 1 }
+			return value
+		}
+
+		/**
+		 * 真正算一遍森林卡片（`forestCardsOf` 的未命中分支）。
+		 * @param input - 同 `forestCardsOf`
+		 * @param forest - 已经算好的 `forestTrees(...)`（省一遍分组）
+		 * @returns 见 `forestCardsOf`
+		 */
+		function buildForestCards(input, forest) {
+			const one = input === undefined || input === null ? {} : input
+			const graph = one.graph === undefined || one.graph === null ? {} : one.graph
+			const current = one.current
+			const listState = one.listState === undefined || one.listState === null ? {} : one.listState
+			const labels = one.labels === undefined || one.labels === null ? {} : one.labels
+			const treeIcons = one.treeIcons === undefined || one.treeIcons === null ? {} : one.treeIcons
+			const favorites = one.favorites instanceof Set ? one.favorites : new Set()
+			const favIcons = one.favIcons === undefined || one.favIcons === null ? {} : one.favIcons
+			const treeSessions = one.treeSessions === undefined || one.treeSessions === null ? {} : one.treeSessions
+			const tuned = one.tuned === undefined || one.tuned === null ? {} : one.tuned
+			const theme = one.theme === undefined || one.theme === null ? {} : one.theme
+			const autoRootOn = tuned.autoRootIcon === true
+			const autoRootChars = tuned.autoRootIconChars === 1 || tuned.autoRootIconChars === 2 ? tuned.autoRootIconChars : 4
+
+			// 不能打开的树（剪开后只剩前缀的旧树）只保留标注，不放进森林列表。
+			// 当前树用 buildGraph 的 allTrees（带剪开 / 认领）；其余树只按归属键分组，
+			// 不能把它们塞进当前树的图里当隐藏分支。
+			const currentTreeMap = new Map((graph.allTrees || []).map((tree) => [tree.key, tree]))
+			const grouped = Array.isArray(forest) ? forest : forestTrees(Array.isArray(one.allSessions) ? one.allSessions : [], one.groupOf)
+			const source = grouped.map((tree) => currentTreeMap.get(tree.key) || tree)
+			for (const tree of graph.allTrees || []) if (!source.some((existing) => existing.key === tree.key)) source.push(tree)
+			// 根节点的自动标签：**按显示顺序整批算一次**，先到先得（autolabel.js 的 rootLabelsOf）。
+			// 一棵一棵算的话，后算的那棵不知道自己该让开谁 —— 顺序一换标签就会跳。
+			// 顺序和森林条 / 森林面板完全一致：都是 treeCards 的那个顺序。
+			const iconTrees = source.filter((tree) => tree.navigable !== false || tree.key === graph.treeKey)
+			// 当前树不在森林里（首帧 / 极端兜底）时补在最后，和下面 cards.push 的那张卡对齐。
+			if (!iconTrees.some((tree) => tree.key === graph.treeKey)) {
+				iconTrees.push({ key: graph.treeKey, rootSessionId: current, defaultSessionId: current })
+			}
+			const titleByKey = new Map(iconTrees.map((tree) => [tree.key, mainTitleOfTree(listState, tree)]))
+			// 手填的图标本身若是 1–3 个字的文字，也把这几个字占住：看起来一样就是一样糟。
+			// 全局 `char:` / `img:` 不参与抢占 —— 那是用户显式设的根节点外观，不该被自动逻辑改动。
+			const manualRootLabels = []
+			for (const tree of iconTrees) {
+				const own = treeIcons[tree.key]
+				if (typeof own !== 'string' || !own.startsWith(CUSTOM)) continue
+				const text = own.slice(CUSTOM.length).trim()
+				const count = graphemesOf(text).length
+				if (count >= 1 && count <= 3) manualRootLabels.push(text)
+			}
+			const rootLabels = rootLabelsOf(
+				iconTrees.map((tree) => tree.key),
+				(key) => titleByKey.get(key) || '',
+				{ chars: autoRootChars, taken: manualRootLabels },
+			)
+			// 自动标签只补“没手填过图标”的树；全局 Unicode / 图片也会在 rootIconOf 里挡住它。
+			const autoIconOf = (tree) => rootIconOf(mainTitleOfTree(listState, tree), {
+				own: treeIcons[tree.key],
+				auto: autoRootOn,
+				globalIcon: theme.treeRootShape,
+				label: rootLabels.get(tree.key),
+			})
+			const cards = source.filter((tree) => tree.navigable !== false || tree.key === graph.treeKey).map((tree) => {
+				const status = statusOfTree(listState, tree)
+				const preferred = treeSessions[tree.key]
+				const allowed = Array.isArray(tree.navigableSessions) ? tree.navigableSessions : tree.sessions
+				const defaultSessionId = typeof preferred === 'string' && Array.isArray(allowed) && allowed.includes(preferred)
+					? preferred
+					: tree.defaultSessionId
+				return Object.assign({}, tree, {
+					title: titleOfTree(listState, labels, tree),
+					// 自动首字也走 tree.icon，森林条 / 森林列表 / 顶端常驻图标都读这一份。
+					icon: autoIconOf(tree) || (favorites.has(tree.key) ? favIcons[tree.key] : ''),
+					pinned: favorites.has(tree.key),
+					currentTree: tree.key === graph.treeKey,
+					running: status.running,
+					unread: status.unread,
+					defaultSessionId,
+				})
+			})
+			if (!cards.some((tree) => tree.currentTree)) {
+				// 当前会话自己的状态（上面那条循环按 tree.sessions 汇总，这里只有一条会话）
+				const status = statusOfTree(listState, { sessions: [current] })
+				cards.push({
+					key: graph.treeKey,
+					rootSessionId: current,
+					sessions: [current],
+					defaultSessionId: current,
+					lastAt: 0,
+					title: labels[graph.treeKey] || sessionFieldsOf(listState, current).title || '当前树',
+					icon: autoIconOf({ key: graph.treeKey, rootSessionId: current, defaultSessionId: current }) || '',
+					pinned: favorites.has(graph.treeKey),
+					currentTree: true,
+					running: status.running,
+					unread: status.unread,
+				})
+			}
+			return {
+				source,
+				iconTrees,
+				titleByKey,
+				manualRootLabels,
+				labels: rootLabels,
+				cards,
+				metaByKey: new Map(cards.map((tree) => [tree.key, tree])),
+			}
+		}
 
 		/** 树本体。 */
 		function Rail(props) {
@@ -11615,27 +12097,17 @@ window.__ModuleLoader__.load({
 			const phaseOf = (node) => (readAt.current.has(node.key) ? readPhase(readAt.current.get(node.key), Date.now()) : 'done')
 			// 森林层的树卡片：树归属键 + 标题 + 图标 + 状态。只消费 buildGraph 给的 allTrees，
 			// 不在渲染里重新分树（左右两侧 / 剪开树才不会各算一套）。
-			const sessionTitleOf = (id) => {
-				const item = listState.byId[id]
-				const title = item === undefined ? '' : item.title
-				return typeof title === 'string' ? title.trim() : ''
-			}
-			const sessionSummaryOf = (id) => {
-				const item = listState.byId[id]
-				const summary = item === undefined ? '' : item.branchSummary
-				return typeof summary === 'string' ? summary.trim() : ''
-			}
-			const treeTitleOf = (tree) => {
-				const label = labels[tree.key]
-				if (typeof label === 'string' && label.trim() !== '') return label.trim()
-				return sessionSummaryOf(tree.defaultSessionId) || sessionSummaryOf(tree.rootSessionId) || sessionTitleOf(tree.defaultSessionId) || sessionTitleOf(tree.rootSessionId) || '未命名树'
-			}
+			// ⚠️ 这一整块**按输入指纹缓存**（rail.js 顶部的 forestCardsOf）：滚动时当前轮次一变
+			//    导轨就重渲染，而树键 / 标题 / 手填图标 / 设置一个字都没变 —— 指纹一样就直接拿
+			//    上一次那个对象，不再重跑分组、`rootLabelsOf`（每棵树一次 `Intl.Segmenter`）和图标。
+			const forest = forestCardsOf({ graph, current, allSessions, groupOf: shape.groupOf, listState, labels, treeIcons, favorites, favIcons, treeSessions, tuned, theme })
+			const rootLabels = forest.labels
+			const treeCards = forest.cards
+			const treeMetaByKey = forest.metaByKey
 			// 主对话 = 这棵树的归属会话（剪开的树就是剪点那条），不是最近活跃的分支。
-			const mainTitleOf = (tree) => sessionTitleOf(tree.rootSessionId) || sessionTitleOf(tree.defaultSessionId)
+			const mainTitleOf = (tree) => mainTitleOfTree(listState, tree)
 			const autoRootOn = tuned.autoRootIcon === true
 			const autoRootChars = tuned.autoRootIconChars === 1 || tuned.autoRootIconChars === 2 ? tuned.autoRootIconChars : 4
-			// 两行徽章的字号（T18）：设置里 rootLabelSize 默认 12，档位 10 / 12 / 14。
-			// 不再是 round(点径 × 1.25)：14px 在真机上偏大，用户 2026-12-13 装机反馈过。
 			const rootLabelFontOf = () => {
 				const raw = Number.isFinite(tuned.rootLabelSize) ? tuned.rootLabelSize : 0
 				return raw > 0 ? raw : ROOT_LABEL_FONT
@@ -11646,89 +12118,6 @@ window.__ModuleLoader__.load({
 			// 这里读 branchSummary，不读原生 session/title —— 后者是整棵子树的归纳名。
 			const spineNode = graph !== undefined && typeof graph.spineKey === 'string' ? graph.nodes.find((node) => node.key === graph.spineKey) : undefined
 			const spineTitle = spineNode === undefined ? '' : branchTitleOf(spineNode, tuned.summarySource)
-			const treeStatusOf = (tree) => {
-				const ids = Array.isArray(tree.sessions) ? tree.sessions : []
-				let running = false
-				let unread = false
-				for (const id of ids) {
-					const item = listState.byId[id]
-					if (item === undefined) continue
-					if (item.running === true) running = true
-					if (item.completed === true) unread = true
-				}
-				return { running, unread }
-			}
-			// 不能打开的树（剪开后只剩前缀的旧树）只保留标注，不放进森林列表。
-			// 当前树用 buildGraph 的 allTrees（带剪开 / 认领）；其余树只按归属键分组，
-			// 不能把它们塞进当前树的图里当隐藏分支。
-			const currentTreeMap = new Map((graph.allTrees || []).map((tree) => [tree.key, tree]))
-			const forestSource = forestTrees(allSessions, shape.groupOf).map((tree) => currentTreeMap.get(tree.key) || tree)
-			for (const tree of graph.allTrees || []) if (!forestSource.some((one) => one.key === tree.key)) forestSource.push(tree)
-			// 根节点的自动标签：**按显示顺序整批算一次**，先到先得（autolabel.js 的 rootLabelsOf）。
-			// 一棵一棵算的话，后算的那棵不知道自己该让开谁 —— 顺序一换标签就会跳。
-			// 顺序和森林条 / 森林面板完全一致：都是 treeCards 的那个顺序。
-			const forestIconTrees = forestSource.filter((tree) => tree.navigable !== false || tree.key === graph.treeKey)
-			// 当前树不在森林里（首帧 / 极端兜底）时补在最后，和下面 treeCards.push 的那张卡对齐。
-			if (!forestIconTrees.some((tree) => tree.key === graph.treeKey)) {
-				forestIconTrees.push({ key: graph.treeKey, rootSessionId: current, defaultSessionId: current })
-			}
-			const rootTitleByKey = new Map(forestIconTrees.map((tree) => [tree.key, mainTitleOf(tree)]))
-			// 手填的图标本身若是 1–3 个字的文字，也把这几个字占住：看起来一样就是一样糟。
-			// 全局 `char:` / `img:` 不参与抢占 —— 那是用户显式设的根节点外观，不该被自动逻辑改动。
-			const manualRootLabels = []
-			for (const tree of forestIconTrees) {
-				const own = treeIcons[tree.key]
-				if (typeof own !== 'string' || !own.startsWith(CUSTOM)) continue
-				const text = own.slice(CUSTOM.length).trim()
-				const count = graphemesOf(text).length
-				if (count >= 1 && count <= 3) manualRootLabels.push(text)
-			}
-			const rootLabels = rootLabelsOf(
-				forestIconTrees.map((tree) => tree.key),
-				(key) => rootTitleByKey.get(key) || '',
-				{ chars: autoRootChars, taken: manualRootLabels },
-			)
-			// 自动标签只补“没手填过图标”的树；全局 Unicode / 图片也会在 rootIconOf 里挡住它。
-			const autoIconOf = (tree) => rootIconOf(mainTitleOf(tree), {
-				own: treeIcons[tree.key],
-				auto: autoRootOn,
-				globalIcon: theme.treeRootShape,
-				label: rootLabels.get(tree.key),
-			})
-			const treeCards = forestSource.filter((tree) => tree.navigable !== false || tree.key === graph.treeKey).map((tree) => {
-				const status = treeStatusOf(tree)
-				const preferred = treeSessions[tree.key]
-				const allowed = Array.isArray(tree.navigableSessions) ? tree.navigableSessions : tree.sessions
-				const defaultSessionId = typeof preferred === 'string' && Array.isArray(allowed) && allowed.includes(preferred)
-					? preferred
-					: tree.defaultSessionId
-				return Object.assign({}, tree, {
-					title: treeTitleOf(tree),
-					// 自动首字也走 tree.icon，森林条 / 森林列表 / 顶端常驻图标都读这一份。
-					icon: autoIconOf(tree) || (favorites.has(tree.key) ? favIcons[tree.key] : ''),
-					pinned: favorites.has(tree.key),
-					currentTree: tree.key === graph.treeKey,
-					running: status.running,
-					unread: status.unread,
-					defaultSessionId,
-				})
-			})
-			if (!treeCards.some((tree) => tree.currentTree)) {
-				treeCards.push({
-					key: graph.treeKey,
-					rootSessionId: current,
-					sessions: [current],
-					defaultSessionId: current,
-					lastAt: 0,
-					title: labels[graph.treeKey] || sessionTitleOf(current) || '当前树',
-					icon: autoIconOf({ key: graph.treeKey, rootSessionId: current, defaultSessionId: current }) || '',
-					pinned: favorites.has(graph.treeKey),
-					currentTree: true,
-					running: listState.byId[current] !== undefined && listState.byId[current].running === true,
-					unread: listState.byId[current] !== undefined && listState.byId[current].completed === true,
-				})
-			}
-			const treeMetaByKey = new Map(treeCards.map((tree) => [tree.key, tree]))
 			// 根节点画什么图标：单树手填、自动标签、全局图标三层在这里汇合。
 			// 自动标签来自上面那张按 treeCards 顺序去重过的 Map（不在森林里的节点用标题单独算）。
 			// 只认 `node.root`，普通空节点不走这条路。
@@ -12467,27 +12856,31 @@ window.__ModuleLoader__.load({
 				// 根节点的两行徽章（T18）：容器里的绝对定位浮层。
 				// ⚠️ 它不参与 spanFor / rowSlots / shrinkToLane / widestOf，也不走 glyphFit ——
 				//    一旦交给节点那条路，17px 的列宽就会把 41px 的框截成「…」（用户装机看到的那个 bug）。
-				// 热区就是整个字框，外扩 2px 容差：四个角都能点开这棵树。
+				// ⚠️ 它**不是可点区域**：整块 `pointer-events: none` 穿透，谁在底下就点谁。
+				//    点**根节点那个点**才打开这棵树（点击语义不变）。
 				const badge = node.root === true ? rootBadgeOf(rootIconOfNode(node), rootLabelFontOf()) : undefined
 				if (badge !== undefined) {
 					const hit = rootBadgeHit(badge)
 					const pad = hit.pad
 					const rowGap = Math.max(0, rowH - dotSize)
 					const badgeText = badge.lines.join('\n')
+					// ⚠️ 这是一块**浮层**，不是节点：`pointerEvents: 'none'` 让它整块可穿透。
+					//    它画在根节点上方（底边贴行上沿），既不改行高 / 列距，也不该替下面的东西
+					//    接鼠标 —— 否则盖住的邻居点不到，还会抢走根节点自己的悬停（提示卡 /
+					//    分支动作）。点击语义不变：点**根节点那个点**照样打开这棵树。
+					//    宽度由 `rootBadgeOf` 按**最宽那行**定死（px），两行永远不逐字折行。
 					parts.push(h('span', {
 						key: `badge${node.key}`,
 						'data-root-badge': '1',
+						// `title` 在没有 pointer-events 的元素上根本弹不出来（浮层整块穿透），
+						// 留着只会让人以为还有悬停提示。读屏走 aria-label。
 						'aria-label': badge.lines.join(' '),
-						title: badge.lines.join(' '),
-						onClick: go,
-						onDoubleClick: node.root === true ? rootDoubleNow : undefined,
-						onMouseEnter: () => { if (node.entry !== undefined) publishPanelFocus(node.key) },
 						style: Object.assign({
 							position: 'absolute',
 							left: `${x - badge.width / 2 - pad}px`,
-							// 底边 = 行上沿；pad 是热区容差
+							// 底边 = 行上沿；pad 是那圈 2px 容差（保持视觉位置不变）
 							top: `${rootBadgeTopOf(y, rowH, badge.height) - pad}px`,
-							cursor: 'pointer', pointerEvents: 'auto', zIndex: 4, textAlign: 'center',
+							zIndex: 4,
 						}, rootBadgeStyleOf(badge, hit, theme)),
 					}, badgeText))
 				}
@@ -13114,6 +13507,10 @@ window.__ModuleLoader__.load({
 			OUTLINES_CACHE_LIMIT, cachedOutlines, rememberOutlines, clearOutlinesCache,
 			// 现在看到的是第几轮：按位置挑，以及点击之后的钉住
 			pickActiveTurn, pinActiveTurn, unpinActiveTurn, pinnedTurn, settlePin, nudgePin, PIN_SLACK, PIN_SETTLE_MS,
+			// 滚动的热路径：视口指纹（同样内容不许再 setState）、兜底轮询间隔
+			viewportKeyOf, ACTIVE_TURN_POLL_MS, CHAT_BOX_POLL_MS, frameCoalescer, subscribePin, pinActiveTurn, unpinActiveTurn,
+			// 森林层的树卡片：按输入指纹缓存，指纹一样就返回同一个对象引用
+			forestCardsOf, forestKeyOf, forestCacheStats, resetForestCache, sessionFieldsOf, mainTitleOfTree, titleOfTree, statusOfTree,
 			// 未读节点读过之后的三段式节奏
 			readPhase, readAnimation, nextReadBoundary, READ_ANIM, READ_HOLD_MS, READ_FADE_MS, READ_MELT_MS,
 			// 设置（SETTINGS_NS 同时是 0.2 宿主眼里的 entry id，测试要核它）

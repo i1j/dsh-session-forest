@@ -138,13 +138,13 @@ import {
 	starSkin,
 } from './shapes.js'
 import { CARD_GAP, MIN_RUN, bandWidth, boxShift, branchBus, branchTop, cardAnchor, edgeOrder, fitBand, foldAnchor, glyphShift, hoverNext, nodeAt, railLayout, railRight, railRoom, reachFor, rowSlots, segments, shrinkToLane, trimRuns } from './geometry.js'
-import { PIN_SETTLE_MS, PIN_SLACK, RAIL_MARK, READ_ANIM, READ_FADE_MS, READ_HOLD_MS, READ_MELT_MS, STAR_ANIM, installBand, STAR_ANIM_MS, contentRightOf, isCovered, isRewindPending, listStamp, otherViewShown, nextReadBoundary, nudgePin, pickActiveTurn, pinActiveTurn, pinnedTurn, readAnimation, readPhase, rewindRetryDelay, runningCount, settleDelay, settlePin, starAnimation, tagOutlines, unpinActiveTurn, watchViewport, OUTLINES_CACHE_LIMIT, cachedOutlines, cachedOutlinesCwds, rememberOutlines, clearOutlinesCache, backfillRecentWorkspaces } from './hooks.js'
+import { ACTIVE_TURN_POLL_MS, CHAT_BOX_POLL_MS, frameCoalescer, viewportKeyOf, subscribePin, PIN_SETTLE_MS, PIN_SLACK, RAIL_MARK, READ_ANIM, READ_FADE_MS, READ_HOLD_MS, READ_MELT_MS, STAR_ANIM, installBand, STAR_ANIM_MS, contentRightOf, isCovered, isRewindPending, listStamp, otherViewShown, nextReadBoundary, nudgePin, pickActiveTurn, pinActiveTurn, pinnedTurn, readAnimation, readPhase, rewindRetryDelay, runningCount, settleDelay, settlePin, starAnimation, tagOutlines, unpinActiveTurn, watchViewport, OUTLINES_CACHE_LIMIT, cachedOutlines, cachedOutlinesCwds, rememberOutlines, clearOutlinesCache, backfillRecentWorkspaces } from './hooks.js'
 import { isColor, nextFavColors, nextFavIcons, nextFavorites, nextRecentChars, nextRecentTrees, nextRecentWorkspaces, nextTreeIcons, readFavColors, readFavIcons, readFavorites, readLabels, readRecentChars, readRecentTrees, readRecentWorkspaces, readTreeIcons, readTreeSessions, recentCharsKey, rememberChar, RECENT_CHARS_KEY, RECENT_CHARS_MAX, TREE_RECENTS_KEY, TREE_RECENTS_MAX, TREEICONS_KEY, TREE_SESSIONS_KEY, WORKSPACE_RECENTS_KEY, writeFavColor, writeFavIcon, writeFavorite, writeLabel, writeRecentTree, writeRecentWorkspace, writeTreeIcon, writeTreeSession } from './labels.js'
 import { CARD_MARK, Detail, FAV_COLORS, FAV_DROP, FAV_SHAPES, FavIconRow, GAP, HexField, LEAVE_MS, MergeList, NameField, PICK, TreeIconField, clampGlyph, favSwatch, isComposingKey, isDirty, keepsCard, shouldRefocus } from './ui-detail.js'
 import { SettingsCard } from './ui-settings.js'
 import { CARD_FONT_MAX, CARD_FONT_MIN, CARD_TEXT_MAX, LocalPanel, SidebarLocalView, cardHeaderText, fitCardText, sortPanelCards } from './local-panel.js'
 import { panelFocus, panelHover, panelHoverLabel, panelState, publishPanelFocus, publishPanelHover, publishPanelState, subscribePanel, subscribePanelFocus, subscribePanelHover } from './panel-bridge.js'
-import { Rail, branchTitleOf, firstGlyphOf, foldItemIcon, foldItemText, countsForLane, forestCellIcon, rootBadgeStyleOf, rootBadgeTopOf, rootLookGlyphOf, rootNodeGlyphOf, railTopOf, rootIconOf, rootLetUpOf } from './rail.js'
+import { Rail, branchTitleOf, firstGlyphOf, foldItemIcon, foldItemText, countsForLane, forestCellIcon, forestCardsOf, forestCacheStats, forestKeyOf, mainTitleOfTree, resetForestCache, sessionFieldsOf, statusOfTree, titleOfTree, rootBadgeStyleOf, rootBadgeTopOf, rootLookGlyphOf, rootNodeGlyphOf, railTopOf, rootIconOf, rootLetUpOf } from './rail.js'
 import { GLUE_WORDS, LABEL_BREAK, NOUN_SKIP_WORDS, ROOT_VERBS, cleanTitleOf, graphemesOf, rootLabelOf, rootLabelsOf } from './autolabel.js'
 import { SUMMARY_SOURCE_DEFAULT, SUMMARY_SOURCE_HDL, turnSummaryOf } from './summary.js'
 import { BANDS, BRANCH_COLUMNS, WHEEL_STEPS, TIP, TIP_DELAY_STEPS, TIP_OPACITY_STEPS, TIP_FONT_STEPS, tipFontOf, listFontOf, tipFontText, DOT_STEPS, FAVORITE_CSS_BY_TYPE, FIELDS, ICON_OVERRIDES, ICON_STEPS, INK_ROWS, LANE_STEPS, ROW_COUNTS, ROW_STEPS, SETTING_SECTIONS, SHAPE_ROWS, SPECIAL_SHAPE_ROWS, bandText, branchMarkText, dotPxOf, favoriteCssCandidates, favoriteStyleOf, hexOf, iconSizeOf, iconSizeText, isCharValue, isHex, isImageValue, laneSpacingOf, lanePitchOf, rowSpacingOf, rowPitchOf, rowText, rowsText, settingsStore, shapeLayersOf, summaryFontOf, themeFrom, tipBackgroundOf, tipDelayOf, tipOpacityOf, topicBoundaryOn, visibleRows } from './settings-model.js'
@@ -214,6 +214,10 @@ export const __pure = {
 	OUTLINES_CACHE_LIMIT, cachedOutlines, rememberOutlines, clearOutlinesCache,
 	// 现在看到的是第几轮：按位置挑，以及点击之后的钉住
 	pickActiveTurn, pinActiveTurn, unpinActiveTurn, pinnedTurn, settlePin, nudgePin, PIN_SLACK, PIN_SETTLE_MS,
+	// 滚动的热路径：视口指纹（同样内容不许再 setState）、兜底轮询间隔
+	viewportKeyOf, ACTIVE_TURN_POLL_MS, CHAT_BOX_POLL_MS, frameCoalescer, subscribePin, pinActiveTurn, unpinActiveTurn,
+	// 森林层的树卡片：按输入指纹缓存，指纹一样就返回同一个对象引用
+	forestCardsOf, forestKeyOf, forestCacheStats, resetForestCache, sessionFieldsOf, mainTitleOfTree, titleOfTree, statusOfTree,
 	// 未读节点读过之后的三段式节奏
 	readPhase, readAnimation, nextReadBoundary, READ_ANIM, READ_HOLD_MS, READ_FADE_MS, READ_MELT_MS,
 	// 设置（SETTINGS_NS 同时是 0.2 宿主眼里的 entry id，测试要核它）

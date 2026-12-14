@@ -394,7 +394,7 @@ export function useChatBox() {
 		measure()
 		window.addEventListener('resize', schedule)
 		const offViewport = watchViewport(schedule)
-		const timer = setInterval(measure, 800)
+		const timer = setInterval(measure, CHAT_BOX_POLL_MS)
 		return () => {
 			cancelAnimationFrame(raf)
 			clearTimeout(graceTimer)
@@ -455,10 +455,123 @@ export const PIN_SETTLE_MS = 250
 /** 停稳之后，那一行在屏幕上挪了几像素以上算"用户自己滚了"。 */
 export const PIN_SLACK = 3
 
+/**
+ * 「当前看到哪一轮」的兜底轮询间隔（毫秒）。
+ *
+ * ⚠️ 这个轮询兜的**不是滚动**。滚动那条已经由 `document` 捕获阶段的 scroll 监听
+ *    + `schedule` 的 rAF 合并包住了，一帧最多量一次。它兜的是那些**不发 scroll 事件**
+ *    却会让"第几轮在视口里"变掉的情况：
+ *      · 宿主往当前会话追加 / 压缩一轮，行高变了但页面没滚；
+ *      · 切会话、切页签，聊天行整批换掉（scroll 不响）；
+ *      · 字体 / 图片 / 代码块异步渲染完，行位置整体挪了几像素；
+ *      · 导轨被别的插件盖住又露出来。
+ *    这几件事的观感都是"过一会儿对齐"就够了。以前是 400ms：滚动时它和 scroll 叠在
+ *    一起，每次都要 `querySelectorAll` + 每行一个 `getBoundingClientRect`（主代理用
+ *    Argus 量到滚动 30s 宿主 CPU 3.9% → 6.9%），所以降到 1500ms。
+ *
+ * ⚠️ 不许删：删掉之后上面那四种情况会一直停在旧的轮次上，直到用户自己滚一下。
+ */
+export const ACTIVE_TURN_POLL_MS = 1500
+
+/**
+ * 「聊天容器在哪」的兜底轮询间隔（毫秒）。
+ *
+ * 和 `ACTIVE_TURN_POLL_MS` 是**两条不同的路**，别合并：这一条管的是**容器本身**
+ * （位置 / 宽高 / 正文右缘），配着 ResizeObserver + MutationObserver 一起用；
+ * 它兜的是"页签切了但容器尺寸没变、DOM 又没改到我们监视的那层"这种边角。
+ * 800ms 是给"切页签后导轨还停在旧高度"留的观感上限，比上面那条敏感。
+ */
+export const CHAT_BOX_POLL_MS = 800
+
+/**
+ * 把"这一帧要跑一次"合并成**一帧最多一次**。纯函数（`request` / `cancel` 从外面传，
+ * 测试里换成假实现就能数调用）。
+ *
+ * 为什么需要：`document` 捕获阶段的 scroll 事件一秒能来几十个（触摸板 / 平滑滚动），
+ * 以前是 `cancelAnimationFrame(raf); raf = requestAnimationFrame(measure)` —— 每来一个
+ * 事件就排一次队，一帧里能排十次。现在第一次排上之后，同一个帧里的后续事件直接被吃掉。
+ * @param request - `(fn) => id`，一般是 `requestAnimationFrame`
+ * @param cancel - `(id) => void`，一般是 `cancelAnimationFrame`
+ * @returns `{schedule(run), reset(), isPending()}`
+ */
+export function frameCoalescer(request, cancel) {
+	let frame = 0
+	let waiting = false
+	return {
+		/**
+		 * 排一帧。已经排上就什么也不做。
+		 * @param run - 这一帧要跑的那一次
+		 * @returns 这次调用有没有真的去排（排上了 true，被合并掉 false）
+		 */
+		schedule(run) {
+			if (waiting) return false
+			waiting = true
+			frame = request(() => {
+				waiting = false
+				frame = 0
+				run()
+			})
+			return true
+		},
+		/** 取消还挂着的那一帧，并把状态归位（卸载时调）。 */
+		reset() {
+			if (waiting && typeof cancel === 'function') cancel(frame)
+			waiting = false
+			frame = 0
+		},
+		/** 现在有没有一帧排着（自诊断用）。 */
+		isPending() {
+			return waiting
+		},
+	}
+}
+
+/**
+ * 视口内容指纹：**选中的轮次 + 容器上下沿 + 可见节点集合**。
+ *
+ * 滚动中间帧里这三样绝大多数时候一个字都不变（同一轮还压在探针线上、容器没动），
+ * 拿它当 `setState` 的闸门，就不会把同样的值一帧一帧再写一遍。
+ * 容器坐标取到半像素：滚动条那种亚像素抖动不算"几何变了"。
+ * @param seen - `scan()` 的结果：`{rows, box}`；量不到时是 undefined
+ * @param best - 这一帧挑出来的轮次
+ * @returns 指纹字符串（量不到时是空串）
+ */
+export function viewportKeyOf(seen, best) {
+	if (seen === undefined || seen === null) return ''
+	const box = seen.box === undefined || seen.box === null ? {} : seen.box
+	const rows = Array.isArray(seen.rows) ? seen.rows : []
+	let first
+	let last
+	let count = 0
+	for (const row of rows) {
+		if (row === undefined || row === null || !Number.isFinite(row.turn)) continue
+		// 可见 = 这一行和容器在竖直方向上有交集
+		if (!(row.bottom > box.top && row.top < box.bottom)) continue
+		if (first === undefined) first = row.turn
+		last = row.turn
+		count += 1
+	}
+	const half = (value) => (Number.isFinite(value) ? Math.round(value * 2) / 2 : '')
+	return `${best === undefined ? '' : best}|${half(box.top)}|${half(box.bottom)}|${first === undefined ? '' : first}-${last === undefined ? '' : last}/${count}`
+}
+
 /** 现在钉着的：`{turn, settled}`，`settled` 是停稳时那一行的 top（还没停稳是 undefined）。 */
 let pinned
 
 const pinWatchers = new Set()
+
+/**
+ * 订阅"钉住状态变了"：`pinActiveTurn` 与 `unpinActiveTurn` 都会通知。
+ *
+ * `useActiveTurn` 靠它立刻重量一遍；测试靠它钉住"切会话（没钉住）也必须通知"这条 ——
+ * 少了那次通知，"现在看到第几轮"会停在上一棵会话的轮次号上，直到兜底轮询才纠正。
+ * @param fn - 回调
+ * @returns 退订函数
+ */
+export function subscribePin(fn) {
+	pinWatchers.add(fn)
+	return () => pinWatchers.delete(fn)
+}
 
 /**
  * 钉住某一轮。`api.jump` 滚过去之后调。
@@ -470,10 +583,16 @@ export function pinActiveTurn(turn) {
 	for (const fn of pinWatchers) fn()
 }
 
-/** 解钉。切会话时调；用户自己滚了由 useActiveTurn 自己解。 */
+/**
+ * 解钉。切会话时调；用户自己滚了由 useActiveTurn 自己解。
+ *
+ * ⚠️ **没钉住也要通知**。切会话走的就是这条路，而绝大多数时候 `pinned` 是空的 ——
+ *    提前 return 的话 watcher 一次都不会被叫到，"现在看到第几轮"会停在**上一棵会话**
+ *    的轮次号上（两边都在顶部、scrollTop 不变、没有 scroll 事件），直到 1500ms 的兜底
+ *    轮询才纠正；用户看到的就是导轨按「B 的第 5 轮」聚焦、过一秒自己跳回去。
+ */
 export function unpinActiveTurn() {
-	if (pinned === undefined) return
-	pinned = undefined
+	if (pinned !== undefined) pinned = undefined
 	for (const fn of pinWatchers) fn()
 }
 
@@ -516,7 +635,8 @@ export function nudgePin(pin, top, slack) {
 export function useActiveTurn() {
 	const [turn, setTurn] = react.useState(undefined)
 	react.useEffect(() => {
-		let raf = 0
+		// 一帧最多量一次（`frameCoalescer` 是可单测的那层，见 tests/test-hotpath.mjs）
+		const frames = frameCoalescer((fn) => requestAnimationFrame(fn), (id) => cancelAnimationFrame(id))
 		let settleTimer = 0
 		/** 量一遍聊天行：`{turn, top, bottom}`，按 DOM 顺序。量不到容器就 undefined。 */
 		const scan = () => {
@@ -530,6 +650,8 @@ export function useActiveTurn() {
 			}
 			return { rows, box: { top: box.top, bottom: box.bottom } }
 		}
+		// 上一次真正 setState 时的视口指纹（viewportKeyOf 的结果）
+		let lastKey = ''
 		const measure = () => {
 			const seen = scan()
 			if (seen === undefined) return
@@ -542,12 +664,15 @@ export function useActiveTurn() {
 			//    清成 undefined 的话 anchorNode 会退到“当前路径最深的点”，
 			//    elide 的可视窗口跳到末端再跳回来 —— 又是一闪。
 			if (best === undefined) return
+			// ⚠️ 内容指纹没变就**不 setState**：滚动中间帧里"同一轮 / 容器没动 / 可见集合没变"
+			//    是常态，把同样的值再写一遍只会白白穿一趟 React 调度。
+			const key = viewportKeyOf(seen, best)
+			if (key === lastKey) return
+			lastKey = key
 			setTurn((previous) => (previous === best ? previous : best))
 		}
-		const schedule = () => {
-			cancelAnimationFrame(raf)
-			raf = requestAnimationFrame(measure)
-		}
+		// 同一个动画帧里来十个 scroll 事件（触摸板 / 平滑滚动就是这样）也只在下一帧量一遍。
+		const schedule = () => frames.schedule(measure)
 		// 钉上之后等滚动停稳再记位置；每来一个 scroll 事件就重新等
 		const settle = () => {
 			clearTimeout(settleTimer)
@@ -566,14 +691,14 @@ export function useActiveTurn() {
 			settle()
 			schedule()
 		}
-		pinWatchers.add(onPin)
+		const offPin = subscribePin(onPin)
 		measure()
 		document.addEventListener('scroll', onScroll, true)
 		const offViewport = watchViewport(schedule)
-		const timer = setInterval(measure, 400)
+		const timer = setInterval(measure, ACTIVE_TURN_POLL_MS)
 		return () => {
-			pinWatchers.delete(onPin)
-			cancelAnimationFrame(raf)
+			offPin()
+			frames.reset()
 			clearTimeout(settleTimer)
 			document.removeEventListener('scroll', onScroll, true)
 			offViewport()

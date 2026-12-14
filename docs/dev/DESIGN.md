@@ -1721,7 +1721,7 @@ conversation.beforeSubmit(sessionId, (submission) => { ... })
 
 **两行字框的尺寸契约**（`shapes.js`）：`char2:` 与单行 `char:` 平行 —— 宽 = 最宽那行 + 左右 padding，高 = 2 行 + 上下 padding（`GLYPH_BOX2` ≈ 2.7em），`glyphFit` **按行**截断（一行截成「森…」不牵连另一行）；单行 `char:` 的高仍是 `GLYPH_BOX`（1.7em），行为一个字都不改。森林条那排 `TREE_RAIL_SIZE = 20px` 的小格子画不下两行，`forestCellIcon` 在那里只画第一行的第一个字（完整标签在 `title` / `aria-label` 上）。
 
-**两行字框的字号（T17 → T20）**：`rootLabelSize`（像素，档位 **8 / 10 / 12**，默认 **10**），框高 = 3 × 字号（行高 1.15 + 上下 padding 各 0.35 em）；字号 10 → 框 27×30、热区 31×34。字色取**主题里的蓝**（`theme.currentColor`，根节点 / 当前路径那一档）—— 徽章是这棵树的标记，蓝色是它的身份（T20）；不跟节点皮肤，也不用宿主主文字色。没有边框、没有底色、没有阴影、没有描边（T19 起是"常驻说明"，只剩文字）。它**只管两行字框**；单字 / emoji 根图标的字号仍由 `treeRootIconSize`（`iconSizeFor('treeRoot')`）管，两套互不顶替、互不回退。单行 `char:` 的字号算法一个字都没改（一直是点径那么大）。
+**两行字框的字号（T17 → T20）**：`rootLabelSize`（像素，档位 **8 / 10 / 12**，默认 **10**），框高 = 3 × 字号（行高 1.15 + 上下 padding 各 0.35 em）；字号 10 → 框 27×30、外框 31×34（`rootBadgeHit` 外扩的 2px，只定尺寸，不接鼠标）。字色取**主题里的蓝**（`theme.currentColor`，根节点 / 当前路径那一档）—— 徽章是这棵树的标记，蓝色是它的身份（T20）；不跟节点皮肤，也不用宿主主文字色。没有边框、没有底色、没有阴影、没有描边（T19 起是"常驻说明"，只剩文字）。它**只管两行字框**；单字 / emoji 根图标的字号仍由 `treeRootIconSize`（`iconSizeFor('treeRoot')`）管，两套互不顶替、互不回退。单行 `char:` 的字号算法一个字都没改（一直是点径那么大）。
 
 **底边对齐与让位（T17）**：两行方块**底边贴着所在行下沿、只向上长**，不再以行心居中 —— 于是它与下一行之间恒有一整行行距。方块高 37.8px、点径 11px 时，它向上探出 `needed = 方块高 − 点径 = 26.8px`（单行 `char:` / 图片 / CSS 形状仍以行心居中，探出只有一半）。
 
@@ -1730,6 +1730,27 @@ conversation.beforeSubmit(sessionId, (submission) => { ... })
 **已知边界（接受，不修）**：容器顶边 = `railTopOf` 给的 `top`，而方块上沿在它上方 `boxH/2 − yOf(0) = 2.85px`；被裁宽时 `overflow: hidden` 会切掉这 2.85px。它落在 `GLYPH_PAD_Y × 字号 = 0.35 × 11 = 3.85px` 的内边距里 —— 切到的是框的空白边，切不到字。要消掉它就得动行中心 / 容器高度的来源，代价大于收益，所以留着。
 
 **列距不含根节点（T17）**：根节点可能画两行方块（宽 41px、高 37.8px），按"溢出"处理 —— `countsForLane(node)` 把 `root === true` / `isRootKey` 的节点排除在 `widestOf` 之外。否则一个根节点会把整棵树的列距从 17px 撑到 35.7px（用户 2026-12-13 装机报的「列距变宽」）。根节点自己的宽高照旧画，只是不参与列的宽度预算。
+
+**徽章是浮层，不是节点（2026-12-14）**：整块 `pointer-events: none`（写在 `rootBadgeStyleOf` 里，所以可以被断言），
+它只挡视线、不挡鼠标 —— 底下的邻居节点照常可点。`rootBadgeHit()` 因此只剩两个用途：给样式定像素外框
+（字框四周各 2px 呼吸位）和算左上角；`contains()` 已删，判断"点中了没有"一律看根节点那个点自己的命中区。
+**顶部让位保留**：`rootLetUpOf` 返回徽章整高，是为了让两行字不压在森林快捷图标上（那排图标要点的）——
+`pointer-events: none` 只解决点击，不解决遮挡。
+
+**森林卡片缓存（2026-12-14）**：`rail.js` 的 `forestCardsOf` 用单槽指纹缓存整批卡片
+（`treeCards` / `rootLabels` / `treeMetaByKey` 一次算完），指纹不变就返回**同一个引用**，渲染体不再每帧重算。
+指纹必须覆盖**树级派生字段**，不只是 `allSessions` 的 id 列表：`forestTrees` 的
+`navigable / navigableSessions / defaultSessionId / lastAt`、`graph.allTrees` 的 `sessions / navigable`，
+以及每个会话的 `parentId` 与「存活轮数 + 最大 time」。漏掉它们，另一棵树被撤回 / 改父 / 首选会话失效时
+缓存会继续给旧卡片（多一棵点不开的树、点开一个已撤回的会话）——三种反例在 `test-hotpath.mjs` 用例 8 里钉着。
+撤回**不写任何 dsh 事件**，所以这里不能拿 revision 之类的现成戳子当指纹。
+
+**视口指纹与兜底轮询（2026-12-14）**：`hooks.js` 的 `viewportKeyOf` 用「选中的轮次 + 容器上下沿半像素 + 可见集合」
+当指纹，指纹没变就不 `setState`；`frameCoalescer` 保证一帧最多排一次 rAF。兜底轮询 400ms → 1500ms，
+它只兜这几件不发滚动的事：宿主追加 / 压缩一轮、切页签、字体图片异步渲染、导轨被盖住又露出。
+`useChatBox` 的 800ms 是另一条路（页签切换 / 容器换代），没跟着调。
+⚠️ 切会话不能指望这条兜底：`unpinActiveTurn()` 必须**无条件**通知 `pinWatchers`（以前没钉住就提前 return，
+于是切会话不触发重新测量，最长 1.5s 停在上一会话的轮次号上）。
 
 **全部动作按钮都在第一行**，包括只有展开才露面的那三颗。
 **收藏图标的两次点击。** 未收藏时，tip 上那颗图标用设置里的“默认收藏图标”（CSS / Unicode / 图片），灰色；点一下直接按默认图标收藏，节点图标和 tip 图标都变收藏色，不再弹任何菜单。已收藏后再点 tip 图标才打开候选：取消 + 当前节点类型固定的 5 个 CSS 形状 + 最近 Unicode（最多 5 个，没有就跳过）+ 默认图片（有才列）。候选只有图标，不写类型文字，也不铺满 tip 宽度；选一个即存成该节点的新图标，等于重新分类。
@@ -2385,7 +2406,7 @@ iOS Safari 的死规矩：聚焦一个字号小于 16px 的输入框，它把**�
 Safari 的地址栏随滚动收起/展开、双指缩放，这两下都只动 **visual viewport**：
 `window` 的 `resize` 一声不吭，`innerWidth` 纹丝不动。而导轨的坐标是
 `getBoundingClientRect()` + `innerWidth` 算出来的 `position: fixed`，于是它悬在原地，
-要等 800ms / 400ms 那个轮询兜底才跟上 —— 表现是"手一松，树晚半拍才挪过去"。
+要等 800ms / 1500ms 那个轮询兜底才跟上 —— 表现是"手一松，树晚半拍才挪过去"。
 订上 `visualViewport` 的 `resize` + `scroll` 就跟手了。桌面浏览器上这两个事件基本不发，
 **对 Windows / macOS 没有任何影响**。
 

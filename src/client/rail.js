@@ -14,7 +14,7 @@ import { CUSTOM, GLYPH_RADIUS, PICTURE, ROOT_FONT_SCALE, rootBadgeHit, ROOT_LABE
 import { CARD_GAP, bandWidth, branchBus, branchTop, cardAnchor, edgeOrder, fitBand, foldAnchor, glyphShift, hoverNext, nodeAt, railLayout, railRight, reachFor, rowSlots, segments, shrinkToLane, trimRuns } from './geometry.js'
 import { measureJumpReserve, withBottomReserve } from './rail-bottom.js'
 import { indexView } from './window.js'
-import { RAIL_MARK, STAR_ANIM_MS, hideNativeRail, installStarAnimation, nextReadBoundary, readAnimation, readPhase, starAnimation, unpinActiveTurn, useActiveTurn, useChatBox, useObservable, useOutlines } from './hooks.js'
+import { RAIL_MARK, STAR_ANIM_MS, hideNativeRail, installStarAnimation, listStamp, nextReadBoundary, readAnimation, readPhase, starAnimation, unpinActiveTurn, useActiveTurn, useChatBox, useObservable, useOutlines } from './hooks.js'
 import { useColorScheme } from './theme.js'
 import { foldReport, useSidebarFold } from './sidebar.js'
 import { TAPPABLE, overRail, tapNext, useHover } from './pointer.js'
@@ -145,15 +145,18 @@ export function rootIconOf(title, options) {
  * @param y - 根节点行心（容器内坐标）
  * @param rowH - 行高
  * @param height - 徽章框高
- * @returns 徽章框的顶边（未含热区 pad）
+ * @returns 徽章框的顶边（未含外框那圈呼吸位 `pad`）
  */
 /**
  * 徽章的视觉样式（T19）：**只剩文字**。
  *
  * 用户 2026-12-13：「将外部的框与底色去掉吧，仅文字。等于变成一个常驻的说明。」
  * 所以这里刻意没有 `border` / `background` / `boxShadow` / `outline`：
- * 字框只是热区的范围（`rootBadgeHit` 的 2px 容差），不再是画出来的框。
+ * 字框只是浮层的范围（`rootBadgeHit` 外扩的 2px 呼吸位），不再是画出来的框。
  * `borderRadius` 一并去掉 —— 没有边框和底色时它什么也画不出来，留着只会让人以为还有框。
+ *
+ * ⚠️ `pointerEvents: 'none'`：这是一块**浮层**，不是节点。整块穿透，底下的邻居 /
+ *    根节点照常接鼠标；点击语义不变（点根节点那个点打开这棵树）。
  *
  * 字色取**主题里的蓝**（`theme.currentColor`，根节点 / 当前路径那一档）：
  * 徽章是这棵树的标记，蓝色是它的身份（用户 2026-12-13：「颜色保持蓝色啊」）。
@@ -169,7 +172,10 @@ export function rootBadgeStyleOf(badge, hit, theme) {
 		padding: `${hit.pad}px`,
 		boxSizing: 'border-box',
 		display: 'flex', alignItems: 'center', justifyContent: 'center',
-		whiteSpace: 'pre-line', lineHeight: ROOT_LINE_HEIGHT, fontSize: `${badge.font}px`,
+		// ⚠️ 两行时两行长度常常不等（`迁|宿主`）：flex 只把**整个文本块**居中，行内对齐
+		//    还得 textAlign —— 少了它，短的那一行贴着框左沿。
+		whiteSpace: 'pre-line', textAlign: 'center', lineHeight: ROOT_LINE_HEIGHT, fontSize: `${badge.font}px`,
+		pointerEvents: 'none',
 		color: theme !== undefined && theme !== null && typeof theme.currentColor === 'string' ? theme.currentColor : C.accent,
 	}
 }
@@ -338,6 +344,309 @@ const TREE_RAIL_COLUMNS = 2
 const TREE_RAIL_SIZE = 20
 const TREE_RAIL_GAP = 1
 const TREE_RAIL_WIDTH = TREE_RAIL_SIZE * TREE_RAIL_COLUMNS + TREE_RAIL_GAP * (TREE_RAIL_COLUMNS - 1)
+
+// ===== 森林层的树卡片：纯函数 + 单槽缓存 =====
+//
+// 为什么要缓存：这些卡片原先在**每次渲染**里现算 —— 分组（forestTrees）、整批自动标签
+// （`rootLabelsOf` 会为每棵树跑一遍 `Intl.Segmenter`）、图标（`rootIconOf`）、标题、
+// 状态。滚动时"当前看到第几轮"一变导轨就重渲染，于是每一帧都把这些重算一遍；
+// 主代理用 Argus 量到滚动 30s 宿主 CPU 从 3.9% 涨到 6.9%、内存峰值多 800 MB，
+// 就是这条热路径。树键 / 标题 / 手填图标 / 设置这些**输入**在滚动时一个字都不变，
+// 所以按输入指纹缓存：指纹没变就**返回上一次那个对象**（同一个引用），Rail 里
+// 后面的 `treeCards.map` / `orderForestQuick` 也就不会重建数组。
+//
+// ⚠️ 单槽缓存：同一时刻只有一个 Rail 在渲染（插件本来就只挂一处）。
+//    两个 Rail 交替调用会让命中率归零 —— 但结果仍然是对的，只是回到没有缓存的开销。
+
+/**
+ * 指纹里的分隔符 / 转义符。
+ *
+ * ⚠️ 统一用 `\u0000`：以前用 `|` 和 `\u0001` 混着拼，标题里真出现 `|` 时会出现
+ *    边界歧义（`a|b` + `c` 与 `a` + `b|c` 拼出同一个指纹）—— 那正好是"改了名但没重算"。
+ *    值里出现的 `\u0000` 一律转义成 `\u0001`，保证分隔符在值里不可能出现。
+ */
+const STAMP_SEP = '\u0000'
+const STAMP_ESC = '\u0001'
+
+/**
+ * 把一个值转成不会和分隔符撞车的字符串。
+ * @param value - 任意值
+ * @returns 转义后的字符串
+ */
+function escOf(value) {
+	return String(value).split(STAMP_SEP).join(STAMP_ESC)
+}
+
+/** 一眼看出"这个对象变了没有"的指纹：键 + 值，键序无关。 */
+function stampOf(value) {
+	if (value === undefined || value === null) return ''
+	if (value instanceof Set) return [...value].map(escOf).join(STAMP_SEP)
+	if (value instanceof Map) return [...value.entries()].map(([one, two]) => `${escOf(one)}=${escOf(two)}`).join(STAMP_SEP)
+	if (typeof value !== 'object') return escOf(value)
+	const keys = Object.keys(value).sort()
+	return keys.map((key) => `${escOf(key)}=${stampOf(value[key])}`).join(STAMP_SEP)
+}
+
+/** 会话列表里的标题 / 分支摘要 / 状态。 */
+export function sessionFieldsOf(listState, id) {
+	const byId = listState !== undefined && listState !== null && listState.byId !== undefined && listState.byId !== null ? listState.byId : {}
+	const item = byId[id]
+	if (item === undefined || item === null) return { title: '', summary: '', running: false, completed: false }
+	return {
+		title: typeof item.title === 'string' ? item.title.trim() : '',
+		summary: typeof item.branchSummary === 'string' ? item.branchSummary.trim() : '',
+		running: item.running === true,
+		completed: item.completed === true,
+	}
+}
+
+/** 主对话 = 这棵树的归属会话（剪开的树就是剪点那条），不是最近活跃的分支。 */
+export function mainTitleOfTree(listState, tree) {
+	if (tree === undefined || tree === null) return ''
+	return sessionFieldsOf(listState, tree.rootSessionId).title || sessionFieldsOf(listState, tree.defaultSessionId).title
+}
+
+/** 卡片上显示的名字：树标注 > 分支摘要 > 原生标题 > 未命名。 */
+export function titleOfTree(listState, labels, tree) {
+	if (tree === undefined || tree === null) return '未命名树'
+	const label = labels === undefined || labels === null ? '' : labels[tree.key]
+	if (typeof label === 'string' && label.trim() !== '') return label.trim()
+	const summary = sessionFieldsOf(listState, tree.defaultSessionId).summary || sessionFieldsOf(listState, tree.rootSessionId).summary
+	if (summary !== '') return summary
+	return mainTitleOfTree(listState, tree) || '未命名树'
+}
+
+/** 这棵树里有没有在跑的、有没有跑完没读的。 */
+export function statusOfTree(listState, tree) {
+	const ids = Array.isArray(tree === undefined || tree === null ? undefined : tree.sessions) ? tree.sessions : []
+	let running = false
+	let unread = false
+	for (const id of ids) {
+		const item = sessionFieldsOf(listState, id)
+		if (item.running) running = true
+		if (item.completed) unread = true
+	}
+	return { running, unread }
+}
+
+/**
+ * 森林卡片的输入指纹。**纯函数**。
+ *
+ * ⚠️ 这张表覆盖的是"卡片结果依赖的全部输入"，**包括派生出来的树级字段**。
+ *    第一版只收了 `graph.allTrees` 的 key/rootSessionId/defaultSessionId，于是这三类
+ *    改动会命中旧缓存（评审实测过，`sameRef === true` 但内容是旧的）：
+ *      · 另一棵树**唯一一轮被撤回** → `forestTrees` 判 `navigable=false`，卡片该消失；
+ *      · 另一棵树的 `parentId` 改指向当前树 → 两棵树该并成一棵；
+ *      · 另一棵树的首选会话该从 C2 退到 C1（`defaultSessionId` 变了）。
+ *    所以这里**直接把 `forestTrees(allSessions, groupOf)` 算一遍**（它只是分组 +
+ *    扫一遍 turns 的计数，比 `rootLabelsOf` 里每棵树一次 `Intl.Segmenter` 便宜得多），
+ *    把它的 `key/rootSessionId/defaultSessionId/navigable/navigableSessions/sessions/lastAt`
+ *    收进指纹；`graph.allTrees` 那边再收 `sessions/navigable/navigableSessions`。
+ *
+ * 滚动位置、悬停、当前轮次**一律不在里面** —— 那才是这条缓存的意义。
+ * @param input - 见 `forestCardsOf`
+ * @param forest - 已经算好的 `forestTrees(...)`（`forestCardsOf` 传进来复用，省一遍分组）
+ * @returns 指纹字符串
+ */
+export function forestKeyOf(input, forest) {
+	const one = input === undefined || input === null ? {} : input
+	const graph = one.graph === undefined || one.graph === null ? {} : one.graph
+	const trees = Array.isArray(graph.allTrees) ? graph.allTrees : []
+	const allSessions = Array.isArray(one.allSessions) ? one.allSessions : []
+	const tuned = one.tuned === undefined || one.tuned === null ? {} : one.tuned
+	const theme = one.theme === undefined || one.theme === null ? {} : one.theme
+	const listState = one.listState === undefined || one.listState === null ? {} : one.listState
+	const byId = listState.byId === undefined || listState.byId === null ? {} : listState.byId
+	const grouped = Array.isArray(forest) ? forest : forestTrees(allSessions, one.groupOf)
+	// ⚠️ `listStamp` 只看 updatedAt / running / completed，**不含标题**。卡片名字来自
+	//    会话标题与分支摘要，改个名不该等下一次 updatedAt 变化才生效 —— 这里单独带上。
+	const named = allSessions.map((session) => {
+		const item = session === undefined || session === null ? undefined : byId[session.id]
+		return item === undefined || item === null ? '' : `${item.title}${STAMP_ESC}${item.branchSummary}`
+	}).join(STAMP_SEP)
+	// 派生树：分组结果本身就吃 `parentId` 链、`groupOf`、以及"还有没有没被撤回的轮"。
+	const derived = grouped.map((tree) => [
+		tree.key,
+		tree.rootSessionId,
+		tree.defaultSessionId,
+		tree.navigable === false ? '0' : '1',
+		(tree.navigableSessions || []).join(','),
+		(tree.sessions || []).join(','),
+		tree.lastAt,
+	].map(escOf).join(':'))
+	return [
+		escOf(graph.treeKey === undefined ? '' : graph.treeKey),
+		escOf(one.current === undefined ? '' : one.current),
+		// buildGraph 给的树：`sessions / navigable / navigableSessions` 都会进卡片
+		trees.map((tree) => [tree.key, tree.rootSessionId, tree.defaultSessionId, tree.navigable === false ? '0' : '1', (tree.navigableSessions || []).join(','), (tree.sessions || []).join(',')].map(escOf).join(':')).join(STAMP_SEP),
+		derived.join(STAMP_SEP),
+		// 分组还要看 parentId 和轮次的 inherited/rewound/time（`forestTrees` 的输入）
+		allSessions.map((session) => {
+			if (session === undefined || session === null) return ''
+			const turns = Array.isArray(session.turns) ? session.turns : []
+			const live = turns.filter((turn) => turn !== undefined && turn !== null && turn.inherited !== true && turn.rewound !== true)
+			const latest = live.reduce((at, turn) => (Number.isFinite(turn.time) && turn.time > at ? turn.time : at), -1)
+			return [session.id, session.parentId, live.length, latest].map(escOf).join(':')
+		}).join(STAMP_SEP),
+		stampOf(one.groupOf),
+		listStamp(listState),
+		// ⚠️ 当前会话可能**不在** `listState.ids` 里（刚建、还没进列表），也可能**不在**
+		//    `allSessions` 里（首帧兜底卡）—— 这两种情况下卡的 title / running / completed
+		//    只从 `sessionFieldsOf(current)` 读得到，`listStamp` 与 `named` 都收不到。
+		escOf(stampOf(sessionFieldsOf(listState, one.current))),
+		named,
+		stampOf(one.labels),
+		stampOf(one.treeIcons),
+		stampOf(one.favIcons),
+		stampOf(one.treeSessions),
+		stampOf(one.favorites),
+		tuned.autoRootIcon === true ? '1' : '0',
+		escOf(tuned.autoRootIconChars === undefined ? '' : tuned.autoRootIconChars),
+		escOf(theme.treeRootShape === undefined ? '' : theme.treeRootShape),
+	].join(STAMP_SEP)
+}
+
+/** 单槽缓存：指纹 + 上一次的结果 + 命中计数（测试用）。 */
+let forestCache = { key: '', value: undefined, hits: 0, misses: 0 }
+
+/**
+ * 清掉森林缓存（测试 / 自诊断用；正常渲染不需要调）。
+ */
+export function resetForestCache() {
+	forestCache = { key: '', value: undefined, hits: 0, misses: 0 }
+}
+
+/**
+ * 缓存命中统计（测试与自诊断用）：`{hits, misses}`。
+ * @returns 命中 / 未命中次数
+ */
+export function forestCacheStats() {
+	return { hits: forestCache.hits, misses: forestCache.misses }
+}
+
+/**
+ * 按指纹缓存地算森林卡片。**指纹一样就返回同一个对象引用**。
+ * @param input - `{graph, current, allSessions, groupOf, listState, labels, treeIcons, favorites, favIcons, treeSessions, tuned, theme}`
+ * @returns `{source, iconTrees, titleByKey, manualRootLabels, labels, cards, metaByKey}`
+ */
+export function forestCardsOf(input) {
+	const one = input === undefined || input === null ? {} : input
+	// 分组只算一遍：指纹要用它的树级派生字段，建卡片也要用它。
+	const forest = forestTrees(Array.isArray(one.allSessions) ? one.allSessions : [], one.groupOf)
+	const key = forestKeyOf(one, forest)
+	if (forestCache.value !== undefined && forestCache.key === key) {
+		forestCache = { key, value: forestCache.value, hits: forestCache.hits + 1, misses: forestCache.misses }
+		return forestCache.value
+	}
+	const value = buildForestCards(one, forest)
+	forestCache = { key, value, hits: forestCache.hits, misses: forestCache.misses + 1 }
+	return value
+}
+
+/**
+ * 真正算一遍森林卡片（`forestCardsOf` 的未命中分支）。
+ * @param input - 同 `forestCardsOf`
+ * @param forest - 已经算好的 `forestTrees(...)`（省一遍分组）
+ * @returns 见 `forestCardsOf`
+ */
+function buildForestCards(input, forest) {
+	const one = input === undefined || input === null ? {} : input
+	const graph = one.graph === undefined || one.graph === null ? {} : one.graph
+	const current = one.current
+	const listState = one.listState === undefined || one.listState === null ? {} : one.listState
+	const labels = one.labels === undefined || one.labels === null ? {} : one.labels
+	const treeIcons = one.treeIcons === undefined || one.treeIcons === null ? {} : one.treeIcons
+	const favorites = one.favorites instanceof Set ? one.favorites : new Set()
+	const favIcons = one.favIcons === undefined || one.favIcons === null ? {} : one.favIcons
+	const treeSessions = one.treeSessions === undefined || one.treeSessions === null ? {} : one.treeSessions
+	const tuned = one.tuned === undefined || one.tuned === null ? {} : one.tuned
+	const theme = one.theme === undefined || one.theme === null ? {} : one.theme
+	const autoRootOn = tuned.autoRootIcon === true
+	const autoRootChars = tuned.autoRootIconChars === 1 || tuned.autoRootIconChars === 2 ? tuned.autoRootIconChars : 4
+
+	// 不能打开的树（剪开后只剩前缀的旧树）只保留标注，不放进森林列表。
+	// 当前树用 buildGraph 的 allTrees（带剪开 / 认领）；其余树只按归属键分组，
+	// 不能把它们塞进当前树的图里当隐藏分支。
+	const currentTreeMap = new Map((graph.allTrees || []).map((tree) => [tree.key, tree]))
+	const grouped = Array.isArray(forest) ? forest : forestTrees(Array.isArray(one.allSessions) ? one.allSessions : [], one.groupOf)
+	const source = grouped.map((tree) => currentTreeMap.get(tree.key) || tree)
+	for (const tree of graph.allTrees || []) if (!source.some((existing) => existing.key === tree.key)) source.push(tree)
+	// 根节点的自动标签：**按显示顺序整批算一次**，先到先得（autolabel.js 的 rootLabelsOf）。
+	// 一棵一棵算的话，后算的那棵不知道自己该让开谁 —— 顺序一换标签就会跳。
+	// 顺序和森林条 / 森林面板完全一致：都是 treeCards 的那个顺序。
+	const iconTrees = source.filter((tree) => tree.navigable !== false || tree.key === graph.treeKey)
+	// 当前树不在森林里（首帧 / 极端兜底）时补在最后，和下面 cards.push 的那张卡对齐。
+	if (!iconTrees.some((tree) => tree.key === graph.treeKey)) {
+		iconTrees.push({ key: graph.treeKey, rootSessionId: current, defaultSessionId: current })
+	}
+	const titleByKey = new Map(iconTrees.map((tree) => [tree.key, mainTitleOfTree(listState, tree)]))
+	// 手填的图标本身若是 1–3 个字的文字，也把这几个字占住：看起来一样就是一样糟。
+	// 全局 `char:` / `img:` 不参与抢占 —— 那是用户显式设的根节点外观，不该被自动逻辑改动。
+	const manualRootLabels = []
+	for (const tree of iconTrees) {
+		const own = treeIcons[tree.key]
+		if (typeof own !== 'string' || !own.startsWith(CUSTOM)) continue
+		const text = own.slice(CUSTOM.length).trim()
+		const count = graphemesOf(text).length
+		if (count >= 1 && count <= 3) manualRootLabels.push(text)
+	}
+	const rootLabels = rootLabelsOf(
+		iconTrees.map((tree) => tree.key),
+		(key) => titleByKey.get(key) || '',
+		{ chars: autoRootChars, taken: manualRootLabels },
+	)
+	// 自动标签只补“没手填过图标”的树；全局 Unicode / 图片也会在 rootIconOf 里挡住它。
+	const autoIconOf = (tree) => rootIconOf(mainTitleOfTree(listState, tree), {
+		own: treeIcons[tree.key],
+		auto: autoRootOn,
+		globalIcon: theme.treeRootShape,
+		label: rootLabels.get(tree.key),
+	})
+	const cards = source.filter((tree) => tree.navigable !== false || tree.key === graph.treeKey).map((tree) => {
+		const status = statusOfTree(listState, tree)
+		const preferred = treeSessions[tree.key]
+		const allowed = Array.isArray(tree.navigableSessions) ? tree.navigableSessions : tree.sessions
+		const defaultSessionId = typeof preferred === 'string' && Array.isArray(allowed) && allowed.includes(preferred)
+			? preferred
+			: tree.defaultSessionId
+		return Object.assign({}, tree, {
+			title: titleOfTree(listState, labels, tree),
+			// 自动首字也走 tree.icon，森林条 / 森林列表 / 顶端常驻图标都读这一份。
+			icon: autoIconOf(tree) || (favorites.has(tree.key) ? favIcons[tree.key] : ''),
+			pinned: favorites.has(tree.key),
+			currentTree: tree.key === graph.treeKey,
+			running: status.running,
+			unread: status.unread,
+			defaultSessionId,
+		})
+	})
+	if (!cards.some((tree) => tree.currentTree)) {
+		// 当前会话自己的状态（上面那条循环按 tree.sessions 汇总，这里只有一条会话）
+		const status = statusOfTree(listState, { sessions: [current] })
+		cards.push({
+			key: graph.treeKey,
+			rootSessionId: current,
+			sessions: [current],
+			defaultSessionId: current,
+			lastAt: 0,
+			title: labels[graph.treeKey] || sessionFieldsOf(listState, current).title || '当前树',
+			icon: autoIconOf({ key: graph.treeKey, rootSessionId: current, defaultSessionId: current }) || '',
+			pinned: favorites.has(graph.treeKey),
+			currentTree: true,
+			running: status.running,
+			unread: status.unread,
+		})
+	}
+	return {
+		source,
+		iconTrees,
+		titleByKey,
+		manualRootLabels,
+		labels: rootLabels,
+		cards,
+		metaByKey: new Map(cards.map((tree) => [tree.key, tree])),
+	}
+}
 
 /** 树本体。 */
 export function Rail(props) {
@@ -1000,27 +1309,17 @@ export function Rail(props) {
 	const phaseOf = (node) => (readAt.current.has(node.key) ? readPhase(readAt.current.get(node.key), Date.now()) : 'done')
 	// 森林层的树卡片：树归属键 + 标题 + 图标 + 状态。只消费 buildGraph 给的 allTrees，
 	// 不在渲染里重新分树（左右两侧 / 剪开树才不会各算一套）。
-	const sessionTitleOf = (id) => {
-		const item = listState.byId[id]
-		const title = item === undefined ? '' : item.title
-		return typeof title === 'string' ? title.trim() : ''
-	}
-	const sessionSummaryOf = (id) => {
-		const item = listState.byId[id]
-		const summary = item === undefined ? '' : item.branchSummary
-		return typeof summary === 'string' ? summary.trim() : ''
-	}
-	const treeTitleOf = (tree) => {
-		const label = labels[tree.key]
-		if (typeof label === 'string' && label.trim() !== '') return label.trim()
-		return sessionSummaryOf(tree.defaultSessionId) || sessionSummaryOf(tree.rootSessionId) || sessionTitleOf(tree.defaultSessionId) || sessionTitleOf(tree.rootSessionId) || '未命名树'
-	}
+	// ⚠️ 这一整块**按输入指纹缓存**（rail.js 顶部的 forestCardsOf）：滚动时当前轮次一变
+	//    导轨就重渲染，而树键 / 标题 / 手填图标 / 设置一个字都没变 —— 指纹一样就直接拿
+	//    上一次那个对象，不再重跑分组、`rootLabelsOf`（每棵树一次 `Intl.Segmenter`）和图标。
+	const forest = forestCardsOf({ graph, current, allSessions, groupOf: shape.groupOf, listState, labels, treeIcons, favorites, favIcons, treeSessions, tuned, theme })
+	const rootLabels = forest.labels
+	const treeCards = forest.cards
+	const treeMetaByKey = forest.metaByKey
 	// 主对话 = 这棵树的归属会话（剪开的树就是剪点那条），不是最近活跃的分支。
-	const mainTitleOf = (tree) => sessionTitleOf(tree.rootSessionId) || sessionTitleOf(tree.defaultSessionId)
+	const mainTitleOf = (tree) => mainTitleOfTree(listState, tree)
 	const autoRootOn = tuned.autoRootIcon === true
 	const autoRootChars = tuned.autoRootIconChars === 1 || tuned.autoRootIconChars === 2 ? tuned.autoRootIconChars : 4
-	// 两行徽章的字号（T18）：设置里 rootLabelSize 默认 12，档位 10 / 12 / 14。
-	// 不再是 round(点径 × 1.25)：14px 在真机上偏大，用户 2026-12-13 装机反馈过。
 	const rootLabelFontOf = () => {
 		const raw = Number.isFinite(tuned.rootLabelSize) ? tuned.rootLabelSize : 0
 		return raw > 0 ? raw : ROOT_LABEL_FONT
@@ -1031,89 +1330,6 @@ export function Rail(props) {
 	// 这里读 branchSummary，不读原生 session/title —— 后者是整棵子树的归纳名。
 	const spineNode = graph !== undefined && typeof graph.spineKey === 'string' ? graph.nodes.find((node) => node.key === graph.spineKey) : undefined
 	const spineTitle = spineNode === undefined ? '' : branchTitleOf(spineNode, tuned.summarySource)
-	const treeStatusOf = (tree) => {
-		const ids = Array.isArray(tree.sessions) ? tree.sessions : []
-		let running = false
-		let unread = false
-		for (const id of ids) {
-			const item = listState.byId[id]
-			if (item === undefined) continue
-			if (item.running === true) running = true
-			if (item.completed === true) unread = true
-		}
-		return { running, unread }
-	}
-	// 不能打开的树（剪开后只剩前缀的旧树）只保留标注，不放进森林列表。
-	// 当前树用 buildGraph 的 allTrees（带剪开 / 认领）；其余树只按归属键分组，
-	// 不能把它们塞进当前树的图里当隐藏分支。
-	const currentTreeMap = new Map((graph.allTrees || []).map((tree) => [tree.key, tree]))
-	const forestSource = forestTrees(allSessions, shape.groupOf).map((tree) => currentTreeMap.get(tree.key) || tree)
-	for (const tree of graph.allTrees || []) if (!forestSource.some((one) => one.key === tree.key)) forestSource.push(tree)
-	// 根节点的自动标签：**按显示顺序整批算一次**，先到先得（autolabel.js 的 rootLabelsOf）。
-	// 一棵一棵算的话，后算的那棵不知道自己该让开谁 —— 顺序一换标签就会跳。
-	// 顺序和森林条 / 森林面板完全一致：都是 treeCards 的那个顺序。
-	const forestIconTrees = forestSource.filter((tree) => tree.navigable !== false || tree.key === graph.treeKey)
-	// 当前树不在森林里（首帧 / 极端兜底）时补在最后，和下面 treeCards.push 的那张卡对齐。
-	if (!forestIconTrees.some((tree) => tree.key === graph.treeKey)) {
-		forestIconTrees.push({ key: graph.treeKey, rootSessionId: current, defaultSessionId: current })
-	}
-	const rootTitleByKey = new Map(forestIconTrees.map((tree) => [tree.key, mainTitleOf(tree)]))
-	// 手填的图标本身若是 1–3 个字的文字，也把这几个字占住：看起来一样就是一样糟。
-	// 全局 `char:` / `img:` 不参与抢占 —— 那是用户显式设的根节点外观，不该被自动逻辑改动。
-	const manualRootLabels = []
-	for (const tree of forestIconTrees) {
-		const own = treeIcons[tree.key]
-		if (typeof own !== 'string' || !own.startsWith(CUSTOM)) continue
-		const text = own.slice(CUSTOM.length).trim()
-		const count = graphemesOf(text).length
-		if (count >= 1 && count <= 3) manualRootLabels.push(text)
-	}
-	const rootLabels = rootLabelsOf(
-		forestIconTrees.map((tree) => tree.key),
-		(key) => rootTitleByKey.get(key) || '',
-		{ chars: autoRootChars, taken: manualRootLabels },
-	)
-	// 自动标签只补“没手填过图标”的树；全局 Unicode / 图片也会在 rootIconOf 里挡住它。
-	const autoIconOf = (tree) => rootIconOf(mainTitleOf(tree), {
-		own: treeIcons[tree.key],
-		auto: autoRootOn,
-		globalIcon: theme.treeRootShape,
-		label: rootLabels.get(tree.key),
-	})
-	const treeCards = forestSource.filter((tree) => tree.navigable !== false || tree.key === graph.treeKey).map((tree) => {
-		const status = treeStatusOf(tree)
-		const preferred = treeSessions[tree.key]
-		const allowed = Array.isArray(tree.navigableSessions) ? tree.navigableSessions : tree.sessions
-		const defaultSessionId = typeof preferred === 'string' && Array.isArray(allowed) && allowed.includes(preferred)
-			? preferred
-			: tree.defaultSessionId
-		return Object.assign({}, tree, {
-			title: treeTitleOf(tree),
-			// 自动首字也走 tree.icon，森林条 / 森林列表 / 顶端常驻图标都读这一份。
-			icon: autoIconOf(tree) || (favorites.has(tree.key) ? favIcons[tree.key] : ''),
-			pinned: favorites.has(tree.key),
-			currentTree: tree.key === graph.treeKey,
-			running: status.running,
-			unread: status.unread,
-			defaultSessionId,
-		})
-	})
-	if (!treeCards.some((tree) => tree.currentTree)) {
-		treeCards.push({
-			key: graph.treeKey,
-			rootSessionId: current,
-			sessions: [current],
-			defaultSessionId: current,
-			lastAt: 0,
-			title: labels[graph.treeKey] || sessionTitleOf(current) || '当前树',
-			icon: autoIconOf({ key: graph.treeKey, rootSessionId: current, defaultSessionId: current }) || '',
-			pinned: favorites.has(graph.treeKey),
-			currentTree: true,
-			running: listState.byId[current] !== undefined && listState.byId[current].running === true,
-			unread: listState.byId[current] !== undefined && listState.byId[current].completed === true,
-		})
-	}
-	const treeMetaByKey = new Map(treeCards.map((tree) => [tree.key, tree]))
 	// 根节点画什么图标：单树手填、自动标签、全局图标三层在这里汇合。
 	// 自动标签来自上面那张按 treeCards 顺序去重过的 Map（不在森林里的节点用标题单独算）。
 	// 只认 `node.root`，普通空节点不走这条路。
@@ -1852,27 +2068,31 @@ export function Rail(props) {
 		// 根节点的两行徽章（T18）：容器里的绝对定位浮层。
 		// ⚠️ 它不参与 spanFor / rowSlots / shrinkToLane / widestOf，也不走 glyphFit ——
 		//    一旦交给节点那条路，17px 的列宽就会把 41px 的框截成「…」（用户装机看到的那个 bug）。
-		// 热区就是整个字框，外扩 2px 容差：四个角都能点开这棵树。
+		// ⚠️ 它**不是可点区域**：整块 `pointer-events: none` 穿透，谁在底下就点谁。
+		//    点**根节点那个点**才打开这棵树（点击语义不变）。
 		const badge = node.root === true ? rootBadgeOf(rootIconOfNode(node), rootLabelFontOf()) : undefined
 		if (badge !== undefined) {
 			const hit = rootBadgeHit(badge)
 			const pad = hit.pad
 			const rowGap = Math.max(0, rowH - dotSize)
 			const badgeText = badge.lines.join('\n')
+			// ⚠️ 这是一块**浮层**，不是节点：`pointerEvents: 'none'` 让它整块可穿透。
+			//    它画在根节点上方（底边贴行上沿），既不改行高 / 列距，也不该替下面的东西
+			//    接鼠标 —— 否则盖住的邻居点不到，还会抢走根节点自己的悬停（提示卡 /
+			//    分支动作）。点击语义不变：点**根节点那个点**照样打开这棵树。
+			//    宽度由 `rootBadgeOf` 按**最宽那行**定死（px），两行永远不逐字折行。
 			parts.push(h('span', {
 				key: `badge${node.key}`,
 				'data-root-badge': '1',
+				// `title` 在没有 pointer-events 的元素上根本弹不出来（浮层整块穿透），
+				// 留着只会让人以为还有悬停提示。读屏走 aria-label。
 				'aria-label': badge.lines.join(' '),
-				title: badge.lines.join(' '),
-				onClick: go,
-				onDoubleClick: node.root === true ? rootDoubleNow : undefined,
-				onMouseEnter: () => { if (node.entry !== undefined) publishPanelFocus(node.key) },
 				style: Object.assign({
 					position: 'absolute',
 					left: `${x - badge.width / 2 - pad}px`,
-					// 底边 = 行上沿；pad 是热区容差
+					// 底边 = 行上沿；pad 是那圈 2px 容差（保持视觉位置不变）
 					top: `${rootBadgeTopOf(y, rowH, badge.height) - pad}px`,
-					cursor: 'pointer', pointerEvents: 'auto', zIndex: 4, textAlign: 'center',
+					zIndex: 4,
 				}, rootBadgeStyleOf(badge, hit, theme)),
 			}, badgeText))
 		}
