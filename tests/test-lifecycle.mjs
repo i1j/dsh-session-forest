@@ -124,6 +124,8 @@ function fakeClient(world, generation = 1) {
 	}
 	state.opened = [] // 谁被"打开"了：0.1.5 走 ctx.sessions.open，0.2 走 uiWorkspace.openSession
 	state.status = new Map([['s2', { running: false, completionUnread: true }]])
+	state.selection = { sessionId: 's1' }
+	state.selectionFans = new Set()
 	const scoped = {
 		effect,
 		slots,
@@ -132,7 +134,16 @@ function fakeClient(world, generation = 1) {
 		...(generation === 2
 			? {
 				configForms: { get: () => scope },
-				uiWorkspace: { openSession: (id) => state.opened.push(`ui:${id}`) },
+				uiWorkspace: {
+					openSession: (id) => state.opened.push(`ui:${id}`),
+					selection: {
+						getSnapshot: () => state.selection,
+						subscribe: (fn) => {
+							state.selectionFans.add(fn)
+							return () => state.selectionFans.delete(fn)
+						},
+					},
+				},
 				uiSession: { sessionStatus: { getSnapshot: () => state.status, subscribe: () => () => {} } },
 			}
 			: { settingsScope: { bind: () => scope } }),
@@ -324,9 +335,18 @@ console.log('用例 6：0.2 的宿主没有 settings.register —— 两半都�
 			check(JSON.stringify(client.state.opened) === '["ui:s1"]', `0.2 宿主上开会话该走 uiWorkspace.openSession，实际 ${JSON.stringify(client.state.opened)}`)
 			const status = api.status.getSnapshot()
 			check(status instanceof Map && status.get('s2').completionUnread === true, '0.2 宿主的状态表没转发到 api.status')
+			// 0.3 起主视图选择以 uiWorkspace.selection 为准：它领先于会话列表时也要能拿到当前会话
+			check(api.selection !== undefined && api.selection.getSnapshot() === client.state.selection, 'uiWorkspace.selection 没转发到 api.selection')
+			const seen = []
+			const off = api.selection.subscribe(() => seen.push(api.selection.getSnapshot().sessionId))
+			client.state.selection = { sessionId: 's3' }
+			for (const fn of [...client.state.selectionFans]) fn()
+			check(JSON.stringify(seen) === '["s3"]', `selection 变了没通知订阅者：${JSON.stringify(seen)}`)
+			off()
 		}
 		client.dispose()
 		check(client.state.slots.size === 0, `0.2 宿主上停用后还剩 ${client.state.slots.size} 个 slot`)
+		check(client.state.selectionFans.size === 0, '停用后还订着 uiWorkspace.selection')
 
 		// 0.1.5 那条路也钉住：开会话走 sessions.open，状态表是空的
 		const old = fakeClient(world, 1)
@@ -335,6 +355,7 @@ console.log('用例 6：0.2 的宿主没有 settings.register —— 两半都�
 		await oldApi.open('s1')
 		check(JSON.stringify(old.state.opened) === '["sessions:s1"]', `0.1.5 宿主上开会话该走 sessions.open，实际 ${JSON.stringify(old.state.opened)}`)
 		check(oldApi.status.getSnapshot() === undefined, '0.1.5 宿主上没有状态表，api.status 该是 undefined')
+		check(oldApi.selection !== undefined && oldApi.selection.getSnapshot() === undefined, '0.1.5 宿主上没有 selection，api.selection 快照该是 undefined')
 		old.dispose()
 		console.log(`  host 7 个路由、不登记 namespace；Config ${fields.length} 个字段全 volatile；浏览器半挂 settings.section:${SETTINGS_NS}；开会话两代各走各的`)
 	}
@@ -347,13 +368,20 @@ console.log('用例 6：0.2 的宿主没有 settings.register —— 两半都�
 	check(pure.currentOf(fresh) === 'b', '0.2：retainedBy.mainView > 0 的那条才是当前会话')
 	check(pure.currentOf({ ids: ['a'], byId: { a: { retainedBy: { mainView: 0 } } } }) === undefined, 'mainView 为 0 不算当前')
 	check(pure.currentOf(undefined) === undefined, '没有快照就没有当前会话')
+	// 0.3：主视图选择本身就是当前会话，列表投影里找不到它也不能丢
+	check(pure.currentFromSelection({ sessionId: 'dim' }, { ids: ['a'], byId: { a: {} } }) === 'dim', '0.3：selection.sessionId 优先于列表推断')
+	check(pure.currentFromSelection({}, { ids: ['a'], byId: { a: { retainedBy: { mainView: 1 } } } }) === undefined, 'selection 服务存在但选择为空时不能再退回列表旧选择')
+	check(pure.currentFromSelection(undefined, { ids: ['a'], byId: { a: { retainedBy: { mainView: 1 } } } }) === 'a', '没有 selection 服务时仍走 0.2 的 retainedBy 推断')
+	const ws = { items: [{ workspaceId: 'w1', path: 'C:/repo', sessionIds: ['a', 'b'] }] }
+	check(pure.workspacePathOf(ws, 'b') === 'C:/repo', '列表滞后时要从工作区成员表拿到 cwd')
+	check(pure.workspacePathOf(ws, 'zz') === undefined && pure.workspacePathOf(undefined, 'a') === undefined, '查不到工作区就返回 undefined')
 	check(pure.withStatus(fresh, undefined) === fresh, '没有状态表时必须原样返回同一个对象（memo 靠引用）')
 	check(pure.withStatus(fresh, new Map()) === fresh, '空状态表也原样返回')
 	const merged = pure.withStatus(fresh, new Map([['a', { running: true }], ['b', { running: false, completionUnread: true }], ['zz', { completionUnread: true }]]))
 	check(merged !== fresh && merged.byId.a.running === true && merged.byId.b.completed === true && merged.byId.b.running === false, `状态表没并进列表项：${JSON.stringify(merged.byId)}`)
 	check(merged.byId.c === fresh.byId.c && fresh.byId.b.completed === undefined, '没在状态表里的项要原样保留，且不许改传进来的快照')
 	check(pure.withStatus(merged, new Map([['b', { running: false, completionUnread: false }]])).byId.b.completed === undefined, '读过之后 completed 要摘掉')
-	console.log('  currentOf / withStatus：两代快照都认，状态表按宿主的 running ?? 列表项 合并')
+	console.log('  currentOf / currentFromSelection / workspacePathOf / withStatus：两代快照与 0.3 主视图选择都认')
 }
 
 report()

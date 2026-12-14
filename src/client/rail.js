@@ -5,7 +5,7 @@ import { h, portal, react } from './runtime.js'
 import { BAND, C, OUTLINES_REFRESH_EVENT, Z } from './const.js'
 import { warn } from './net.js'
 import { readFavColors, readFavIcons, readFavorites, readLabels, readRecentChars, readRecentTrees, readTreeIcons, readTreeSessions, writeFavColor, writeFavIcon, writeFavorite, writeLabel, writeRecentTree, writeTreeIcon, writeTreeSession } from './labels.js'
-import { branchAction, breaksTopic, compressionStateOf, conversationOf, currentOf, cutPointOf, cutSet, escapeFrom, forkBlockedWhy, forkCutSeq, indexOf, isFocusedNode, isRootKey, jumpTarget, keyOf, mergeTargets, shapeOps, treeOf, treeOfSession, visibleTree, withStatus, workspaceOf } from './tree.js'
+import { branchAction, breaksTopic, compressionStateOf, conversationOf, currentFromSelection, cutPointOf, cutSet, escapeFrom, forkBlockedWhy, forkCutSeq, indexOf, isFocusedNode, isRootKey, jumpTarget, keyOf, mergeTargets, shapeOps, treeOf, treeOfSession, visibleTree, withStatus, workspaceOf, workspacePathOf } from './tree.js'
 import { branchSpanOf, buildGraph, forestTrees, orderForestQuick } from './graph.js'
 import { installDiagnostics } from './diagnose.js'
 import { anchorNode } from './elide.js'
@@ -656,6 +656,7 @@ export function Rail(props) {
 	const statuses = useObservable(api.status)
 	const listState = react.useMemo(() => withStatus(rawList, statuses), [rawList, statuses])
 	const workspaceState = useObservable(api.workspaces)
+	const selection = useObservable(api.selection)
 	const box = useChatBox()
 	// 导轨的可用高度要扣掉「回到底部」按钮那一截：下缘齐着按钮上缘。带子 / 右缘 / 拖动条仍按原 box 算。
 	const railBox = withBottomReserve(box, measureJumpReserve(document))
@@ -687,8 +688,10 @@ export function Rail(props) {
 	const dotBase = dotPxOf(tuned)
 	const laneSpacing = laneSpacingOf(tuned)
 	const iconSizeFor = (state) => iconSizeOf(tuned, state)
-	// 0.1.5 直接给 current，0.2 要从列表项的 retainedBy 里找（tree.js 的 currentOf）
-	const current = currentOf(listState)
+	// 0.1.5 直接给 current，0.2 要从列表项的 retainedBy 里找（tree.js 的 currentOf）。
+	// 0.3 的 `uiWorkspace.selection` 是主视图选择本身：它可能已经切到新会话，而列表投影
+	// 还没来得及把那条会话带进来 —— 有它就优先用它，没有才退回列表推断。
+	const current = currentFromSelection(selection, listState)
 	// 最后一次点击的节点；和 activeTurn 各自表达"点过哪里"和"现在看到哪里"。
 	// 不按会话清空：点跨会话节点后，目标树里同名 key 还在，热点要能跟着过去。
 	const [hotspot, setHotspot] = react.useState(null)
@@ -862,7 +865,9 @@ export function Rail(props) {
 	// 鼠标下的卡片 key：rail 只给这一个节点画环，不重新发布整列卡片。
 	const [panelHoverKey, setPanelHoverKey] = react.useState(undefined)
 	react.useEffect(() => subscribePanelHover(setPanelHoverKey), [])
-	const cwd = current && listState.byId[current] ? listState.byId[current].cwd : undefined
+	const cwd = current && listState.byId[current] && typeof listState.byId[current].cwd === 'string'
+		? listState.byId[current].cwd
+		: workspacePathOf(workspaceState, current)
 	// 点击跳转钉住的那一轮只在本会话里有意义：换了会话就解钉。
 	// （jump 自己也会换会话：它是 open 之后隔了 loadThrough + 60ms 才钉，这条效果早就跑完了，不会把它解掉。）
 	react.useEffect(() => unpinActiveTurn(), [current])
@@ -1131,7 +1136,14 @@ export function Rail(props) {
 	// 左侧会话列表按会话森林折叠（sidebar.js）。放在下面那个早退**之前**：
 	// 不在会话界面（设置页 / 全局面板）时左边的列表照样在，照样要折。
 	// shape 用 Rail 手里的（改树形的回显也在里面）；还没开任何会话时它是 undefined，钩子自己拉。
-	useSidebarFold(listState, echo || (outlines && outlines.shape) || undefined, tuned.sidebarFold !== false, (workspaceState && workspaceState.archivedSessionIds) || [])
+	useSidebarFold(
+		listState,
+		echo || (outlines && outlines.shape) || undefined,
+		tuned.sidebarFold !== false,
+		(workspaceState && workspaceState.archivedSessionIds) || [],
+		current,
+		selection !== undefined && selection !== null,
+	)
 	react.useEffect(() => { publishPanelState(panelLive.current) }, [current, outlines, activeTurn, browse, browseKey, scrollRow, wheelMode, windowRows, rowHeight, box, tick, tuned])
 	// 新的一问一答产生后，导航足迹归零。这个 effect 必须在下面的早退之前调用；
 	// 用大纲里当前会话最后一轮做戳，不再依赖 picked（它在早退之后才成立）。

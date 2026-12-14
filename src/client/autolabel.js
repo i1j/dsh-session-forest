@@ -105,6 +105,31 @@ const VERB_TRY_MAX = 3
 const CJK_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/
 
 /**
+ * 复用的 grapheme 分段器。
+ *
+ * `Intl.Segmenter` 的构造很贵，而四字选词会把同一个标题反复切很多次
+ * （每个位置 × 每张词表）。以前每次 `graphemesOf` 都 new 一个，单标题 4 字模式
+ * 要构造上千个分段器，滚动重算时直接卡住主线程。构造器本身变了（测试替换 /
+ * 环境换了 Intl）才重建。
+ */
+let segmenterCtor
+let segmenter
+
+/**
+ * 取当前 Intl 的 grapheme 分段器；没有可用 Segmenter 时给 undefined。
+ * @returns Segmenter | undefined
+ */
+function segmenterOf() {
+	if (typeof Intl === 'undefined' || typeof Intl.Segmenter !== 'function') return undefined
+	if (segmenter === undefined || segmenterCtor !== Intl.Segmenter) {
+		const made = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+		segmenterCtor = Intl.Segmenter
+		segmenter = made
+	}
+	return segmenter
+}
+
+/**
  * 把一段文字切成用户眼里的"一个字"。
  *
  * 用 `Intl.Segmenter` 而不是 `[...text]`：ZWJ 组合 emoji、带变体选择符的符号按码点切会剩半个。
@@ -116,9 +141,8 @@ export function graphemesOf(text) {
 	const raw = String(text === undefined || text === null ? '' : text)
 	if (raw === '') return []
 	try {
-		if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
-			return [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(raw)].map((one) => one.segment)
-		}
+		const seg = segmenterOf()
+		if (seg !== undefined) return [...seg.segment(raw)].map((one) => one.segment)
 	} catch {
 		/* 老环境 / 被裁掉的 Intl：下面按码点兜底 */
 	}
@@ -193,6 +217,23 @@ function stripCourtesy(parts) {
 	return at === 0 ? parts : parts.slice(at)
 }
 
+/** 每张固定词表只切一次 grapheme（WeakMap 跟着数组对象走，测试替换词表也不会串）。 */
+const WORD_SPANS = new WeakMap()
+
+/**
+ * 取一张词表每项的 grapheme 数组。
+ * @param table - 模块里的常量词表
+ * @returns 与词表等长的 grapheme 数组列表
+ */
+function spansOf(table) {
+	let spans = WORD_SPANS.get(table)
+	if (spans === undefined) {
+		spans = table.map((word) => graphemesOf(word))
+		WORD_SPANS.set(table, spans)
+	}
+	return spans
+}
+
 /**
  * 一张词表从某个位置起最长能命中几个 grapheme。
  * @param parts - 已经切好的 grapheme 数组
@@ -202,10 +243,18 @@ function stripCourtesy(parts) {
  */
 function wordAt(parts, at, table) {
 	let best = 0
-	for (const word of table) {
-		const span = graphemesOf(word)
+	const spans = spansOf(table)
+	for (let index = 0; index < table.length; index += 1) {
+		const span = spans[index]
 		if (span.length === 0 || span.length <= best || at + span.length > parts.length) continue
-		if (parts.slice(at, at + span.length).join('') === word) best = span.length
+		let same = true
+		for (let offset = 0; offset < span.length; offset += 1) {
+			if (parts[at + offset] !== span[offset]) {
+				same = false
+				break
+			}
+		}
+		if (same) best = span.length
 	}
 	return best
 }

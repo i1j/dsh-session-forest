@@ -1221,6 +1221,22 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
+		 * 当前会话 id：宿主直接给了主视图选择（0.2 的 `uiWorkspace.selection` / 0.3 的同一服务）就用它，
+		 * 没有这个服务（0.1.5）才从列表推断。
+		 *
+		 * 为什么不总看列表：0.3 里选中一个还没进列表投影（或投影暂时缺那一项）的会话时，
+		 * `selection.sessionId` 已经是它，而 `byId` 里找不到；只认列表会让整条导轨静默消失。
+		 * 反过来，服务在但选择为空时就是真的没有当前会话，不许退回列表里的旧选择。
+		 * @param selection - `uiWorkspace.selection` 快照；0.1.5 上是 undefined
+		 * @param listState - `ctx.sessions.list` 的快照
+		 * @returns 会话 id；没有当前会话就 undefined
+		 */
+		function currentFromSelection(selection, listState) {
+			if (selection === undefined || selection === null) return currentOf(listState)
+			return typeof selection.sessionId === 'string' && selection.sessionId !== '' ? selection.sessionId : undefined
+		}
+
+		/**
 		 * 把 0.2 的状态表并进列表项：有表就按表填 `running` / `completed`，没有原样返回。
 		 * @param listState - `ctx.sessions.list` 的快照
 		 * @param statuses - `uiSession.sessionStatus` 的快照（Map），0.1.5 上是 undefined
@@ -1464,6 +1480,20 @@ window.__ModuleLoader__.load({
 		function workspaceOf(state, sessionId) {
 			const hit = ((state && state.items) || []).find((item) => (item.sessionIds || []).includes(sessionId))
 			return hit === undefined ? undefined : hit.workspaceId
+		}
+
+		/**
+		 * 某个会话所属工作区的目录路径。
+		 *
+		 * 列表项偶尔还缺当前会话（见 `currentFromSelection`），但 `workspaces` 快照的成员表已经认得它；
+		 * 这时用这里拿 cwd 去拉 `/outlines`，导轨不会因为列表滞后而空着。
+		 * @param state - `ctx.workspaces` 的快照 `{items}`
+		 * @param sessionId - 会话 id
+		 * @returns 工作区路径；查不到或不是字符串就 undefined
+		 */
+		function workspacePathOf(state, sessionId) {
+			const hit = ((state && state.items) || []).find((item) => (item.sessionIds || []).includes(sessionId))
+			return hit !== undefined && typeof hit.path === 'string' && hit.path !== '' ? hit.path : undefined
 		}
 
 		/**
@@ -5653,9 +5683,15 @@ window.__ModuleLoader__.load({
 		 * 用户不贴在底部时才出现。导轨以前一路画到聊天区底边，最后一两轮会被这个按钮压住 ——
 		 * 现在把它的高度从导轨的可用高度里扣掉，导轨下缘正好齐着按钮上缘。
 		 *
-		 * 两个数都得从**按钮的实时位置**来，不能写死：
+		 * 两个数都得从**输入区的实时位置**来，不能写死：
 		 *   · 字体 / 缩放 / 移动端会让按钮尺寸变；
 		 *   · 按钮在贴底时根本不渲染，这时只能退回一个常量（见 JUMP_RESERVE）。
+		 *
+		 * ⚠️ 不能直接量「滚动容器底边 − 按钮上边」：滚动容器的底边在视口底部，而按钮
+		 * 浮在输入区上方（槽的 bottom = 输入区高度 + 16px），两者相减会把整段输入区高度
+		 * 也扣进导轨。那个值只在按钮可见时出现，于是每滚一下按钮一显一隐，导轨就缩放并
+		 * 重新居中，整棵树上下跳一百多像素。按钮上边恒定在「输入区顶边 − JUMP_RESERVE」，
+		 * 所以以输入区顶边为锚、无论按钮是否渲染都用同一个值。
 		 *
 		 * @module rail-bottom
 		 */
@@ -5663,17 +5699,21 @@ window.__ModuleLoader__.load({
 		/**
 		 * 拿不到按钮时预留的高度（像素）。
 		 *
-		 * 宿主的槽 `[class*="_toBottomSlot"]` 是 `position:absolute; bottom:16px`，
-		 * 按钮本身 `margin-top:-34px`、高约 34px —— 两者相加就是按钮上缘到容器底边的距离。
+		 * 宿主的槽 `[class*="_toBottomSlot"]` 是 `position: sticky; bottom: 输入区高度 + 16px`，
+		 * 按钮本身 `margin-top:-34px`、高约 34px —— 16 + 34 就是按钮上缘到输入区顶边的距离。
 		 * 改宿主版本时先量一遍再改这个数。
 		 */
 		const JUMP_RESERVE = 50
 
 		/**
-		 * 量出「聊天容器底边 → 回到底部按钮上边」的距离。
+		 * 量出「聊天容器底边 → 回到底部按钮上边」应当扣掉的高度。
 		 *
-		 * 任一步拿不到（没有 document、没有滚动容器、按钮没渲染、没有 getBoundingClientRect、
-		 * 量出非有限或 <= 0 的值、抛异常）都退回 {@link JUMP_RESERVE}：这条链上任何一环缺席都不该把树画歪。
+		 * 以输入区（`[data-composer-seat]`）的顶边为锚：`容器底边 − 输入区顶边 + JUMP_RESERVE`。
+		 * 这个值在按钮显隐之间不变，所以按钮出现不会让导轨跳动；输入区变高时按钮本身也会
+		 * 跟着上移，导轨下缘跟着让位。
+		 *
+		 * 拿不到输入区时退回旧办法（量按钮上边）；连按钮也没有 / 量出非有限值 / 抛异常就退回
+		 * {@link JUMP_RESERVE}：这条链上任何一环缺席都不该把树画歪。
 		 *
 		 * @param doc - 宿主文档（浏览器里传 `document`；测试里传假对象）
 		 * @returns 要预留的像素数，永远是正数
@@ -5683,13 +5723,19 @@ window.__ModuleLoader__.load({
 				if (doc === undefined || doc === null || typeof doc.querySelector !== 'function') return JUMP_RESERVE
 				const scroll = doc.querySelector('[data-conversation-scroll]')
 				if (scroll === null || scroll === undefined || typeof scroll.querySelector !== 'function') return JUMP_RESERVE
+				if (typeof scroll.getBoundingClientRect !== 'function') return JUMP_RESERVE
+				const bottom = scroll.getBoundingClientRect().bottom
+				if (!Number.isFinite(bottom)) return JUMP_RESERVE
+				const composer = scroll.querySelector('[data-composer-seat]')
+				if (composer !== null && composer !== undefined && typeof composer.getBoundingClientRect === 'function') {
+					const seatTop = composer.getBoundingClientRect().top
+					const fromSeat = bottom - seatTop + JUMP_RESERVE
+					if (Number.isFinite(fromSeat) && fromSeat >= JUMP_RESERVE) return fromSeat
+				}
 				// 类名带哈希前缀（V4vHZW_toBottom），只能按子串找；槽 toBottomSlot 不匹配这个选择器。
 				const button = scroll.querySelector('button[class*="_toBottom"]')
-				if (button === null || button === undefined) return JUMP_RESERVE
-				if (typeof scroll.getBoundingClientRect !== 'function' || typeof button.getBoundingClientRect !== 'function') return JUMP_RESERVE
-				const bottom = scroll.getBoundingClientRect().bottom
-				const top = button.getBoundingClientRect().top
-				const reserve = bottom - top
+				if (button === null || button === undefined || typeof button.getBoundingClientRect !== 'function') return JUMP_RESERVE
+				const reserve = bottom - button.getBoundingClientRect().top
 				if (!Number.isFinite(reserve) || reserve <= 0) return JUMP_RESERVE
 				return reserve
 			} catch (error) {
@@ -5994,21 +6040,58 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
+		 * 从宿主轮次导轨（TurnNavigator）的 CSS 文本里认出它带哈希的类名前缀。
+		 *
+		 * 0.3.0-rc.2 起宿主内置样式表改用 `data-path` 挂载，不再是 `data-plugin-css`；
+		 * 而且类名本身仍是构建哈希。认 `--turn-rail-band` 这个只属于轮次导轨的自定义属性，
+		 * 既不依赖样式标签属性，也不依赖哈希值。
+		 * @param cssText - 样式表文本
+		 * @returns 类名前缀（如 `SNx2jG`）；不是轮次导轨或读不到就空串
+		 */
+		function nativeRailCssOf(cssText) {
+			const text = String(cssText === undefined || cssText === null ? '' : cssText)
+			if (!text.includes('--turn-rail-band')) return ''
+			const matched = /\.([A-Za-z0-9_-]+)_slot\b/.exec(text)
+			return matched === null ? '' : matched[1]
+		}
+
+		/**
 		 * 藏掉宿主自带的轮次导轨（否则两条叠一起谁也看不清）。
-		 * 类名带构建哈希，所以从它自己注入的 <style data-plugin-css> 里正则出前缀。
+		 *
+		 * 宿主的样式表可能比 Rail 挂得晚（尤其是按需加载的聊天页），所以第一次找不到时
+		 * 盯着 `<head>`，等它注入后再补上隐藏规则；卸载时把观察器和自己注入的样式一起摘掉。
 		 * @returns 卸载函数
 		 */
 		function hideNativeRail() {
 			try {
-				const source = document.querySelector('style[data-plugin-css*="TurnNavigator.module.css"]')
-				if (source === null) return () => {}
-				const matched = /\.([A-Za-z0-9]+)_slot\b/.exec(source.textContent || '')
-				if (matched === null) return () => {}
-				const tag = document.createElement('style')
-				tag.dataset.dshTree = 'hide-native-rail'
-				tag.textContent = `.${matched[1]}_slot{display:none !important}`
-				document.head.appendChild(tag)
-				return () => tag.remove()
+				let injected
+				let observer
+				const attach = () => {
+					if (injected !== undefined) return
+					let prefix = ''
+					for (const source of document.querySelectorAll('style')) {
+						prefix = nativeRailCssOf(source.textContent || '')
+						if (prefix !== '') break
+					}
+					if (prefix === '') return
+					if (observer !== undefined) {
+						observer.disconnect()
+						observer = undefined
+					}
+					injected = document.createElement('style')
+					injected.dataset.dshTree = 'hide-native-rail'
+					injected.textContent = `.${prefix}_slot{display:none !important}`
+					document.head.appendChild(injected)
+				}
+				attach()
+				if (injected === undefined && typeof MutationObserver !== 'undefined') {
+					observer = new MutationObserver(attach)
+					observer.observe(document.head, { childList: true, subtree: true, characterData: true })
+				}
+				return () => {
+					if (observer !== undefined) observer.disconnect()
+					if (injected !== undefined) injected.remove()
+				}
 			} catch {
 				return () => {}
 			}
@@ -7273,8 +7356,10 @@ window.__ModuleLoader__.load({
 		 * @param shape - Rail 手里的 `shape.json`（改树形的回显也在里面）；没有就自己拉
 		 * @param enabled - 设置里开着吗
 		 * @param archived - 归档集（`ctx.workspaces` 快照的 archivedSessionIds）：归档的不算树的成员
+		 * @param selected - 宿主主视图选择给出的当前会话（0.3 的 `uiWorkspace.selection`）
+		 * @param selectionKnown - 调用方已经拿到 selection（即便它是空的也不许退回列表推断）
 		 */
-		function useSidebarFold(listState, shape, enabled, archived) {
+		function useSidebarFold(listState, shape, enabled, archived, selected, selectionKnown) {
 			const [own, setOwn] = react.useState(undefined)
 			const [open, setOpen] = react.useState(readOpenTrees)
 			const live = shape || own
@@ -7313,7 +7398,7 @@ window.__ModuleLoader__.load({
 				}
 				return out
 			}, [sessions, heads])
-			const current = currentOf(listState) // 两代宿主的"当前会话"都认（tree.js）
+			const current = selectionKnown === true ? selected : currentFromSelection(undefined, listState) // 两代宿主的"当前会话"都认（tree.js）
 			const byId = (listState && listState.byId) || {}
 
 			// 用户刚摊开的树：成员被宿主收着的话，applyFold 替他按一下「还有 n 条」（按完划掉）
@@ -10376,6 +10461,31 @@ window.__ModuleLoader__.load({
 		const CJK_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/
 
 		/**
+		 * 复用的 grapheme 分段器。
+		 *
+		 * `Intl.Segmenter` 的构造很贵，而四字选词会把同一个标题反复切很多次
+		 * （每个位置 × 每张词表）。以前每次 `graphemesOf` 都 new 一个，单标题 4 字模式
+		 * 要构造上千个分段器，滚动重算时直接卡住主线程。构造器本身变了（测试替换 /
+		 * 环境换了 Intl）才重建。
+		 */
+		let segmenterCtor
+		let segmenter
+
+		/**
+		 * 取当前 Intl 的 grapheme 分段器；没有可用 Segmenter 时给 undefined。
+		 * @returns Segmenter | undefined
+		 */
+		function segmenterOf() {
+			if (typeof Intl === 'undefined' || typeof Intl.Segmenter !== 'function') return undefined
+			if (segmenter === undefined || segmenterCtor !== Intl.Segmenter) {
+				const made = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+				segmenterCtor = Intl.Segmenter
+				segmenter = made
+			}
+			return segmenter
+		}
+
+		/**
 		 * 把一段文字切成用户眼里的"一个字"。
 		 *
 		 * 用 `Intl.Segmenter` 而不是 `[...text]`：ZWJ 组合 emoji、带变体选择符的符号按码点切会剩半个。
@@ -10387,9 +10497,8 @@ window.__ModuleLoader__.load({
 			const raw = String(text === undefined || text === null ? '' : text)
 			if (raw === '') return []
 			try {
-				if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
-					return [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(raw)].map((one) => one.segment)
-				}
+				const seg = segmenterOf()
+				if (seg !== undefined) return [...seg.segment(raw)].map((one) => one.segment)
 			} catch {
 				/* 老环境 / 被裁掉的 Intl：下面按码点兜底 */
 			}
@@ -10464,6 +10573,23 @@ window.__ModuleLoader__.load({
 			return at === 0 ? parts : parts.slice(at)
 		}
 
+		/** 每张固定词表只切一次 grapheme（WeakMap 跟着数组对象走，测试替换词表也不会串）。 */
+		const WORD_SPANS = new WeakMap()
+
+		/**
+		 * 取一张词表每项的 grapheme 数组。
+		 * @param table - 模块里的常量词表
+		 * @returns 与词表等长的 grapheme 数组列表
+		 */
+		function spansOf(table) {
+			let spans = WORD_SPANS.get(table)
+			if (spans === undefined) {
+				spans = table.map((word) => graphemesOf(word))
+				WORD_SPANS.set(table, spans)
+			}
+			return spans
+		}
+
 		/**
 		 * 一张词表从某个位置起最长能命中几个 grapheme。
 		 * @param parts - 已经切好的 grapheme 数组
@@ -10473,10 +10599,18 @@ window.__ModuleLoader__.load({
 		 */
 		function wordAt(parts, at, table) {
 			let best = 0
-			for (const word of table) {
-				const span = graphemesOf(word)
+			const spans = spansOf(table)
+			for (let index = 0; index < table.length; index += 1) {
+				const span = spans[index]
 				if (span.length === 0 || span.length <= best || at + span.length > parts.length) continue
-				if (parts.slice(at, at + span.length).join('') === word) best = span.length
+				let same = true
+				for (let offset = 0; offset < span.length; offset += 1) {
+					if (parts[at + offset] !== span[offset]) {
+						same = false
+						break
+					}
+				}
+				if (same) best = span.length
 			}
 			return best
 		}
@@ -11444,6 +11578,7 @@ window.__ModuleLoader__.load({
 			const statuses = useObservable(api.status)
 			const listState = react.useMemo(() => withStatus(rawList, statuses), [rawList, statuses])
 			const workspaceState = useObservable(api.workspaces)
+			const selection = useObservable(api.selection)
 			const box = useChatBox()
 			// 导轨的可用高度要扣掉「回到底部」按钮那一截：下缘齐着按钮上缘。带子 / 右缘 / 拖动条仍按原 box 算。
 			const railBox = withBottomReserve(box, measureJumpReserve(document))
@@ -11475,8 +11610,10 @@ window.__ModuleLoader__.load({
 			const dotBase = dotPxOf(tuned)
 			const laneSpacing = laneSpacingOf(tuned)
 			const iconSizeFor = (state) => iconSizeOf(tuned, state)
-			// 0.1.5 直接给 current，0.2 要从列表项的 retainedBy 里找（tree.js 的 currentOf）
-			const current = currentOf(listState)
+			// 0.1.5 直接给 current，0.2 要从列表项的 retainedBy 里找（tree.js 的 currentOf）。
+			// 0.3 的 `uiWorkspace.selection` 是主视图选择本身：它可能已经切到新会话，而列表投影
+			// 还没来得及把那条会话带进来 —— 有它就优先用它，没有才退回列表推断。
+			const current = currentFromSelection(selection, listState)
 			// 最后一次点击的节点；和 activeTurn 各自表达"点过哪里"和"现在看到哪里"。
 			// 不按会话清空：点跨会话节点后，目标树里同名 key 还在，热点要能跟着过去。
 			const [hotspot, setHotspot] = react.useState(null)
@@ -11650,7 +11787,9 @@ window.__ModuleLoader__.load({
 			// 鼠标下的卡片 key：rail 只给这一个节点画环，不重新发布整列卡片。
 			const [panelHoverKey, setPanelHoverKey] = react.useState(undefined)
 			react.useEffect(() => subscribePanelHover(setPanelHoverKey), [])
-			const cwd = current && listState.byId[current] ? listState.byId[current].cwd : undefined
+			const cwd = current && listState.byId[current] && typeof listState.byId[current].cwd === 'string'
+				? listState.byId[current].cwd
+				: workspacePathOf(workspaceState, current)
 			// 点击跳转钉住的那一轮只在本会话里有意义：换了会话就解钉。
 			// （jump 自己也会换会话：它是 open 之后隔了 loadThrough + 60ms 才钉，这条效果早就跑完了，不会把它解掉。）
 			react.useEffect(() => unpinActiveTurn(), [current])
@@ -11919,7 +12058,14 @@ window.__ModuleLoader__.load({
 			// 左侧会话列表按会话森林折叠（sidebar.js）。放在下面那个早退**之前**：
 			// 不在会话界面（设置页 / 全局面板）时左边的列表照样在，照样要折。
 			// shape 用 Rail 手里的（改树形的回显也在里面）；还没开任何会话时它是 undefined，钩子自己拉。
-			useSidebarFold(listState, echo || (outlines && outlines.shape) || undefined, tuned.sidebarFold !== false, (workspaceState && workspaceState.archivedSessionIds) || [])
+			useSidebarFold(
+				listState,
+				echo || (outlines && outlines.shape) || undefined,
+				tuned.sidebarFold !== false,
+				(workspaceState && workspaceState.archivedSessionIds) || [],
+				current,
+				selection !== undefined && selection !== null,
+			)
 			react.useEffect(() => { publishPanelState(panelLive.current) }, [current, outlines, activeTurn, browse, browseKey, scrollRow, wheelMode, windowRows, rowHeight, box, tick, tuned])
 			// 新的一问一答产生后，导航足迹归零。这个 effect 必须在下面的早退之前调用；
 			// 用大纲里当前会话最后一轮做戳，不再依赖 picked（它在早退之后才成立）。
@@ -13499,6 +13645,8 @@ window.__ModuleLoader__.load({
 			reachFor, segments, branchBus, branchTop, edgeOrder, nodeAt, hoverNext, railLayout, railRight, railRoom, fitBand, shrinkToLane, trimRuns, MIN_RUN, cardAnchor, foldAnchor, CARD_GAP, rowSlots, boxShift, glyphShift,
 			// 版式上的共处：正文栏右缘在哪、聊天是不是被别的插件盖住了、容器里挂的是不是别的页签
 			contentRightOf, isCovered, otherViewShown, RAIL_MARK,
+			// 宿主自带轮次导轨的样式识别与隐藏（0.3 起样式标签改挂 data-path）
+			nativeRailCssOf, hideNativeRail,
 			// 指针：能不能悬停、手指戳一下算什么、WebKit 上必须补的那几条样式
 			tapNext, hasHover, overRail, watchViewport, TAPPABLE, NO_ZOOM,
 			// 撤回的重拉节奏；会话列表的指纹（0.2 宿主上 updatedAt 不跟回答走，得把 running 算进去）；跑完之后的补拉
@@ -13507,6 +13655,8 @@ window.__ModuleLoader__.load({
 			OUTLINES_CACHE_LIMIT, cachedOutlines, rememberOutlines, clearOutlinesCache,
 			// 现在看到的是第几轮：按位置挑，以及点击之后的钉住
 			pickActiveTurn, pinActiveTurn, unpinActiveTurn, pinnedTurn, settlePin, nudgePin, PIN_SLACK, PIN_SETTLE_MS,
+			// 当前会话：宿主主视图选择优先，列表推断兜底；列表滞后时从工作区成员表拿 cwd
+			currentFromSelection, workspacePathOf,
 			// 滚动的热路径：视口指纹（同样内容不许再 setState）、兜底轮询间隔
 			viewportKeyOf, ACTIVE_TURN_POLL_MS, CHAT_BOX_POLL_MS, frameCoalescer, subscribePin, pinActiveTurn, unpinActiveTurn,
 			// 森林层的树卡片：按输入指纹缓存，指纹一样就返回同一个对象引用
@@ -13573,15 +13723,27 @@ window.__ModuleLoader__.load({
 			// 打开会话是 `uiWorkspace.openSession`，跑完未读是 `uiSession.sessionStatus`。
 			// 这两个服务都用 `ctx.inject` 可选地接：0.1.5 没有它们，回调永远不跑，走老路。
 			// **认服务，不认版本号** —— 宿主哪天把这几样搬回来，这里一行都不用改。
-			const hosted = { open: undefined, status: undefined }
+			const hosted = { open: undefined, status: undefined, selection: undefined }
 			// 状态表的订阅者。Rail 装上时服务可能还没到，所以订阅先记在这儿，服务到了再接过去并通知一次。
 			const statusFans = new Set()
 			const tellStatusFans = () => {
 				for (const fn of [...statusFans]) fn()
 			}
+			// 当前会话的订阅者。0.3 宿主把主视图选择放在 `uiWorkspace.selection`，
+			// 它可能领先于（甚至暂时不在）`sessions.list` 快照里，不能只靠列表反推。
+			const selectionFans = new Set()
+			const tellSelectionFans = () => {
+				for (const fn of [...selectionFans]) fn()
+			}
 			try {
 				ctx.inject(['uiWorkspace'], (scoped) => {
 					hosted.open = (id) => scoped.uiWorkspace.openSession(id)
+					const selection = scoped.uiWorkspace.selection
+					if (selection !== undefined && selection !== null && typeof selection.getSnapshot === 'function' && typeof selection.subscribe === 'function') {
+						hosted.selection = selection
+						scoped.effect(() => selection.subscribe(tellSelectionFans), 'dsh-session-forest: 当前会话转发')
+						tellSelectionFans()
+					}
 				})
 				ctx.inject(['uiSession'], (scoped) => {
 					hosted.status = scoped.uiSession.sessionStatus
@@ -13611,6 +13773,18 @@ window.__ModuleLoader__.load({
 					subscribe: (fn) => {
 						statusFans.add(fn)
 						return () => statusFans.delete(fn)
+					},
+				},
+
+				/**
+				 * 宿主当前主视图的选择（0.2/0.3 的 `uiWorkspace.selection`，形如 `{sessionId?}`）。
+				 * 没有这个服务（0.1.5）时快照是 undefined，调用方退回 `currentOf(listState)`。
+				 */
+				selection: {
+					getSnapshot: () => (hosted.selection === undefined ? undefined : hosted.selection.getSnapshot()),
+					subscribe: (fn) => {
+						selectionFans.add(fn)
+						return () => selectionFans.delete(fn)
 					},
 				},
 

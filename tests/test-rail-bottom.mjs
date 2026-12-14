@@ -14,13 +14,22 @@ import { check, loadClient, report } from './test-kit.mjs'
 const { __pure } = await loadClient()
 const { measureJumpReserve, withBottomReserve, JUMP_RESERVE } = __pure
 
-// 假 doc：滚动容器有底边，里面的按钮有上边。不碰真 DOM。
-const fakeDoc = (containerBottom, buttonTop) => ({
-	querySelector: () => ({
-		querySelector: () => ({ getBoundingClientRect: () => ({ top: buttonTop }) }),
-		getBoundingClientRect: () => ({ bottom: containerBottom }),
-	}),
-})
+// 假 doc：滚动容器有底边；输入区 / 按钮按选择器分别给顶边。不碰真 DOM。
+const fakeDoc = (options = {}) => {
+	const scroll = {
+		getBoundingClientRect: () => ({ bottom: options.bottom }),
+		querySelector: (selector) => {
+			if (selector === '[data-composer-seat]') {
+				return options.seatTop === undefined ? null : { getBoundingClientRect: () => ({ top: options.seatTop }) }
+			}
+			if (typeof selector === 'string' && selector.includes('_toBottom')) {
+				return options.buttonTop === undefined ? null : { getBoundingClientRect: () => ({ top: options.buttonTop }) }
+			}
+			return null
+		},
+	}
+	return { querySelector: (selector) => (selector === '[data-conversation-scroll]' ? scroll : null) }
+}
 
 console.log('用例 1：拿不到东西时一律退回兜底常量')
 {
@@ -31,24 +40,27 @@ console.log('用例 1：拿不到东西时一律退回兜底常量')
 	check(measureJumpReserve({ querySelector: () => ({ querySelector: () => null }) }) === JUMP_RESERVE, '容器里没有按钮时没有退回兜底常量')
 }
 
-console.log('用例 2：按钮在时量「容器底边 - 按钮上边」')
+console.log('用例 2：以输入区顶边为锚，按钮显隐不改变预留高度')
 {
-	check(measureJumpReserve(fakeDoc(900, 850)) === 50, '底边 900 / 上边 850 没有量出 50')
-	check(measureJumpReserve(fakeDoc(1000, 880)) === 120, '底边 1000 / 上边 880 没有量出 120')
+	const withButton = measureJumpReserve(fakeDoc({ bottom: 800, seatTop: 670, buttonTop: 620 }))
+	const withoutButton = measureJumpReserve(fakeDoc({ bottom: 800, seatTop: 670 }))
+	check(withButton === 180, `底边 800 / 输入区顶边 670 该预留 130 + 50 = 180，实际 ${withButton}`)
+	check(withoutButton === withButton, `按钮消失后预留高度变了：${withButton} → ${withoutButton}`)
+	check(measureJumpReserve(fakeDoc({ bottom: 800, seatTop: 640, buttonTop: 590 })) === 210, '输入区变高后预留没有跟着变')
+	check(measureJumpReserve(fakeDoc({ bottom: 800, seatTop: 640 })) === 210, '输入区变高且按钮隐藏时预留没有跟着变')
 }
 
-console.log('用例 3：量出来不可用时退回兜底常量')
+console.log('用例 3：没有输入区时退回量按钮；量不出来就退回兜底常量')
 {
-	check(measureJumpReserve(fakeDoc(700, 900)) === JUMP_RESERVE, '按钮在容器下方（负数）没有退回兜底常量')
-	check(measureJumpReserve(fakeDoc(900, 900)) === JUMP_RESERVE, '量出 0 时没有退回兜底常量')
-	check(measureJumpReserve(fakeDoc(Number.NaN, 850)) === JUMP_RESERVE, '量出 NaN 时没有退回兜底常量')
+	check(measureJumpReserve(fakeDoc({ bottom: 900, buttonTop: 850 })) === 50, '没有输入区时按钮在位的兜底测量坏了')
+	check(measureJumpReserve(fakeDoc({ bottom: 1000, buttonTop: 880 })) === 120, '没有输入区时按钮兜底测量坏了')
+	check(measureJumpReserve(fakeDoc({ bottom: 700, buttonTop: 900 })) === JUMP_RESERVE, '按钮在容器下方（负数）没有退回兜底常量')
+	check(measureJumpReserve(fakeDoc({ bottom: 900, buttonTop: 900 })) === JUMP_RESERVE, '量出 0 时没有退回兜底常量')
+	check(measureJumpReserve(fakeDoc({ bottom: Number.NaN, seatTop: 670 })) === JUMP_RESERVE, '底边是 NaN 时没有退回兜底常量')
+	check(measureJumpReserve(fakeDoc({ bottom: Number.NaN, buttonTop: 850 })) === JUMP_RESERVE, '按钮兜底也量出 NaN 时没有退回兜底常量')
 	check(
 		measureJumpReserve({ querySelector: () => ({ querySelector: () => ({}), getBoundingClientRect: () => ({ bottom: 900 }) }) }) === JUMP_RESERVE,
 		'按钮没有 getBoundingClientRect 时没有退回兜底常量',
-	)
-	check(
-		measureJumpReserve({ querySelector: () => ({ querySelector: () => ({ getBoundingClientRect: () => ({ top: 850 }) }), getBoundingClientRect: () => ({ bottom: 900 }) }) }) === 50,
-		'容器与按钮都在时没有量出 50',
 	)
 }
 

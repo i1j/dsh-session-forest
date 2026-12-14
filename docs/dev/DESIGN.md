@@ -1168,6 +1168,20 @@ host 半用 `ctx.inject(['settings'], …)` 注册 namespace `dsh-session-forest
 订阅者，服务到了再接过去并通知一次。`withStatus` 没有状态表时**必须原样返回同一个对象**，
 否则 Rail 的 memo 每帧白刷。
 
+### 宿主 0.3：当前会话以 `uiWorkspace.selection` 为准
+
+0.3.0-rc.2 实测：切到一个会话后，`sessions.list` 的 `byId` 可能暂时没有它（`ids` 不列、
+`retainedBy` 也还是空），但 `uiWorkspace.selection.getSnapshot()` 已经是
+`{sessionId}`。Rail 若只从列表推 `currentOf`，会得到 `undefined` 并在早退处整条隐藏。
+
+- `apply.js` 把 `uiWorkspace.selection` 转发成 `api.selection`（转发器同 `api.status`），
+  停用时连同订阅一起释放。
+- `tree.js` 的 `currentFromSelection(selection, listState)`：有 selection 就只认
+  `selection.sessionId`（为空就是真的没有当前会话，不许退回列表旧值）；0.1.5 没有这个
+  服务才继续走 `currentOf(listState)`。Rail 和侧栏折叠共用它。
+- 列表项缺当前会话时，`workspacePathOf(workspaceState, current)` 从 `workspaces` 成员表
+  取工作区路径，拿它去拉 `/outlines`；不能因为列表滞后就停在 undefined。
+
 其余（`sessions.list` 的 `ids/byId`、`binding`、`fork({sessionId, atSeq})`、
 `create({workspaceId|cwd})`、`workspaces.list.archivedSessionIds`、`shell.overlay` 插槽、
 `[data-conversation-scroll]` / `[data-chat-turn]` 这些宿主 DOM 记号）两代一样，
@@ -1713,7 +1727,7 @@ conversation.beforeSubmit(sessionId, (submission) => { ... })
 
 根节点展开档还多一行「根节点图标」：左边是直接填字框（Unicode / 汉字），右边保留 CSS / Unicode / 图片候选按钮。填的值写进 `treeIcons`（按树归属键），空串交给自动首字 / 全局形状；中文输入法拼字落地后才写存储，且不挂 `maxLength`（理由同 `FavIconRow`）。
 
-设置卡里的 **自动采用主对话首字**（`autoRootIcon`，默认开）给没有单独设置图标的树补一个根节点图标。取值顺序是 **单树手填 > 全局根节点 Unicode / 图片 > 自动标签 > 全局根节点形状**；“主对话”指树归属会话 `rootSessionId`（剪开的树就是剪点那条），标题取宿主 `session/title`。纯函数 `rootIconOf` 钉住这个优先级，Rail 的根节点、森林条和树卡片共用同一份结果。
+设置卡里的 **自动采用主对话首字**（`autoRootIcon`，默认开；开关文案是 0.1.6 留下的历史叫法，实际控制整个自动标签）给没有单独设置图标的树补一个根节点图标。取值顺序是 **单树手填 > 全局根节点 Unicode / 图片 > 自动标签 > 全局根节点形状**；“主对话”指树归属会话 `rootSessionId`（剪开的树就是剪点那条），标题取宿主 `session/title`。纯函数 `rootIconOf` 钉住这个优先级，Rail 的根节点、森林条和树卡片共用同一份结果。
 
 **自动标签 = 四字两行（T15，2026-12-13）**。`autoRootIconChars`（1 | 2 | 4，默认 **4**）决定取几个字：4 走两行字框 `char2:动词|名词`（`|` 分行，每行最多 2 字），1 / 2 退回单行 `char:` 的老观感。选词全在 `src/client/autolabel.js`（纯函数）：先清洗（markdown / 代码块 / URL / 路径 / @提及 / 括号补充 / 标点 / 行首编号），再用一张动词表（`ROOT_VERBS`，最长匹配、位置越前越好）取动词，动词之后第一段实词（跳 `NOUN_SKIP_WORDS` 里的虚词）取前 2 个字当名词；动词后面没有实词时（「把宿主围栏**迁**到 0.3.0」），退到动词前面那段实词的开头 2 字，并剥掉「把 / 到」这类胶水字（`GLUE_WORDS`）—— 这是卡里第二个例子要求的，不是新的分词器。**不做词频打分**：宿主机没有分词器，2-gram 在中文里会切出「话森」这种半个词。降级链 4 → 3（2+1）→ 2（单行）→ 1。
 
@@ -1744,6 +1758,25 @@ conversation.beforeSubmit(sessionId, (submission) => { ... })
 以及每个会话的 `parentId` 与「存活轮数 + 最大 time」。漏掉它们，另一棵树被撤回 / 改父 / 首选会话失效时
 缓存会继续给旧卡片（多一棵点不开的树、点开一个已撤回的会话）——三种反例在 `test-hotpath.mjs` 用例 8 里钉着。
 撤回**不写任何 dsh 事件**，所以这里不能拿 revision 之类的现成戳子当指纹。
+
+**四字标签的分段器复用（2026-12-14）**：`autolabel.js` 的四字模式会为每个标题位置 × 词表项
+反复切 grapheme。`Intl.Segmenter` 的构造很贵，以前每次 `graphemesOf` 都 `new` 一个：
+Node 微基准里单标题 13.9ms（1045 次构造）、10 个标题 134ms（10931 次）、100 个标题 1540ms（13 万次）；
+而两字模式只要 1.3ms。现在 `graphemesOf` 复用同一个分段器（构造器换了才重建），固定词表的
+grapheme 数组也按词表对象缓存，逐字比较不再 slice+join。同一组 10 个标题 4 字模式降到 0.35ms，
+构造 1 次；`rootLabelsOf` 结果逐字不变（`test-root-label.mjs` 用例 18 钉住构造次数与选词结果）。
+⚠️ 卡片缓存只解决"输入没变时别重算"；缓存未命中（列表/标题/分支摘要/设置变化）时这次
+选词仍会跑，所以分段器必须复用。
+
+**回到底部按钮的让位锚点（2026-12-14）**：`rail-bottom.js` 以前量
+「滚动容器底边 − 按钮上边」。滚动容器底边在视口底部，而按钮浮在**输入区上方**
+（`toBottomSlot` 的 bottom = 输入区高度 + 16px，按钮自身高 34px），相减把整段输入区高度
+也算进了导轨预留。按钮贴底时不渲染、预留退回 50px；一滚动按钮出现、预留突然变成
+「输入区高度 + 50px」（实测 130px 输入区 → 50 变 180），导轨高度 642→512、整棵树
+上移 90px；滚回底部后宿主卸载按钮但导轨不重算，又保持缩小态，直到下一次重渲染再跳回。
+现在改为以 `[data-composer-seat]` 顶边为锚：`容器底边 − 输入区顶边 + JUMP_RESERVE`，
+按钮显隐时数值不变；输入区长高时按钮本身也上移，导轨下缘跟着输入区让位。没有输入区
+（旧宿主 / 测试）才退回量按钮上边，再不行退回 `JUMP_RESERVE`（`test-rail-bottom.mjs` 用例 2）。
 
 **视口指纹与兜底轮询（2026-12-14）**：`hooks.js` 的 `viewportKeyOf` 用「选中的轮次 + 容器上下沿半像素 + 可见集合」
 当指纹，指纹没变就不 `setState`；`frameCoalescer` 保证一帧最多排一次 rAF。兜底轮询 400ms → 1500ms，
@@ -2639,8 +2672,12 @@ Safari 的地址栏随滚动收起/展开、双指缩放，这两下都只动 **
 ### 和原生轮次导轨的关系
 
 原生那条只管当前会话的轮次，我们这条是它的超集，所以把原生那条藏掉
-（从它自己注入的 `<style data-plugin-css*="TurnNavigator.module.css">` 里正则出带哈希的类名前缀）。
-取不到就不藏 —— fail-open，宁可两条并存也不要整个导轨崩掉。
+。0.3.0 的实验宿主把内置 CSS module 挂在
+`<style data-plugin="…" data-path="src/client/chat/TurnNavigator.module.css">` 上，
+**没有** `data-plugin-css`；而且这张样式表可能比 Rail 挂得晚。`hideNativeRail` 现在扫
+`<style>` 文本，认轮次导轨独有的 `--turn-rail-band` 和 `_slot` 类名再注入隐藏规则；
+第一次找不到就盯 `<head>`，样式到了补上，卸载时观察器和注入的样式一起摘掉。
+始终取不到就不藏 —— fail-open，宁可两条并存也不要整个导轨崩掉。
 
 ### 左侧会话列表：一棵树一行
 

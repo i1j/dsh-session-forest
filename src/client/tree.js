@@ -80,6 +80,22 @@ export function currentOf(listState) {
 }
 
 /**
+ * 当前会话 id：宿主直接给了主视图选择（0.2 的 `uiWorkspace.selection` / 0.3 的同一服务）就用它，
+ * 没有这个服务（0.1.5）才从列表推断。
+ *
+ * 为什么不总看列表：0.3 里选中一个还没进列表投影（或投影暂时缺那一项）的会话时，
+ * `selection.sessionId` 已经是它，而 `byId` 里找不到；只认列表会让整条导轨静默消失。
+ * 反过来，服务在但选择为空时就是真的没有当前会话，不许退回列表里的旧选择。
+ * @param selection - `uiWorkspace.selection` 快照；0.1.5 上是 undefined
+ * @param listState - `ctx.sessions.list` 的快照
+ * @returns 会话 id；没有当前会话就 undefined
+ */
+export function currentFromSelection(selection, listState) {
+	if (selection === undefined || selection === null) return currentOf(listState)
+	return typeof selection.sessionId === 'string' && selection.sessionId !== '' ? selection.sessionId : undefined
+}
+
+/**
  * 把 0.2 的状态表并进列表项：有表就按表填 `running` / `completed`，没有原样返回。
  * @param listState - `ctx.sessions.list` 的快照
  * @param statuses - `uiSession.sessionStatus` 的快照（Map），0.1.5 上是 undefined
@@ -323,6 +339,20 @@ export function conversationOf(sessions, currentId, groupOf) {
 export function workspaceOf(state, sessionId) {
 	const hit = ((state && state.items) || []).find((item) => (item.sessionIds || []).includes(sessionId))
 	return hit === undefined ? undefined : hit.workspaceId
+}
+
+/**
+ * 某个会话所属工作区的目录路径。
+ *
+ * 列表项偶尔还缺当前会话（见 `currentFromSelection`），但 `workspaces` 快照的成员表已经认得它；
+ * 这时用这里拿 cwd 去拉 `/outlines`，导轨不会因为列表滞后而空着。
+ * @param state - `ctx.workspaces` 的快照 `{items}`
+ * @param sessionId - 会话 id
+ * @returns 工作区路径；查不到或不是字符串就 undefined
+ */
+export function workspacePathOf(state, sessionId) {
+	const hit = ((state && state.items) || []).find((item) => (item.sessionIds || []).includes(sessionId))
+	return hit !== undefined && typeof hit.path === 'string' && hit.path !== '' ? hit.path : undefined
 }
 
 /**

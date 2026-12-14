@@ -23,7 +23,7 @@
  */
 import { react } from './runtime.js'
 import { getJson, warn } from './net.js'
-import { currentOf } from './tree.js'
+import { currentFromSelection } from './tree.js'
 import { foldHeads, foldRows, nextOpen, readOpenTrees, writeOpenTrees } from './fold.js'
 
 /** 容器上的记号：`group`（工作区分组视图，行间距 2px）/ `flat`（"放在一个列表里"视图）。 */
@@ -406,8 +406,10 @@ export function applyFold(heads, open, byId, current, onToggle, trees, wantMore)
  * @param shape - Rail 手里的 `shape.json`（改树形的回显也在里面）；没有就自己拉
  * @param enabled - 设置里开着吗
  * @param archived - 归档集（`ctx.workspaces` 快照的 archivedSessionIds）：归档的不算树的成员
+ * @param selected - 宿主主视图选择给出的当前会话（0.3 的 `uiWorkspace.selection`）
+ * @param selectionKnown - 调用方已经拿到 selection（即便它是空的也不许退回列表推断）
  */
-export function useSidebarFold(listState, shape, enabled, archived) {
+export function useSidebarFold(listState, shape, enabled, archived, selected, selectionKnown) {
 	const [own, setOwn] = react.useState(undefined)
 	const [open, setOpen] = react.useState(readOpenTrees)
 	const live = shape || own
@@ -446,7 +448,7 @@ export function useSidebarFold(listState, shape, enabled, archived) {
 		}
 		return out
 	}, [sessions, heads])
-	const current = currentOf(listState) // 两代宿主的"当前会话"都认（tree.js）
+	const current = selectionKnown === true ? selected : currentFromSelection(undefined, listState) // 两代宿主的"当前会话"都认（tree.js）
 	const byId = (listState && listState.byId) || {}
 
 	// 用户刚摊开的树：成员被宿主收着的话，applyFold 替他按一下「还有 n 条」（按完划掉）

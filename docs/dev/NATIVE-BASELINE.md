@@ -481,3 +481,65 @@ index 注入和 `plugins/??dsh-session-forest/client.js&rev=…` 200 / 设置导
 宿主升级当天的现象（主管侧实测）：不带 cookie 的 curl 打路由得到宿主回的 `401 unauthorized`——
 准入已经在宿主那边生效；带 cookie 的请求是进了 handler 之后才被本插件自己的 503 挡住的，
 那段代码这一版已删。
+
+### 0.3.0-rc.2 复查（2026-12-14）
+
+桌面版升到 **0.3.0-rc.2**（实际落盘版本见升级记录；`--version` 与 asar 内
+`@deepseek-ai/dsh-desktop` 都是 rc.2）。把 rc.1 备份与 rc.2 的 asar 逐包对比：
+代码改动集中在 CUA 原生清理、cordis runner 的 API 目录和文档，插件用到的宿主接口没有变化：
+
+| 插件用到的 | 0.3.0-rc.2 状态 |
+|---|---|
+| `webServer.register({kind:'exact', auth:'required'})`、`webserver/authorize` | 未变；无 cookie 仍 401、来源/Host 不对仍 403 |
+| `sessionPersistence.list/open/read`、`agent/created` 载荷 | 未变 |
+| `sessions.fork({sessionId, atSeq, increaseTitle})` | 未变；`atSeq` 仍是精确包含式切点 |
+| 浏览器半 `sessions.list`、`binding`、`workspaces.archiveSession` | 未变 |
+| `uiWorkspace.openSession`、`uiWorkspace.selection`、`uiSession.sessionStatus` | 未变；`selection` 快照是 `{sessionId?}`，`sessionStatus` 仍是 `running / pendingInteraction / completionUnread` |
+| `shell.overlay`、`settings.section`、`configForms.get` | 未变 |
+| `[data-conversation-scroll]` / `[data-chat-turn]` / `[data-chat-flow]` / `[data-composer-seat]` | 都在 |
+| 宿主内置 CSS module（`TurnNavigator.module.css`） | 挂在 `<style data-plugin="…" data-path="…">` 上，**不是** `data-plugin-css`；构建哈希仍会变 |
+
+在隔离 `DSH_HOME` 里复制真实 desktop profile（含第三方插件，补齐内置包以便非 Electron CLI 解析）
+并链接工作区插件后实测，发现两处界面适配问题：
+
+1. **原生轮次导轨没被藏掉**：`hideNativeRail` 只找
+   `style[data-plugin-css*="TurnNavigator.module.css"]`，rc.1/rc.2 的内置样式表根本不用这个属性，
+   于是宿主梯子与森林并存；样式表若晚于 Rail 挂载，仅改选择器也仍会漏。现在改为扫 `<style>`
+   文本认 `--turn-rail-band` + `_slot` 类名，并在首次没找到时用 `MutationObserver` 盯 `<head>`，
+   卸载时一起清理（`tests/test-dsh030.mjs`）。
+2. **整条导轨在 0.3 桌面版不出现**：当前会话以 `uiWorkspace.selection.sessionId` 为准，
+   而 `sessions.list` 投影可能暂时不含它（实测 `byId` 没有 91ec 那条、`retainedBy` 也为空）。
+   Rail 和侧栏折叠原先只从列表推 `currentOf`，得到 `undefined` 后提前返回。现在
+   `api.selection` 转发 `uiWorkspace.selection`，`currentFromSelection` 优先用它；列表缺项时
+   用 `workspacePathOf` 从 `workspaces.items[].sessionIds` 找到 cwd 继续拉 `/outlines`
+   （`tests/test-lifecycle.mjs`）。
+
+验证：全量真实 profile 插件下 Rail 出现在聊天区右缘（1280×800 视口 `x=1180..1202`），
+`__dshTree()` 返回 5 个可见节点；隐藏样式为 `.SNx2jG_slot{display:none !important}`，
+计算样式 `display:none`；宿主日志没有本插件警告。`npm test` 39 个文件全过。
+
+### 0.1.15 装机记录（2026-12-14）
+
+上面复查时 desktop profile 装的还是 0.1.14 旧副本；当天已完成升级：
+
+- 用 `npm pack` 生成 `dsh-session-forest-0.1.15.tgz`（gitignore 忽略，不提交）。
+- profile 的 `package.json` 把 `dsh-session-forest` 从
+  `link:C:/Users/86177/dsh-workspace/dsh-session-forest` 改成
+  `file:C:/Users/86177/dsh-workspace/dsh-session-forest/dsh-session-forest-0.1.15.tgz`，
+  再用应用自带 pnpm 11.28.5 安装：
+
+  ```sh
+  "<DeepSeek Harness>/resources/runtime/primary-runtime/dependencies/node/bin/node.exe" \
+    "<DeepSeek Harness>/resources/runtime/primary-runtime/dependencies/pnpm/bin/pnpm.mjs" \
+    --dir "C:/Users/86177/.dsh/profiles/desktop" install --offline --ignore-scripts
+  ```
+
+  输出：`Packages: +1 -35`、`- dsh-session-forest 0.1.14`、`+ dsh-session-forest 0.1.15`；
+  `pnpm list dsh-session-forest --depth 0` 回显 `dsh-session-forest@0.1.15`。
+- 装后核对：`node_modules/dsh-session-forest/package.json` 版本 `0.1.15`；
+  `client.js` 的 SHA-256 `a576cfa8503563e5314c09370e97f8a2f73838113623226c4c6f55e5738f413d`
+  与工作区重建物一致；`index.js` 的 SHA-256 与 0.1.14 相同（本次升级只有浏览器半和文档变化，
+  host 进程无需重载新模块；页面刷新即可取到新的 `client.js`，下次重启应用也会自然加载）。
+- 回滚：把 `package.json` 的依赖改回旧 tarball
+  `file:C:/Users/86177/dsh-workspace/dsh-session-forest/dsh-session-forest-0.1.14.tgz`，
+  再执行同一条 `pnpm install --offline --ignore-scripts` 并刷新页面。

@@ -154,21 +154,58 @@ export async function backfillRecentWorkspaces(options = {}) {
 }
 
 /**
+ * 从宿主轮次导轨（TurnNavigator）的 CSS 文本里认出它带哈希的类名前缀。
+ *
+ * 0.3.0-rc.2 起宿主内置样式表改用 `data-path` 挂载，不再是 `data-plugin-css`；
+ * 而且类名本身仍是构建哈希。认 `--turn-rail-band` 这个只属于轮次导轨的自定义属性，
+ * 既不依赖样式标签属性，也不依赖哈希值。
+ * @param cssText - 样式表文本
+ * @returns 类名前缀（如 `SNx2jG`）；不是轮次导轨或读不到就空串
+ */
+export function nativeRailCssOf(cssText) {
+	const text = String(cssText === undefined || cssText === null ? '' : cssText)
+	if (!text.includes('--turn-rail-band')) return ''
+	const matched = /\.([A-Za-z0-9_-]+)_slot\b/.exec(text)
+	return matched === null ? '' : matched[1]
+}
+
+/**
  * 藏掉宿主自带的轮次导轨（否则两条叠一起谁也看不清）。
- * 类名带构建哈希，所以从它自己注入的 <style data-plugin-css> 里正则出前缀。
+ *
+ * 宿主的样式表可能比 Rail 挂得晚（尤其是按需加载的聊天页），所以第一次找不到时
+ * 盯着 `<head>`，等它注入后再补上隐藏规则；卸载时把观察器和自己注入的样式一起摘掉。
  * @returns 卸载函数
  */
 export function hideNativeRail() {
 	try {
-		const source = document.querySelector('style[data-plugin-css*="TurnNavigator.module.css"]')
-		if (source === null) return () => {}
-		const matched = /\.([A-Za-z0-9]+)_slot\b/.exec(source.textContent || '')
-		if (matched === null) return () => {}
-		const tag = document.createElement('style')
-		tag.dataset.dshTree = 'hide-native-rail'
-		tag.textContent = `.${matched[1]}_slot{display:none !important}`
-		document.head.appendChild(tag)
-		return () => tag.remove()
+		let injected
+		let observer
+		const attach = () => {
+			if (injected !== undefined) return
+			let prefix = ''
+			for (const source of document.querySelectorAll('style')) {
+				prefix = nativeRailCssOf(source.textContent || '')
+				if (prefix !== '') break
+			}
+			if (prefix === '') return
+			if (observer !== undefined) {
+				observer.disconnect()
+				observer = undefined
+			}
+			injected = document.createElement('style')
+			injected.dataset.dshTree = 'hide-native-rail'
+			injected.textContent = `.${prefix}_slot{display:none !important}`
+			document.head.appendChild(injected)
+		}
+		attach()
+		if (injected === undefined && typeof MutationObserver !== 'undefined') {
+			observer = new MutationObserver(attach)
+			observer.observe(document.head, { childList: true, subtree: true, characterData: true })
+		}
+		return () => {
+			if (observer !== undefined) observer.disconnect()
+			if (injected !== undefined) injected.remove()
+		}
 	} catch {
 		return () => {}
 	}

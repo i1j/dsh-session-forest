@@ -22,7 +22,7 @@
 
 ## Install
 
-**Desktop app** (DeepSeek Harness 0.2): open **Settings → Plugins → Install** and enter
+**Desktop app** (DeepSeek Harness 0.2 onward; tested through 0.3.0-rc.2): open **Settings → Plugins → Install** and enter
 `github:i1j/dsh-session-forest` (or `dsh-session-forest` once the npm package is published).
 Its settings live under **Settings → Session forest**.
 
@@ -39,7 +39,11 @@ dsh plugin --profile web add https://gitee.com/dsh-session-forest contributors/d
 For local development use `link:<absolute path to the repository>`.
 
 Refresh your browser after installing. Upgrades that change the host half need a dsh restart;
-the browser half only needs a page refresh. No other plugins are required. If CA-slim
+the browser half only needs a page refresh. **0.1.15** adapts to desktop 0.3.0-rc.2: the current
+session follows `uiWorkspace.selection` (falling back to the workspace membership table while the
+list projection lags), and the native turn rail is hidden from the host's real stylesheet. It also
+fixes the four-character auto-label slowdown and the rail jumping when the back-to-bottom button
+appears. Fully restart the desktop app after upgrading to this release. No other plugins are required. If CA-slim
 (`ca-op-slim`) is installed, compression/summary shapes and topic creases appear on their own.
 Per-turn summaries also need `CA_TURN_DB` or `DSH_CA_TURN_DB` pointing at the `ca_topics.db`
 file; without it, only those summaries are skipped.
@@ -201,9 +205,15 @@ rest on a node or `n` before the detail card / fold list opens; **tip opacity**
 (default 66%) controls their background, so lowering it shows more of the tree
 underneath. Both take effect immediately. **Branch summary model** stays empty to
 follow the session-naming model; set it to a local `provider/model` to override it
-(the field lists discoverable models). **Automatic root icon** is on by default:
-a tree without its own icon takes the first character of its main conversation
-title; a per-tree icon or a global root Unicode / image still wins.
+(the field lists discoverable models). **Automatic root icon** (the legacy
+switch label says "first character", but it controls the whole automatic
+label) is on by default: a tree without its own icon takes an automatic label
+from its main conversation title; a per-tree icon or a global root Unicode /
+image still wins. **Automatic root icon characters** defaults to **4**: a
+verb + noun pair on two lines (for example "修复 / 会话"), with a documented
+fallback chain for shorter titles. Choosing 1 or 2 restores the single-line
+first-character / two-character look. Use **two-line badge font size** to size
+the two-line badge independently.
 
 The setting is **row spacing**: effective row height = row spacing + node diameter.
 Likewise, **lane spacing** is the blank between adjacent columns: effective lane

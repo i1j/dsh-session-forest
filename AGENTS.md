@@ -44,7 +44,7 @@ dsh plugin --profile web add link:<仓库绝对路径>
 `node_modules/dsh-session-forest` 会是一个指向工作目录的符号链接：插件市场照样把它列进「已安装」，
 而你改完 `npm run build` 刷新页面就见效，不用重装。
 
-**桌面版（dsh 0.2）**：profile 在 `$DSH_HOME/profiles/desktop`（没设 `DSH_HOME` 才是
+**桌面版（dsh 0.2 起，当前 0.3.0-rc.2）**：profile 在 `$DSH_HOME/profiles/desktop`（没设 `DSH_HOME` 才是
 `~/.dsh/…`；本机设了，和网页版共用同一个 home —— 会话、树形、旁车都是同一份），CLI 拒绝碰它。应用里
 **设置 → 插件 → 安装** 填 `link:<仓库绝对路径>`；或者应用没开时手改 profile 的
 `package.json`（`dependencies` + `dsh.profile.bundles`）再用自带的 pnpm 装，见
@@ -53,6 +53,8 @@ NATIVE-BASELINE.md 末尾。host 半改完要**重启应用**（浏览器半 bui
 DESIGN.md「设置：两代宿主」「宿主 0.2：浏览器半的三处搬家」「宿主 0.2：fork 的切点」，
 `test-lifecycle.mjs` 用例 6 和 `test-cut.mjs` 钉着两条路。桌面版小版本升级后先按
 NATIVE-BASELINE.md 末尾的办法把 asar 抄出来 diff 一遍，再决定要不要动代码。
+本机 2026-12-14 已把 0.1.15 以 `file:…/dsh-session-forest-0.1.15.tgz` 装入 desktop profile；
+装机命令、校验哈希与回滚办法见 NATIVE-BASELINE.md 末尾「0.1.15 装机记录」。
 
 ⚠️ **别再往 `cordis.patch.yml` 里写 `file:///…` 的 `insert`** —— 和上面的装法同时用，
 同一个 id 会插两次，cordis 直接拒绝启动。
@@ -101,6 +103,8 @@ node tests/test-card.mjs         # 详情卡：两档、改名锁、输入法、
 node tests/test-delete.mjs       # 删除 = 归档整条支线：删哪些、为什么删不了、先切到哪
 node tests/test-ui-settings.mjs  # 设置卡：每项 / 默认收藏图标都在，开关与字段写对（组件级）
 node tests/test-marks.mjs        # 图例三层、最近字符分节点、默认收藏图标、话题开关、分支标识
+node tests/test-root-label.mjs   # 根节点四字自动标签：选词、去重、降级链、分段器复用
+node tests/test-rail-bottom.mjs  # 回到底部按钮的让位高度：输入区锚点、按钮显隐不变、兜底常量
 node tests/test-contract.mjs     # 两半契约：设置字段与默认值、路由、SETTINGS_NS、__pure 无 undefined
 node tests/test-icon.mjs         # 自定义节点图片：只收 PNG、内容哈希、清理不误伤
 node tests/test-rewind.mjs       # 撤回：哪些轮该消失、哪些该成废弃支线
@@ -108,12 +112,16 @@ node tests/test-merge.mjs        # 合并 / 接回去
 node tests/test-shape.mjs        # 拿真实会话跑合并 / 分离的端到端
 node tests/test-shapes-preview.mjs # 形状预览：带字 / 带图标的节点不抛错
 node tests/test-branch.mjs       # 把真实分支倒带到"刚出生"，重放接管逻辑
+node tests/test-parent-infer.mjs # 0.2.2+ 无 parentSession 的 fork 按继承前缀认父
 node tests/test-http.mjs         # 路由外壳：信任围栏、方法分发、出错码、body 上限
 node tests/test-net.mjs          # 浏览器半：直连被拒时改走 /remote 通道
 node tests/test-lifecycle.mjs    # 启用 / 停用 / 再启用：两半都不许留东西
+node tests/test-dsh030.mjs       # 0.3.0：从宿主真实 style 标签认并隐藏原生轮次导轨、卸载清理
+node tests/test-hotpath.mjs      # 滚动热路径：森林卡片指纹缓存、视口指纹、rAF 合并、四字浮层
 node tests/test-tidy.mjs         # 分列算法（紧凑树）：具体那张图 + 3000 棵随机树扫不变式
 node tests/test-cut.mjs          # 开岔路的切点（0.2 宿主按精确切点抄）、空壳轮、重拉指纹
 node tests/test-fold.mjs         # 左侧会话列表按树折叠：座位、记号、认不出来就不动
+node tests/test-forest.mjs       # 会话森林：树归属键、allTrees、树级标注 / 最近树
 node tests/test-labels.mjs       # 标注落盘：host 的 labels.json、老目录搬家
 node tests/test-split.mjs        # 拆共用的 Claude 记录文件
 node tests/test-active.mjs       # 现在看到的是第几轮、钉住、未读三段式

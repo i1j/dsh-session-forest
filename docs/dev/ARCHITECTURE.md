@@ -104,7 +104,7 @@ handler 拿到的第三个参数是准入后的 Peer（现在用不到，只接�
 | `window.js` | 纵向行窗口：容量、焦点窗口、固定窗口索引滚动（`indexView`，纯函数） |
 | `shapes.js` | 角色表 `ROLES`、12 个预设形状、配色、`dotStyle`；收藏图标的解析 `favShape`；子代理支线头的符号 `subagentShapeOf`（**import `tree.js` 的 `isBranchHead`** —— 本文件里唯一一条「画法依赖节点语义」的边，方向合法：`PARTS` 里 shapes.js 在 tree.js 之后）|
 | `geometry.js` | 导轨尺寸 `railLayout`、连线分段、分支高位出线 `branchBus` / `branchTop`、命中测试、折叠列表锚点 `foldAnchor` |
-| `rail-bottom.js` | 导轨下缘给宿主「回到底部」按钮让出的高度：`measureJumpReserve`（量按钮实时位置，拿不到退回常量 `JUMP_RESERVE`）、`withBottomReserve`（扣高度、不改入参） |
+| `rail-bottom.js` | 导轨下缘给宿主「回到底部」按钮让出的高度：`measureJumpReserve`（以 `[data-composer-seat]` 顶边为锚：`滚动容器底边 − 输入区顶边 + JUMP_RESERVE`，按钮显隐不变；没有输入区才退回量按钮 / 常量 `JUMP_RESERVE`）、`withBottomReserve`（扣高度、不改入参） |
 | `icon-upload.js` | 传图前在浏览器里光栅化 |
 | `diagnose.js` | `window.__dshTree()` 自诊断 |
 | `hooks.js` | 量聊天区、跟踪当前轮次、订阅宿主快照、拉大纲 |
@@ -117,15 +117,15 @@ handler 拿到的第三个参数是准入后的 Peer（现在用不到，只接�
 | `ui-settings.js` | 设置卡片 |
 | `autolabel.js` | 根节点自动图标的选词与去重（T15）：清洗标题 → 动词表最长匹配 → 动词后第一段实词的前 2 字 → `动词|名词` 四字两行；`rootLabelsOf` 按显示顺序整批去重（换名词窗口 → 换动词 → 降两字 → 降单字）。纯函数，不 import react |
 | `rail.js` | 树本体；连线颜色 `lineInk`、省略段 `n` / 分支 N 标识和省略点都从这里画；展开分支从连接线顶端拐出（`branchTop`），折叠 N 的横线同高而 N 留在半行；省略段和分支 N 共用 `summaryMarker`：悬停开列表、单击固定；分支列表显示会话名（`branchTitleOf`），省略段仍显示 `#编号 + 摘要`；两个列表都支持双击展开 rail 上全部节点（`expandAllNodes`）；根节点点击还会请 host 重生成有变动分支的会话名；折叠列表用 `foldAnchor` 贴标记打开，并与节点详情卡共用热座；列表每行前面的节点图标和导轨共用 `lookOf` / `dotStyle` / `dotInside`（`foldItemIcon`，外接宽按 `drawnWidth` 防止菱形 / 星星被裁），文字仍单行省略；折回热区在父行被窗口裁掉时改挂到分支头节点上；`markVisited` 统一记录点击足迹 |
-| `pure.js` | 离线测试出口 `__pure` |
-| `apply.js` | 宿主 API 转调层 + 挂 slot；两代宿主的浏览器半分岔也在这里（`uiWorkspace.openSession` / `uiSession.sessionStatus`，用 `ctx.inject` 可选接，接不上走 0.1.5 的老路）|
+| `apply.js` | 宿主 API 转调层 + 挂 slot；两代宿主的浏览器半分岔也在这里（`uiWorkspace.openSession` / `uiWorkspace.selection` / `uiSession.sessionStatus`，用 `ctx.inject` 可选接，接不上走 0.1.5 的老路）|
 | `pure.js` | 离线测试出口 `__pure`（**纯函数和组件都挂在这张表里**，加一行就能被测到） |
 
 两条**跨级**的边也照"下面的用上面的"这个方向，别写成反向：`shapes.js` → `tree.js`（`isBranchHead`，
 给子代理支线头的符号选形状）、`geometry.js` → `shapes.js`（`shapeOf` / `shapeHeight` / `dotSizeOf` / `STAR`）。
 
-`hooks.js` 是浏览器半最大的一块（700 行上下），里面不止"拉数据"：`hideNativeRail` / `installBand`
-是往宿主 DOM 上贴的样式与带子，`useChatBox` 量聊天区，`useActiveTurn` + `pinActiveTurn` /
+`hooks.js` 是浏览器半最大的一块（一千行上下），里面不止"拉数据"：`hideNativeRail` 从宿主
+`<style>` 文本认 `--turn-rail-band` / `_slot` 类名（`data-path` 挂载、可能晚到，所以要盯 head）
+并注入隐藏规则，`installBand` 是给聊天区垫带子，`useChatBox` 量聊天区，`useActiveTurn` + `pinActiveTurn` /
 `settlePin` 是"现在看到的是第几轮"和点节点后的钉住，`listStamp` / `settleDelay` / `rewindRetryDelay`
 决定什么时候重拉，收藏星点与未读光环的动效（`STAR_ANIM` / `READ_ANIM` / `readPhase`）也在这里。
 动它之前先确认要改的是哪一段 —— 这一段的名字就写在函数名上。
@@ -268,13 +268,13 @@ node tests/test-card.mjs        # 单跑一个文件（之前记得 npm run buil
 |---|---|---|
 | 规矩 lint | `tools/lint.mjs` | §4 那几条能机械查的：纯函数文件碰 react、手拼节点 key、绕开 atomicWrite / route()、client.js 没重 build、漏 import、新 part 没进本文件 §2 的清单 |
 | 两半契约 | `tests/test-contract.mjs` | 设置字段 / 默认值 / 上下限两边一致、路由两边一致、SETTINGS_NS = entry id = 包名、`__pure` 没有 undefined |
-| 纯函数 | 其余 `tests/test-*.mjs` | 建图、省略、几何、折叠、撤回、合并、HTTP 外壳、生命周期…… |
+| 纯函数 | 其余 `tests/test-*.mjs` | 建图、省略、几何、折叠、撤回、合并、HTTP 外壳、生命周期、0.3 适配（`test-dsh030`）、滚动热路径（`test-hotpath`）、四字自动标签（`test-root-label`）、导轨让位（`test-rail-bottom`）…… |
 | 组件交互 | `tests/test-card.mjs`、`tests/test-ui-settings.mjs`、`tests/test-marks.mjs` | 组件用 `tests/kit/react-lite.mjs`（极简 react）+ `tests/kit/dom-lite.mjs`（假 DOM）真的挂起来，派事件看回调；三层图例与话题开关在 `test-marks.mjs` |
 | 折叠标识 | `tests/test-fold-tree.mjs`、`tests/test-marks.mjs` | gap label 的 `n`、`branchMarkText` 的 N、字号 8–20 的边界；模型与渲染文案各钉一头 |
 
-当前共 **31 个测试文件**（`node tests/run.mjs --list` 现查现数，别照抄这个数字）。
-`test-branch.mjs` / `test.mjs` / `test-rewind.mjs` 要读真实会话日志，找不到就自己跳过；
-`test-turn-hdl.mjs` 用假库句柄测，不碰真实 SQLite。完整清单见 AGENTS.md §3。
+测试文件按 `tests/test-*.mjs` 自动发现；以 `node tests/run.mjs --list` 现查为准，不在这里维护固定数字。
+`test-branch.mjs` / `test.mjs` / `test-rewind.mjs` / `test-shape.mjs` 要读真实会话日志，找不到就自己跳过；
+`test-turn-hdl.mjs` 用假库句柄测，不碰真实 SQLite。带说明的清单见 AGENTS.md §3。
 
 共用的东西都在 `tests/test-kit.mjs`：
 

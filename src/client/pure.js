@@ -21,6 +21,7 @@ import {
 	compressionStateOf,
 	conversationOf,
 	currentOf,
+	currentFromSelection,
 	cutPointOf,
 	deletePlan,
 	deleteBlockedWhy,
@@ -41,6 +42,7 @@ import {
 	visibleTree,
 	withStatus,
 	workspaceOf,
+	workspacePathOf,
 	ROOT_KEY,
 	rootKeyOf,
 	treeKeyOf,
@@ -138,7 +140,7 @@ import {
 	starSkin,
 } from './shapes.js'
 import { CARD_GAP, MIN_RUN, bandWidth, boxShift, branchBus, branchTop, cardAnchor, edgeOrder, fitBand, foldAnchor, glyphShift, hoverNext, nodeAt, railLayout, railRight, railRoom, reachFor, rowSlots, segments, shrinkToLane, trimRuns } from './geometry.js'
-import { ACTIVE_TURN_POLL_MS, CHAT_BOX_POLL_MS, frameCoalescer, viewportKeyOf, subscribePin, PIN_SETTLE_MS, PIN_SLACK, RAIL_MARK, READ_ANIM, READ_FADE_MS, READ_HOLD_MS, READ_MELT_MS, STAR_ANIM, installBand, STAR_ANIM_MS, contentRightOf, isCovered, isRewindPending, listStamp, otherViewShown, nextReadBoundary, nudgePin, pickActiveTurn, pinActiveTurn, pinnedTurn, readAnimation, readPhase, rewindRetryDelay, runningCount, settleDelay, settlePin, starAnimation, tagOutlines, unpinActiveTurn, watchViewport, OUTLINES_CACHE_LIMIT, cachedOutlines, cachedOutlinesCwds, rememberOutlines, clearOutlinesCache, backfillRecentWorkspaces } from './hooks.js'
+import { ACTIVE_TURN_POLL_MS, CHAT_BOX_POLL_MS, frameCoalescer, viewportKeyOf, subscribePin, PIN_SETTLE_MS, PIN_SLACK, RAIL_MARK, READ_ANIM, READ_FADE_MS, READ_HOLD_MS, READ_MELT_MS, STAR_ANIM, installBand, STAR_ANIM_MS, contentRightOf, hideNativeRail, isCovered, isRewindPending, listStamp, nativeRailCssOf, otherViewShown, nextReadBoundary, nudgePin, pickActiveTurn, pinActiveTurn, pinnedTurn, readAnimation, readPhase, rewindRetryDelay, runningCount, settleDelay, settlePin, starAnimation, tagOutlines, unpinActiveTurn, watchViewport, OUTLINES_CACHE_LIMIT, cachedOutlines, cachedOutlinesCwds, rememberOutlines, clearOutlinesCache, backfillRecentWorkspaces } from './hooks.js'
 import { isColor, nextFavColors, nextFavIcons, nextFavorites, nextRecentChars, nextRecentTrees, nextRecentWorkspaces, nextTreeIcons, readFavColors, readFavIcons, readFavorites, readLabels, readRecentChars, readRecentTrees, readRecentWorkspaces, readTreeIcons, readTreeSessions, recentCharsKey, rememberChar, RECENT_CHARS_KEY, RECENT_CHARS_MAX, TREE_RECENTS_KEY, TREE_RECENTS_MAX, TREEICONS_KEY, TREE_SESSIONS_KEY, WORKSPACE_RECENTS_KEY, writeFavColor, writeFavIcon, writeFavorite, writeLabel, writeRecentTree, writeRecentWorkspace, writeTreeIcon, writeTreeSession } from './labels.js'
 import { CARD_MARK, Detail, FAV_COLORS, FAV_DROP, FAV_SHAPES, FavIconRow, GAP, HexField, LEAVE_MS, MergeList, NameField, PICK, TreeIconField, clampGlyph, favSwatch, isComposingKey, isDirty, keepsCard, shouldRefocus } from './ui-detail.js'
 import { SettingsCard } from './ui-settings.js'
@@ -206,6 +208,8 @@ export const __pure = {
 	reachFor, segments, branchBus, branchTop, edgeOrder, nodeAt, hoverNext, railLayout, railRight, railRoom, fitBand, shrinkToLane, trimRuns, MIN_RUN, cardAnchor, foldAnchor, CARD_GAP, rowSlots, boxShift, glyphShift,
 	// 版式上的共处：正文栏右缘在哪、聊天是不是被别的插件盖住了、容器里挂的是不是别的页签
 	contentRightOf, isCovered, otherViewShown, RAIL_MARK,
+	// 宿主自带轮次导轨的样式识别与隐藏（0.3 起样式标签改挂 data-path）
+	nativeRailCssOf, hideNativeRail,
 	// 指针：能不能悬停、手指戳一下算什么、WebKit 上必须补的那几条样式
 	tapNext, hasHover, overRail, watchViewport, TAPPABLE, NO_ZOOM,
 	// 撤回的重拉节奏；会话列表的指纹（0.2 宿主上 updatedAt 不跟回答走，得把 running 算进去）；跑完之后的补拉
@@ -214,6 +218,8 @@ export const __pure = {
 	OUTLINES_CACHE_LIMIT, cachedOutlines, rememberOutlines, clearOutlinesCache,
 	// 现在看到的是第几轮：按位置挑，以及点击之后的钉住
 	pickActiveTurn, pinActiveTurn, unpinActiveTurn, pinnedTurn, settlePin, nudgePin, PIN_SLACK, PIN_SETTLE_MS,
+	// 当前会话：宿主主视图选择优先，列表推断兜底；列表滞后时从工作区成员表拿 cwd
+	currentFromSelection, workspacePathOf,
 	// 滚动的热路径：视口指纹（同样内容不许再 setState）、兜底轮询间隔
 	viewportKeyOf, ACTIVE_TURN_POLL_MS, CHAT_BOX_POLL_MS, frameCoalescer, subscribePin, pinActiveTurn, unpinActiveTurn,
 	// 森林层的树卡片：按输入指纹缓存，指纹一样就返回同一个对象引用

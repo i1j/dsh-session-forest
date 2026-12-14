@@ -44,15 +44,27 @@ export function apply(ctx) {
 	// 打开会话是 `uiWorkspace.openSession`，跑完未读是 `uiSession.sessionStatus`。
 	// 这两个服务都用 `ctx.inject` 可选地接：0.1.5 没有它们，回调永远不跑，走老路。
 	// **认服务，不认版本号** —— 宿主哪天把这几样搬回来，这里一行都不用改。
-	const hosted = { open: undefined, status: undefined }
+	const hosted = { open: undefined, status: undefined, selection: undefined }
 	// 状态表的订阅者。Rail 装上时服务可能还没到，所以订阅先记在这儿，服务到了再接过去并通知一次。
 	const statusFans = new Set()
 	const tellStatusFans = () => {
 		for (const fn of [...statusFans]) fn()
 	}
+	// 当前会话的订阅者。0.3 宿主把主视图选择放在 `uiWorkspace.selection`，
+	// 它可能领先于（甚至暂时不在）`sessions.list` 快照里，不能只靠列表反推。
+	const selectionFans = new Set()
+	const tellSelectionFans = () => {
+		for (const fn of [...selectionFans]) fn()
+	}
 	try {
 		ctx.inject(['uiWorkspace'], (scoped) => {
 			hosted.open = (id) => scoped.uiWorkspace.openSession(id)
+			const selection = scoped.uiWorkspace.selection
+			if (selection !== undefined && selection !== null && typeof selection.getSnapshot === 'function' && typeof selection.subscribe === 'function') {
+				hosted.selection = selection
+				scoped.effect(() => selection.subscribe(tellSelectionFans), 'dsh-session-forest: 当前会话转发')
+				tellSelectionFans()
+			}
 		})
 		ctx.inject(['uiSession'], (scoped) => {
 			hosted.status = scoped.uiSession.sessionStatus
@@ -82,6 +94,18 @@ export function apply(ctx) {
 			subscribe: (fn) => {
 				statusFans.add(fn)
 				return () => statusFans.delete(fn)
+			},
+		},
+
+		/**
+		 * 宿主当前主视图的选择（0.2/0.3 的 `uiWorkspace.selection`，形如 `{sessionId?}`）。
+		 * 没有这个服务（0.1.5）时快照是 undefined，调用方退回 `currentOf(listState)`。
+		 */
+		selection: {
+			getSnapshot: () => (hosted.selection === undefined ? undefined : hosted.selection.getSnapshot()),
+			subscribe: (fn) => {
+				selectionFans.add(fn)
+				return () => selectionFans.delete(fn)
 			},
 		},
 

@@ -254,4 +254,35 @@ console.log('用例 17：1+1 绝不出现，1+2 与 2+1 不许被误伤')
 	check(pure.rootLabelOf('验收口') === '验收|口', `2+1 被误伤：实际「${pure.rootLabelOf('验收口')}」`)
 }
 
+console.log('用例 18：四字模式复用分段器，不再每个标题位置 new 一次')
+{
+	const Real = Intl.Segmenter
+	let made = 0
+	class Counting extends Real {
+		constructor(...args) {
+			super(...args)
+			made += 1
+		}
+	}
+	Intl.Segmenter = Counting
+	try {
+		const titles = [
+			'排查 DSH 标题卡顿与树跳动问题',
+			'环境自检与根节点标题排查',
+			'根据DSH0 0.3.0 测试完善dsh-session-forest',
+			'修复 wide-dock 适配最新版本',
+			'修复会话森林，适配最新 DSH 版本',
+			'为 qwen4 与 DSH0.3.0 定制分支与配置',
+			'把宿主围栏迁到 0.3.0',
+			'帮我看看 llama.cpp 路由',
+		]
+		const labels = pure.rootLabelsOf(titles, (key) => key, { chars: 4 })
+		check(labels.get(titles[0]) === '排查|标题', `复用分段器后选词结果变了：${labels.get(titles[0])}`)
+		check(made === 1, `8 个四字标题应只构造 1 个 Intl.Segmenter，实际构造了 ${made} 个`)
+		check(pure.graphemesOf('🦊👨‍👩‍👧‍👦').length === 2, '复用分段器后组合 emoji 的 grapheme 切分不对')
+	} finally {
+		Intl.Segmenter = Real
+	}
+}
+
 report()
