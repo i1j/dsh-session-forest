@@ -7600,7 +7600,7 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
-		 * 字号解析：显式档位优先，0 / 缺省 / 脏值一律落到「对话正文小一号」。
+		 * 字号解析：显式档位优先，0 / 缺省 / 脏值一律落到「与对话正文同号」。
 		 * 提示和列表两个设置项算法相同，只是读的字段不同，所以合成一个。
 		 * @param values - 设置值对象
 		 * @param field - `'tipFontSize'` 或 `'listFontSize'`
@@ -7610,9 +7610,9 @@ window.__ModuleLoader__.load({
 		function fontSizeOf(values, field, chatPx) {
 			const raw = values === undefined || values === null ? undefined : values[field]
 			if (Number.isFinite(raw) && raw >= TIP_FONT.min && raw <= TIP_FONT.max) return Math.round(raw)
-			// 自动：正文量不到（宿主改版 / 测试环境）时按 13px 算，落到 12px。
+			// 自动：正文量不到（宿主改版 / 测试环境）时按 13px 算；量到了就与正文同号。
 			const body = Number.isFinite(chatPx) ? chatPx : 13
-			return Math.max(TIP_FONT.min, Math.round(body) - 1)
+			return Math.max(TIP_FONT.min, Math.round(body))
 		}
 
 		/** 编号提示 / 动作提示的字号（像素）。 */
@@ -7851,10 +7851,10 @@ window.__ModuleLoader__.load({
 				hint: '鼠标在节点或 n 上停多久才弹出详情卡 / 折叠列表；调大更不容易误触。' },
 			{ field: 'tipFontSize', kind: 'range', label: '提示字号', steps: TIP_FONT_STEPS, text: tipFontText, fallback: TIP_FONT.auto,
 				accept: (value) => Number.isFinite(value) && (value === TIP_FONT.auto || (value >= TIP_FONT.min && value <= TIP_FONT.max)),
-				hint: '编号提示与动作提示的字号；自动 = 比对话正文小一号。' },
+				hint: '编号提示与动作提示的字号；自动 = 与对话正文同号。' },
 			{ field: 'listFontSize', kind: 'range', label: '列表字号', steps: TIP_FONT_STEPS, text: tipFontText, fallback: TIP_FONT.auto,
 				accept: (value) => Number.isFinite(value) && (value === TIP_FONT.auto || (value >= TIP_FONT.min && value <= TIP_FONT.max)),
-				hint: '折叠列表与森林面板的字号；自动 = 比对话正文小一号。' },
+				hint: '折叠列表与森林面板的字号；自动 = 与对话正文同号。' },
 			{ field: 'tipOpacity', kind: 'range', label: '提示不透明度', steps: TIP_OPACITY_STEPS, text: (step) => `${step}%`, fallback: TIP.opacityFallback,
 				accept: (value) => Number.isFinite(value) && value >= TIP.opacityMin && value <= TIP.opacityMax,
 				hint: '详情卡和 n 列表的底色不透明度；越低越透明，下面的树看得越清楚。' },
